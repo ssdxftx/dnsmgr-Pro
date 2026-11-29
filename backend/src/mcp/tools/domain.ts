@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { domainNameNorm } from '../../lib/domainNorm.js';
+import { domainNameNorm, queryDomainNorm, queryOneDomainNorm } from '../../lib/domainNorm.js';
 import { query, queryOne, table } from '../../db.js';
 import { md5, sameDomain, matchPermission, checkLevel } from '../../auth.js';
 import { getEffectivePermissions } from '../../lib/accounts/visibility.js';
@@ -61,7 +61,7 @@ async function overviewDomains(ctx: McpContext): Promise<number> {
   const perms = await getEffectivePermissions(ctx.user);
   const names = [...new Set(perms.map((p) => String(p.domain || '').trim().toLowerCase().replace(/\.$/, '')).filter(Boolean))];
   if (!names.length) return 0;
-  const row = await queryOne<{ c: number }>(
+  const row = await queryOneDomainNorm<{ c: number }>(
     `SELECT COUNT(*) AS c FROM ${table('domain')} A LEFT JOIN ${table('account')} B ON A.aid = B.id
       WHERE A.is_hide = 0 AND ${domainNameNorm('A')} IN (${names.map(() => '?').join(',')})
         AND (B.visibility IS NULL OR B.visibility <> 'private' OR B.owner_uid = ?)`,
@@ -306,7 +306,7 @@ async function domainList(ctx: McpContext, args: ToolArgs): Promise<any> {
     where.push('A.expiretime <= DATE_ADD(NOW(), INTERVAL 30 DAY) AND A.expiretime > NOW()');
   }
   const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : '';
-  const totalRow = await queryOne<{ c: number }>(
+  const totalRow = await queryOneDomainNorm<{ c: number }>(
     `SELECT COUNT(*) AS c FROM ${table('domain')} A LEFT JOIN ${table('account')} B ON A.aid = B.id${whereSql}`,
     params,
   );
@@ -330,7 +330,7 @@ async function domainList(ctx: McpContext, args: ToolArgs): Promise<any> {
   const dir = String(args.sortOrder || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
   const offset = Math.max(0, Number(args.offset ?? 0) || 0);
   const limit = Math.max(1, Math.min(500, Number(args.limit ?? 20) || 20));
-  const rows: any[] = await query(
+  const rows: any[] = await queryDomainNorm(
     `SELECT A.*, B.type, B.remark AS aremark
        FROM ${table('domain')} A LEFT JOIN ${table('account')} B ON A.aid = B.id
        ${whereSql} ORDER BY ${order} ${dir} LIMIT ? OFFSET ?`,

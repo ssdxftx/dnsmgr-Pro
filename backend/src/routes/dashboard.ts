@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { domainNameNorm } from '../lib/domainNorm.js';
+import { domainNameNorm, queryOneDomainNorm } from '../lib/domainNorm.js';
 import { queryOne, table } from '../db.js';
 import { checkLevel } from '../auth.js';
 import { getEffectivePermissions } from '../lib/accounts/visibility.js';
@@ -77,7 +77,7 @@ export default async function dashboardRoutes(app: FastifyInstance) {
     }
     let domains = 0;
     if (conds.length) {
-      const row = await queryOne<{ c: number }>(
+      const row = await queryOneDomainNorm<{ c: number }>(
         `SELECT COUNT(*) AS c FROM ${table('domain')} D
           LEFT JOIN ${table('account')} A ON D.aid = A.id
          WHERE (${conds.join(' OR ')})

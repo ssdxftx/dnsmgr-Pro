@@ -26,7 +26,7 @@ import {
   cdnLinkIds,
   linkOrderToCdnDomain,
 } from '../lib/cdn/certLink.js';
-import { isCdnDomainIdColumnAvailable } from '../lib/cert/cdnDomainIdColumn.js';
+import { isCdnDomainIdColumnAvailable, setCdnDomainIdColumnAvailable } from '../lib/cert/cdnDomainIdColumn.js';
 import { CertDeployService } from '../lib/deployService.js';
 import { kickOrderProcessing } from '../lib/cert/certTaskService.js';
 import type { CdnProvider } from '../lib/cdn/types.js';
@@ -894,43 +894,54 @@ export default async function cdnRoutes(app: FastifyInstance) {
     const hasUnresolvedCertMode = rows.some((r: any) => r.cert_mode === null || r.cert_mode === undefined);
     // link 可能保存多个 cdnDomainIds；生成列覆盖主关联，其余通过 link 解析补齐。
     const lrows: any[] = [];
-    if (isCdnDomainIdColumnAvailable()) {
-      if (pageIds.length) {
-        for (const o of await query(
-          `SELECT link FROM ${table('cert_order')} WHERE cdn_domain_id IN (${pageIds.map(() => '?').join(',')})`,
-          pageIds,
-        )) {
-          lrows.push(o);
-        }
-      }
-      // 兼容只保存 cdnDomainIds 数组、没有主 cdnDomainId 的历史订单
-      if (hasUnresolvedCertMode) {
-        for (const o of await query(
-          `SELECT link FROM ${table('cert_order')} WHERE cdn_domain_id IS NULL AND link IS NOT NULL AND link LIKE ?`,
-          ['%"cdnDomainId"%'],
-        )) {
-          lrows.push(o);
-        }
-      }
-      // 主关联不在当前页、但次关联命中当前页的订单：仅在本页仍有待推导行时补查
-      if (pageIds.length && hasUnresolvedCertMode) {
-        const extra = await query(
-          `SELECT link FROM ${table('cert_order')}
-            WHERE cdn_domain_id IS NOT NULL
-              AND cdn_domain_id NOT IN (${pageIds.map(() => '?').join(',')})
-              AND link LIKE ?`,
-          [...pageIds, '%"cdnDomainIds"%'],
-        );
-        for (const o of extra as any[]) {
-          for (const did of cdnLinkIds(o.link)) {
-            if (pageIdSet.has(did)) linkedDids.add(did);
-          }
-        }
-      }
-    } else {
+    const loadLegacyLinks = async () => {
       for (const o of await query(`SELECT link FROM ${table('cert_order')} WHERE link IS NOT NULL AND link LIKE ?`, ['%"cdnDomainId"%'])) {
         lrows.push(o);
       }
+    };
+    if (isCdnDomainIdColumnAvailable()) {
+      try {
+        if (pageIds.length) {
+          for (const o of await query(
+            `SELECT link FROM ${table('cert_order')} WHERE cdn_domain_id IN (${pageIds.map(() => '?').join(',')})`,
+            pageIds,
+          )) {
+            lrows.push(o);
+          }
+        }
+        // 兼容只保存 cdnDomainIds 数组、没有主 cdnDomainId 的历史订单
+        if (hasUnresolvedCertMode) {
+          for (const o of await query(
+            `SELECT link FROM ${table('cert_order')} WHERE cdn_domain_id IS NULL AND link IS NOT NULL AND link LIKE ?`,
+            ['%"cdnDomainId"%'],
+          )) {
+            lrows.push(o);
+          }
+        }
+        // 主关联不在当前页、但次关联命中当前页的订单：仅在本页仍有待推导行时补查
+        if (pageIds.length && hasUnresolvedCertMode) {
+          const extra = await query(
+            `SELECT link FROM ${table('cert_order')}
+              WHERE cdn_domain_id IS NOT NULL
+                AND cdn_domain_id NOT IN (${pageIds.map(() => '?').join(',')})
+                AND link LIKE ?`,
+            [...pageIds, '%"cdnDomainIds"%'],
+          );
+          for (const o of extra as any[]) {
+            for (const did of cdnLinkIds(o.link)) {
+              if (pageIdSet.has(did)) linkedDids.add(did);
+            }
+          }
+        }
+      } catch (e: any) {
+        if (!/cdn_domain_id|unknown column/i.test(String(e?.message || e))) throw e;
+        setCdnDomainIdColumnAvailable(false);
+        console.warn(`[cdn] 证书联动生成列不可用，回退 link LIKE 查询：${e?.message || e}`);
+        lrows.length = 0;
+        await loadLegacyLinks();
+      }
+    } else {
+      await loadLegacyLinks();
     }
     for (const o of lrows as any[]) {
       for (const did of cdnLinkIds(o.link)) linkedDids.add(did);
@@ -5194,12 +5205,18 @@ export default async function cdnRoutes(app: FastifyInstance) {
   // 查找该加速域名已绑定的联动证书订单（link 可能包含多个 cdnDomainIds）
   async function findLinkedOrder(did: number): Promise<any | null> {
     if (isCdnDomainIdColumnAvailable()) {
-      const primary: any[] = await query(
-        `SELECT id, status, error, expiretime, link FROM ${table('cert_order')}
-          WHERE cdn_domain_id = ? ORDER BY id DESC LIMIT 1`,
-        [did],
-      );
-      if (primary.length) return primary[0];
+      try {
+        const primary: any[] = await query(
+          `SELECT id, status, error, expiretime, link FROM ${table('cert_order')}
+            WHERE cdn_domain_id = ? ORDER BY id DESC LIMIT 1`,
+          [did],
+        );
+        if (primary.length) return primary[0];
+      } catch (e: any) {
+        if (!/cdn_domain_id|unknown column/i.test(String(e?.message || e))) throw e;
+        setCdnDomainIdColumnAvailable(false);
+        console.warn(`[cdn] 证书联动生成列不可用，回退 link LIKE 查询：${e?.message || e}`);
+      }
     }
     const candidates = await query(
       `SELECT id, status, error, expiretime, link FROM ${table('cert_order')}

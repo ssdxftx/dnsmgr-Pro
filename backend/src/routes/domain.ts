@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { domainNameNorm, setDomainNormAvailable } from '../lib/domainNorm.js';
+import { domainNameNorm, queryDomainNorm, queryOneDomainNorm, runDomainNorm } from '../lib/domainNorm.js';
 import { query, queryOne, table, withTransaction } from '../db.js';
 import { getDnsProvider, dnsProviders } from '../lib/dns/factory.js';
 import { matchPermission, isRecordInScope, checkLevel, md5, permissionMatchesDomain, invalidateAllUserPermissions, type SubPermission } from '../auth.js';
@@ -42,22 +42,6 @@ function legacyEmpty(value: any): boolean {
 
 function domainKey(v: any): string {
   return String(v ?? '').trim().toLowerCase().replace(/\.$/, '');
-}
-
-/**
- * 规范化列可能在运行期失效：例如从旧库恢复数据后 domain.name_norm 不再存在，
- * 而进程内的 available 标记仍为 true。查询报未知列时回退表达式并重试一次，
- * 避免整个域名列表直接 500。
- */
-async function queryByDomainNames<T = any>(buildSql: () => string, params: any[]): Promise<T[]> {
-  try {
-    return await query<T>(buildSql(), params);
-  } catch (e: any) {
-    if (!/name_norm|unknown column/i.test(String(e?.message || e))) throw e;
-    setDomainNormAvailable(false);
-    console.warn(`[domains] 规范化列不可用，回退表达式查询：${e?.message || e}`);
-    return await query<T>(buildSql(), params);
-  }
 }
 
 /** 拼接完整记录名：主机记录为 @ 或空时指向根域名，避免出现 @.example.com */
@@ -552,7 +536,8 @@ async function clearDomainPermissions(
   // 否则删除 A 账户的 example.com 会误删 B 账户同名域名的所有授权。
   const ex = excludeDomainIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
   const exSql = ex.length ? ` AND id NOT IN (${ex.map(() => '?').join(',')})` : '';
-  const remain: any = await run(
+  const remain: any = await runDomainNorm(
+    (sql, params) => run(sql, params),
     `SELECT COUNT(*) AS c FROM ${table('domain')} WHERE ${domainNameNorm()} IN (${list.map(() => '?').join(',')})${exSql}`,
     [...list, ...ex],
   );
@@ -620,8 +605,8 @@ export default async function domainRoutes(app: FastifyInstance) {
     const rows = acc.admin
       ? await query(`${select}${adminWhere} ORDER BY A.id DESC${pageSql}`, [...adminWhereParams, ...pageParams])
       : permNames.length
-        ? await queryByDomainNames(
-            () => `${select} WHERE ${domainNameNorm('A')} IN (${permNames.map(() => '?').join(',')}) ORDER BY A.id DESC`,
+        ? await queryDomainNorm(
+            `${select} WHERE ${domainNameNorm('A')} IN (${permNames.map(() => '?').join(',')}) ORDER BY A.id DESC`,
             permNames,
           )
         : [];
@@ -843,8 +828,8 @@ export default async function domainRoutes(app: FastifyInstance) {
     const targets = acc.admin
       ? ((await query(`${select} ORDER BY A.id DESC`)) as any[])
       : permNames.length
-        ? ((await queryByDomainNames(
-            () => `${select} WHERE ${domainNameNorm('A')} IN (${permNames.map(() => '?').join(',')}) ORDER BY A.id DESC`,
+        ? ((await queryDomainNorm(
+            `${select} WHERE ${domainNameNorm('A')} IN (${permNames.map(() => '?').join(',')}) ORDER BY A.id DESC`,
             permNames,
           )) as any[])
         : [];
@@ -2016,8 +2001,8 @@ export default async function domainRoutes(app: FastifyInstance) {
     const offset = Math.max(0, Math.floor(Number(b.offset) || 0));
     const limit = Math.max(0, Math.min(10000, Math.floor(Number(b.limit) || 10)));
     const from = `FROM ${table('domain')} A JOIN ${table('account')} B ON A.aid = B.id`;
-    const countRow: any = await queryOne(`SELECT COUNT(*) AS c ${from} WHERE ${where.join(' AND ')}`, params);
-    const rows: any[] = await query(
+    const countRow: any = await queryOneDomainNorm(`SELECT COUNT(*) AS c ${from} WHERE ${where.join(' AND ')}`, params);
+    const rows: any[] = await queryDomainNorm(
       `SELECT A.*, B.type AS account_type, B.remark AS aremark, B.visibility AS account_visibility, B.owner_uid AS account_owner
        ${from} WHERE ${where.join(' AND ')} ${order} LIMIT ? OFFSET ?`,
       [...params, limit, offset],

@@ -501,6 +501,57 @@ try {
 assert(batchRolledBack, '批量写 worker 失败时抛出错误');
 assert((await db.queryOne<any>('SELECT value FROM dnsmgr_config WHERE `key` = ?', ['check_key']))?.value === 'four', '批量写 worker 失败时整批回滚');
 
+const domainNorm = await import('../src/lib/domainNorm.js');
+domainNorm.setDomainNormAvailable(true);
+const normIdx = (await db.query<any>(
+  `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'dnsmgr_domain' AND sql LIKE '%name_norm%'`,
+))[0];
+if (normIdx) await db.query(`DROP INDEX ${normIdx.name}`);
+await db.query('ALTER TABLE dnsmgr_domain DROP COLUMN name_norm');
+const normRows = await domainNorm.queryDomainNorm<any>('SELECT id FROM dnsmgr_domain WHERE name_norm = ?', ['example.com']);
+assert(normRows.length >= 1, 'name_norm 运行期缺失时自动回退表达式查询');
+domainNorm.setDomainNormAvailable(true);
+const normOne = await domainNorm.queryOneDomainNorm<any>(
+  'SELECT COUNT(*) AS c FROM dnsmgr_domain WHERE name_norm = ?',
+  ['example.com'],
+);
+assert(Number(normOne?.c) >= 1, 'queryOne 在 name_norm 缺失时自动回退');
+
+const cdnColumn = await import('../src/lib/cert/cdnDomainIdColumn.js');
+const cdnAcct: any = await db.query(
+  `INSERT INTO dnsmgr_cdn_account (type, name, config, visibility, owner_uid, addtime)
+   VALUES ('aliyun', 'check-cdn', '{}', 'shared', 0, NOW())`,
+);
+const cdnDomain: any = await db.query(
+  `INSERT INTO dnsmgr_cdn_domain (aid, name, route, origin, status, cert_mode, addtime)
+   VALUES (?, 'cdn-check.example.com', 'aliyun', '1.1.1.1', 'online', NULL, NOW())`,
+  [cdnAcct.insertId],
+);
+await db.query(
+  `INSERT INTO dnsmgr_cert_order (aid, status, isauto, link, expiretime)
+   VALUES (?, 3, 1, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))`,
+  [cdnAcct.insertId, JSON.stringify({ cdnDomainId: cdnDomain.insertId })],
+);
+cdnColumn.setCdnDomainIdColumnAvailable(true);
+const cdnIdx = (await db.query<any>(
+  `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'dnsmgr_cert_order' AND sql LIKE '%cdn_domain_id%'`,
+))[0];
+if (cdnIdx) await db.query(`DROP INDEX ${cdnIdx.name}`);
+await db.query('ALTER TABLE dnsmgr_cert_order DROP COLUMN cdn_domain_id');
+const cdnApp = Fastify({ logger: false });
+cdnApp.decorate('authenticate', async (req: any) => {
+  req.user = { uid: 1, username: 'admin', level: 2, is_super: 1, type: 'session', jti: 'check-cdn', token_version: 0 };
+});
+await cdnApp.register((await import('../src/routes/cdn.js')).default);
+const cdnRes = await cdnApp.inject({ method: 'GET', url: '/api/cdn/domains' });
+const cdnBody: any = JSON.parse(cdnRes.body);
+assert(cdnRes.statusCode === 200 && cdnBody.code === 0, 'cdn_domain_id 缺失时 CDN 域名列表仍可用');
+assert(
+  cdnBody.data.some((r: any) => r.name === 'cdn-check.example.com' && r.cert_mode === 'certlink'),
+  'CDN 域名列表回退 link 解析证书联动关系',
+);
+await cdnApp.close();
+
 await sqliteDriver.close();
 assert(!fs.existsSync(path.join(dir, 'dnsmgr.sqlite.lock')), '关闭驱动后释放单实例锁');
 console.log('\nSQLite 自检全部通过');
