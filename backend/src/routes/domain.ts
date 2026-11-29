@@ -506,6 +506,58 @@ function buildAccess(acc: { admin: boolean; perms: SubPermission[] }, domain: Pe
   return { admin: false, readonly: !writable, writable, subs: mine.map((p) => p.sub).filter(Boolean) };
 }
 
+/**
+ * 旧版 API 的子域名视角：仅单一子域名授权的用户，把该子域名当作独立域名对外呈现，
+ * 避免返回主域名名称与整域名解析数。多子域名授权存在命名歧义，仍按原整域名行为。
+ */
+function legacySingleSub(acc: { admin: boolean; perms: SubPermission[] }, domain: PermDomain): string | null {
+  if (acc.admin) return null;
+  const mine = domainPerms(acc.perms, domain);
+  if (!mine.length || mine.some((p) => !p.sub)) return null;
+  const subs = [
+    ...new Set(
+      mine
+        .map((p) => String(p.sub || '').trim().toLowerCase().replace(/\.+$/, ''))
+        .filter(Boolean),
+    ),
+  ];
+  return subs.length === 1 ? subs[0] : null;
+}
+
+/** 子域名视角下，把上游记录名（相对主域名）转为相对授权子域名的名称 */
+function legacyRecordNameOut(name: any, sub: string): string {
+  const n = String(name ?? '').trim().toLowerCase().replace(/\.+$/, '');
+  if (n === sub) return '@';
+  if (n.endsWith('.' + sub)) return String(name).slice(0, -(sub.length + 1));
+  return String(name ?? '');
+}
+
+/** 子域名视角下，把客户端提交的相对名称还原为上游记录名 */
+function legacyRecordNameIn(name: any, sub: string): string {
+  const raw = String(name ?? '').trim();
+  const n = raw.toLowerCase().replace(/\.+$/, '');
+  if (!n || n === '@') return sub;
+  if (n === sub || n.endsWith('.' + sub)) return raw;
+  return `${raw}.${sub}`;
+}
+
+/** 旧版 API 的单子域名解析数量；优先读缓存，必要时回源云端统计并落库 */
+async function legacySubCount(info: { domain: any; account: any }, sub: string): Promise<number | null> {
+  const did = Number(info.domain?.id);
+  const cached = await loadSubCounts([did]);
+  const hit = cached.get(subCountKey(did, sub));
+  if (hit && Date.now() - hit.at < SUBCOUNT_TTL) return hit.count;
+  try {
+    const res = await fetchAllRecords(info.domain, info.account);
+    if (!res.ok || res.truncated) return null;
+    const count = (res.list || []).filter((r: any) => isRecordInScope(r.Name, sub)).length;
+    await saveSubCounts(did, new Map([[sub, count]])).catch(() => undefined);
+    return count;
+  } catch {
+    return null;
+  }
+}
+
 async function getDomainWithAccount(domainId: number, user?: any) {
   const d = await queryOne(`SELECT * FROM ${table('domain')} WHERE id = ?`, [domainId]);
   if (!d) return null;
@@ -2000,12 +2052,17 @@ export default async function domainRoutes(app: FastifyInstance) {
     const order = sort ? `ORDER BY ${sort} ${dir}` : 'ORDER BY A.id DESC';
     const offset = Math.max(0, Math.floor(Number(b.offset) || 0));
     const limit = Math.max(0, Math.min(10000, Math.floor(Number(b.limit) || 10)));
+    // 非管理员需要展开授权子域名后再分页，先取全部授权域名；管理员仍走 SQL 分页。
+    const sqlLimit = acc.admin ? limit : 10000;
+    const sqlOffset = acc.admin ? offset : 0;
     const from = `FROM ${table('domain')} A JOIN ${table('account')} B ON A.aid = B.id`;
-    const countRow: any = await queryOneDomainNorm(`SELECT COUNT(*) AS c ${from} WHERE ${where.join(' AND ')}`, params);
+    const countRow: any = acc.admin
+      ? await queryOneDomainNorm(`SELECT COUNT(*) AS c ${from} WHERE ${where.join(' AND ')}`, params)
+      : null;
     const rows: any[] = await queryDomainNorm(
       `SELECT A.*, B.type AS account_type, B.remark AS aremark, B.visibility AS account_visibility, B.owner_uid AS account_owner
        ${from} WHERE ${where.join(' AND ')} ${order} LIMIT ? OFFSET ?`,
-      [...params, limit, offset],
+      [...params, sqlLimit, sqlOffset],
     );
     const categories = await query(`SELECT id, name FROM ${table('domain_category')}`);
     const catMap = Object.fromEntries(categories.map((c: any) => [Number(c.id), String(c.name || '')]));
@@ -2025,10 +2082,49 @@ export default async function domainRoutes(app: FastifyInstance) {
         delete row.aid;
         delete row.thirdid;
         delete row.aremark;
+        delete row.name_norm;
       }
       return row;
     });
-    return { total: Number(countRow?.c || 0), rows: list };
+    if (acc.admin) return { total: Number(countRow?.c || 0), rows: list };
+
+    // 仅单一子域名授权的账户：把子域名本身作为域名返回，并给出该子域名的解析数。
+    const acctMap = await fetchAccountMap(rows.map((r: any) => Number(r.aid)));
+    const subRows = rows
+      .map((raw: any, index: number) => ({ raw, index, sub: legacySingleSub(acc, raw) }))
+      .filter((x) => !!x.sub);
+    const countMap = new Map<number, number | null>();
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < subRows.length) {
+        const item = subRows[cursor++];
+        const account = acctMap.get(Number(item.raw.aid));
+        countMap.set(item.index, await legacySubCount({ domain: item.raw, account }, String(item.sub)));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, subRows.length) }, worker));
+    const expanded = list.map((row: any, index: number) => {
+      const sub = legacySingleSub(acc, rows[index]);
+      if (!sub) return row;
+      const perm = domainPerms(acc.perms, rows[index]).find(
+        (p) => String(p.sub || '').trim().toLowerCase().replace(/\.+$/, '') === sub,
+      );
+      const count = countMap.get(index);
+      return {
+        ...row,
+        name: `${sub}.${rows[index].name}`,
+        recordcount: count === null || count === undefined ? Number(rows[index].recordcount || 0) : count,
+        _count_error: count === null || count === undefined,
+        _base_name: rows[index].name,
+        _sub: sub,
+        _key: `${rows[index].id}:${sub}`,
+        _readonly: Number(perm?.readonly || 0),
+        _owner: rows[index].account_visibility === 'private' && Number(rows[index].account_owner) === Number(req.user.uid),
+        expiretime: perm?.expiretime || rows[index].expiretime || null,
+        checkstatus: perm?.expiretime ? 1 : rows[index].checkstatus,
+      };
+    });
+    return { total: expanded.length, rows: expanded.slice(offset, offset + limit) };
   });
 
   app.post('/api/domain/:id', async (req: any, reply: any) => {
@@ -2052,6 +2148,15 @@ export default async function domainRoutes(app: FastifyInstance) {
     }
     const config = { ...meta, type: ctx.info.account.type, alias: LEGACY_ALIAS_TYPES.has(String(ctx.info.account.type)) };
     const data: any = { ...ctx.info.domain, config, recordLine, minTTL };
+    const viewSub = legacySingleSub(ctx.acc, ctx.info.domain);
+    if (viewSub) {
+      const count = await legacySubCount(ctx.info, viewSub);
+      data._base_name = ctx.info.domain.name;
+      data._sub = viewSub;
+      data.name = `${viewSub}.${ctx.info.domain.name}`;
+      if (count !== null) data.recordcount = count;
+    }
+    if (!ctx.acc.admin) delete data.name_norm;
     if (asText(auth.body.loginurl) === '1') {
       // 快捷登录签发的是"整域名"会话，必须先把调用者的细粒度授权收口：
       // 只有整域名（sub 为空）授权才能换取该会话，只读授权签发只读会话，
@@ -2086,11 +2191,64 @@ export default async function domainRoutes(app: FastifyInstance) {
     const limit = Math.max(0, Math.min(10000, Math.floor(Number(b.limit) || 10)));
     const offset = Math.max(0, Math.floor(Number(b.offset) || 0));
     const page = limit > 0 ? Math.floor(offset / limit) + 1 : 1;
+    const viewSub = legacySingleSub(ctx.acc, ctx.info.domain);
+    if (viewSub) {
+      // 子域名视角：厂商通常按整 Zone 分页且不支持子树过滤，先取全量记录再按授权范围筛选，
+      // 否则子域名记录不在首页时会被误判为空，且 subdomain=cs 只匹配名为 cs 的记录。
+      const all = await fetchAllRecords(ctx.info.domain, ctx.info.account);
+      if (all.ok && !all.truncated) {
+        const reqSub = asText(b.subdomain);
+        const kw = asText(b.keyword).toLowerCase();
+        const wantedValue = asText(b.value).toLowerCase();
+        const wantedType = asText(b.type).toUpperCase();
+        const wantedLine = asText(b.line);
+        const wantedStatus = asText(b.status);
+        let scoped = (all.list || []).filter((r: any) => isRecordInScope(r.Name, viewSub));
+        if (reqSub) scoped = scoped.filter((r: any) => isRecordInScope(r.Name, reqSub));
+        if (kw) {
+          scoped = scoped.filter((r: any) => {
+            const value = (Array.isArray(r.Value) ? r.Value.join(',') : String(r.Value ?? '')).toLowerCase();
+            return (
+              String(r.Name ?? '').toLowerCase().includes(kw) ||
+              value.includes(kw) ||
+              String(r.Remark ?? '').toLowerCase().includes(kw)
+            );
+          });
+        }
+        if (wantedValue) {
+          scoped = scoped.filter((r: any) =>
+            (Array.isArray(r.Value) ? r.Value.join(',') : String(r.Value ?? '')).toLowerCase().includes(wantedValue),
+          );
+        }
+        if (wantedType) scoped = scoped.filter((r: any) => String(r.Type ?? '').toUpperCase() === wantedType);
+        if (wantedLine) scoped = scoped.filter((r: any) => String(r.Line ?? '') === wantedLine);
+        if (wantedStatus) scoped = scoped.filter((r: any) => String(r.Status ?? '') === wantedStatus);
+        const pageLimit = limit > 0 ? limit : 10;
+        const pageRows = scoped.slice(offset, offset + pageLimit);
+        let lineMap: Record<string, string> = {};
+        if (pageRows.length && typeof ctx.provider.getRecordLine === 'function') {
+          const lines = await ctx.provider.getRecordLine().catch(() => false as const);
+          if (lines) for (const [name, lineId] of Object.entries(lines)) lineMap[String(lineId)] = name;
+        }
+        return {
+          total: scoped.length,
+          rows: pageRows.map((r: any) => ({
+            ...r,
+            Domain: `${viewSub}.${ctx.info.domain.name}`,
+            Name: legacyRecordNameOut(r.Name, viewSub),
+            LineName: lineMap[String(r.Line)] || r.Line,
+          })),
+        };
+      }
+    }
+    // 单一子域名授权时，必须把该子域名下推给厂商过滤；否则厂商按整 Zone 分页，
+    // 子域名记录不在当前页时会被误判为空列表。
+    const providerSub = viewSub || asText(b.subdomain) || null;
     const res = await ctx.provider.getDomainRecords(
       page,
       limit > 0 ? limit : 10,
       asText(b.keyword) || null,
-      asText(b.subdomain) || null,
+      providerSub,
       asText(b.value) || null,
       asText(b.type) || null,
       asText(b.line) || null,
@@ -2102,6 +2260,10 @@ export default async function domainRoutes(app: FastifyInstance) {
     if (res === false) return { total: 0, rows: [] };
     const rawList = res.list || [];
     let list = rawList;
+    const hasFilter = !!(
+      asText(b.keyword) || asText(b.subdomain) || asText(b.value) ||
+      asText(b.type) || asText(b.line) || asText(b.status)
+    );
     if (!ctx.acc.admin) {
       list = filterRecords(ctx.acc, ctx.info.domain, list);
       const fullAccess = domainPerms(ctx.acc.perms, ctx.info.domain).some((p) => !p.sub);
@@ -2112,6 +2274,14 @@ export default async function domainRoutes(app: FastifyInstance) {
         res.total = (page - 1) * limit + rawCount + (rawCount >= limit ? 1 : 0);
       }
     }
+    if (viewSub) {
+      // 子域名视角：记录名相对授权子域名返回（@ 表示子域名本身）。
+      list = list.map((r: any) => ({ ...r, Name: legacyRecordNameOut(r.Name, viewSub) }));
+      if (!hasFilter) {
+        const count = await legacySubCount(ctx.info, viewSub);
+        if (count !== null) res.total = count;
+      }
+    }
     let lineMap: Record<string, string> = {};
     if (list.length && typeof ctx.provider.getRecordLine === 'function') {
       const lines = await ctx.provider.getRecordLine().catch(() => false as const);
@@ -2120,7 +2290,7 @@ export default async function domainRoutes(app: FastifyInstance) {
       }
     }
     const rows = list.map((r: any) => ({ ...r, LineName: lineMap[String(r.Line)] || r.Line }));
-    const noFilter = !asText(b.keyword) && !asText(b.subdomain) && !asText(b.value) && !asText(b.type) && !asText(b.line) && !asText(b.status);
+    const noFilter = !hasFilter;
     if (ctx.acc.admin && noFilter && typeof res.total === 'number' && Number(ctx.info.domain.recordcount) !== Number(res.total)) {
       await query(`UPDATE ${table('domain')} SET recordcount = ? WHERE id = ?`, [Number(res.total), id]);
     }
@@ -2140,21 +2310,23 @@ export default async function domainRoutes(app: FastifyInstance) {
     const type = asText(b.type);
     const value = asText(b.value, 4096);
     if (!name || !type || !value) return { code: -1, msg: '参数不能为空' };
+    const sub = legacySingleSub(ctx.acc, ctx.info.domain);
+    const upstreamName = sub ? legacyRecordNameIn(name, sub) : name;
     const typeErr = legacyTypeError(ctx.info.account.type, type);
     if (typeErr) return { code: -1, msg: typeErr };
-    const invalid = validateRecordInput(type, name, value);
+    const invalid = validateRecordInput(type, upstreamName, value);
     if (invalid) return { code: -1, msg: invalid };
-    const err = writeErr(ctx.acc, ctx.info.domain, name);
+    const err = writeErr(ctx.acc, ctx.info.domain, upstreamName);
     if (err) return { code: -1, msg: err };
     // 未传 line 时保持各厂商默认线路，不能统一塞成 "default"（DNSPod/华为云默认值不同）
     const line = asText(b.line);
     const rid = await ctx.provider.addDomainRecord(
-      name, type, value, line || undefined, legacyNumber(b.ttl, 600), legacyNumber(b.mx, 1),
+      upstreamName, type, value, line || undefined, legacyNumber(b.ttl, 600), legacyNumber(b.mx, 1),
       b.weight !== undefined && b.weight !== '' ? legacyNumber(b.weight, 0) : null, asText(b.remark) || null,
     );
     if (!rid) return { code: -1, msg: '添加解析记录失败，' + ctx.provider.getError() };
     await bumpRecordCount(id, 1);
-    audit(req, { targetType: 'record', targetId: String(rid), targetName: recFull(name, ctx.info.domain.name), summary: `旧版API添加解析 ${name} ${type} ${value}` });
+    audit(req, { targetType: 'record', targetId: String(rid), targetName: recFull(upstreamName, ctx.info.domain.name), summary: `旧版API添加解析 ${upstreamName} ${type} ${value}` });
     return { code: 0, msg: '添加解析记录成功！' };
   });
 
@@ -2170,6 +2342,8 @@ export default async function domainRoutes(app: FastifyInstance) {
     const type = asText(b.type);
     const value = asText(b.value, 4096);
     if (!recordid || !name || !type || !value) return { code: -1, msg: '参数不能为空' };
+    const sub = legacySingleSub(ctx.acc, ctx.info.domain);
+    const upstreamName = sub ? legacyRecordNameIn(name, sub) : name;
     const typeErr = legacyTypeError(ctx.info.account.type, type);
     if (typeErr) return { code: -1, msg: typeErr };
     let cur: any = null;
@@ -2178,19 +2352,19 @@ export default async function domainRoutes(app: FastifyInstance) {
       if (!cur || !(await recordBelongsToDomain(ctx.provider, ctx.info, recordid, cur))) return { code: -1, msg: '无权限操作该记录' };
       let e = writeErr(ctx.acc, ctx.info.domain, cur.Name);
       if (e) return { code: -1, msg: e };
-      e = writeErr(ctx.acc, ctx.info.domain, name);
+      e = writeErr(ctx.acc, ctx.info.domain, upstreamName);
       if (e) return { code: -1, msg: '新记录超出授权子域名范围' };
     }
-    const invalid = validateRecordInput(type, name, value);
+    const invalid = validateRecordInput(type, upstreamName, value);
     if (invalid) return { code: -1, msg: invalid };
     const line = asText(b.line);
     const ok = await ctx.provider.updateDomainRecord(
-      recordid, name, type, value, line || undefined, legacyNumber(b.ttl, 600), legacyNumber(b.mx, 1),
+      recordid, upstreamName, type, value, line || undefined, legacyNumber(b.ttl, 600), legacyNumber(b.mx, 1),
       b.weight !== undefined && b.weight !== '' ? legacyNumber(b.weight, 0) : null, asText(b.remark) || null,
     );
     if (!ok) return { code: -1, msg: '修改解析记录失败，' + ctx.provider.getError() };
     invalidateDomainRecordCaches(id);
-    audit(req, { targetType: 'record', targetId: recordid, targetName: recFull(name, ctx.info.domain.name), summary: `旧版API修改解析 ${name} ${type} ${value}` });
+    audit(req, { targetType: 'record', targetId: recordid, targetName: recFull(upstreamName, ctx.info.domain.name), summary: `旧版API修改解析 ${upstreamName} ${type} ${value}` });
     return { code: 0, msg: '修改解析记录成功！' };
   });
 

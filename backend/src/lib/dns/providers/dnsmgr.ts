@@ -9,6 +9,7 @@ export class DnsmgrDns implements DnsProvider {
   private baseUrl: string;
   private error = '';
   private domainid: string;
+  private domainName: string;
   private domainInfo: any = null;
 
   constructor(config: Record<string, any>) {
@@ -16,6 +17,7 @@ export class DnsmgrDns implements DnsProvider {
     this.key = config.key || '';
     this.baseUrl = String(config.base_url || '').replace(/\/+$/, '');
     this.domainid = config.domainid || '';
+    this.domainName = String(config.domain || '');
   }
 
   getError() {
@@ -114,7 +116,7 @@ export class DnsmgrDns implements DnsProvider {
     if (data?.rows) {
       const list: RecordInfo[] = data.rows.map((row: any) => ({
         RecordId: row.RecordId,
-        Domain: row.Domain,
+        Domain: this.domainName || row.Domain,
         Name: row.Name,
         Type: row.Type,
         Value: row.Value,
@@ -158,7 +160,22 @@ export class DnsmgrDns implements DnsProvider {
   }
 
   async updateDomainRecordRemark(RecordId: string, Remark: string | null): Promise<boolean> {
-    return (await this.sendRequest('/api/record/remark/' + this.domainid, { recordid: RecordId, remark: Remark ?? '' })) !== false;
+    const ok = (await this.sendRequest('/api/record/remark/' + this.domainid, { recordid: RecordId, remark: Remark ?? '' })) !== false;
+    if (ok) return true;
+    // 部分上游的专用备注接口不生效，但更新接口支持备注：回退为「原值 + 新备注」更新。
+    const cur = await this.getDomainRecordInfo(RecordId);
+    if (!cur || typeof cur.Value !== 'string') return false;
+    return this.updateDomainRecord(
+      RecordId,
+      cur.Name,
+      cur.Type,
+      cur.Value,
+      cur.Line || 'default',
+      Number(cur.TTL || 600),
+      cur.MX ?? 1,
+      cur.Weight ?? null,
+      Remark,
+    );
   }
 
   async setDomainRecordStatus(RecordId: string, Status: string) {
