@@ -40,6 +40,11 @@ function isAdmin(user: any): boolean {
   return checkLevel(user, 2);
 }
 
+/** 旧库缺少后加列时，显式列查询会报未知列；此时回退 SELECT *，避免整个备份页不可用。 */
+function isUnknownColumn(e: any): boolean {
+  return /unknown column|ER_BAD_FIELD_ERROR|no such column|has no column named/i.test(String(e?.message || e));
+}
+
 /** 显式提交的凭据：掩码/空值代表“沿用旧值”，不能用于新主机认证。 */
 function explicitSecret(config: any, key: string): string {
   const value = config && typeof config === 'object' ? config[key] : undefined;
@@ -159,6 +164,7 @@ export default async function backupRoutes(app: FastifyInstance) {
       void emitEvent('backup.completed', { job_id: r.jobId, scope, file: r.file });
       return { code: 0, msg: '备份完成', data: r };
     } catch (e: any) {
+      console.error('[backup] 导出失败:', e?.message || e);
       return reply.send({ code: -1, msg: publicError(e) });
     }
   });
@@ -175,12 +181,22 @@ export default async function backupRoutes(app: FastifyInstance) {
     const whereSql = mineOnly ? ' WHERE owner_uid = ?' : '';
     const whereParams = mineOnly ? [req.user.uid] : [];
     // 列表不返回 checksum 与 meta（表统计 JSON）：详情/下载接口才需要。
-    const rows = await query(
-      `SELECT id, kind, scope, owner_uid, status, file_name, file_size, dest, dest_id,
-              include_logs, schedule_id, error, created_at, finished_at
-       FROM ${table('backup_job')}${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`,
-      [...whereParams, size, pageOffset],
-    );
+    let rows: any[];
+    try {
+      rows = await query(
+        `SELECT id, kind, scope, owner_uid, status, file_name, file_size, dest, dest_id,
+                include_logs, schedule_id, error, created_at, finished_at
+         FROM ${table('backup_job')}${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`,
+        [...whereParams, size, pageOffset],
+      );
+    } catch (e: any) {
+      if (!isUnknownColumn(e)) throw e;
+      console.warn(`[backup] 备份任务列表列不兼容，回退 SELECT *：${e?.message || e}`);
+      rows = await query(
+        `SELECT * FROM ${table('backup_job')}${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`,
+        [...whereParams, size, pageOffset],
+      );
+    }
     const statusRows: any[] = await query(
       `SELECT status, COUNT(*) AS c FROM ${table('backup_job')}${whereSql} GROUP BY status`,
       whereParams,
@@ -513,10 +529,17 @@ export default async function backupRoutes(app: FastifyInstance) {
   // ===== 目的地 =====
   app.get('/api/backup/destinations', auth, async (req: any, reply: any) => {
     if (!isAdmin(req.user)) return reply.code(403).send({ code: -1, msg: '无权限' });
-    const rows = await query<any>(
-      `SELECT id, name, type, config, enabled, last_test_at, last_test_ok, last_test_msg, addtime
-       FROM ${table('backup_destination')} ORDER BY id DESC`,
-    );
+    let rows: any[];
+    try {
+      rows = await query<any>(
+        `SELECT id, name, type, config, enabled, last_test_at, last_test_ok, last_test_msg, addtime
+         FROM ${table('backup_destination')} ORDER BY id DESC`,
+      );
+    } catch (e: any) {
+      if (!isUnknownColumn(e)) throw e;
+      console.warn(`[backup] 备份目的地列表列不兼容，回退 SELECT *：${e?.message || e}`);
+      rows = await query<any>(`SELECT * FROM ${table('backup_destination')} ORDER BY id DESC`);
+    }
     return {
       code: 0,
       data: rows.map((r) => ({ ...r, config: maskConfig(decryptConfig(r.config) || {}) })),

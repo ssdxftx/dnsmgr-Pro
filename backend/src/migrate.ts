@@ -733,7 +733,27 @@ async function migrateBackupAndVault(): Promise<void> {
       KEY idx_created (created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
   );
-  await ensureColumn('backup_job', 'schedule_id', "int(11) unsigned NOT NULL DEFAULT '0'");
+  // 旧库可能只有早期版本的 backup_job 列集合；列表/导出接口已改为显式列，
+  // 缺失任一列都会让「立即备份」直接失败，因此逐列补齐而不是只补 schedule_id。
+  for (const [column, definition] of [
+    ['kind', "varchar(16) NOT NULL DEFAULT 'manual'"],
+    ['scope', "varchar(8) NOT NULL DEFAULT 'site'"],
+    ['owner_uid', "int(11) unsigned NOT NULL DEFAULT '0'"],
+    ['status', "varchar(12) NOT NULL DEFAULT 'running'"],
+    ['file_name', 'varchar(255) DEFAULT NULL'],
+    ['file_size', "bigint(20) NOT NULL DEFAULT '0'"],
+    ['checksum', 'char(64) DEFAULT NULL'],
+    ['dest', "varchar(12) NOT NULL DEFAULT 'local'"],
+    ['dest_id', "int(11) unsigned NOT NULL DEFAULT '0'"],
+    ['include_logs', "tinyint(1) NOT NULL DEFAULT '1'"],
+    ['schedule_id', "int(11) unsigned NOT NULL DEFAULT '0'"],
+    ['error', 'varchar(500) DEFAULT NULL'],
+    ['meta', 'text DEFAULT NULL'],
+    ['created_at', 'datetime DEFAULT NULL'],
+    ['finished_at', 'datetime DEFAULT NULL'],
+  ] as Array<[string, string]>) {
+    await ensureColumn('backup_job', column, definition);
+  }
   await ensureIndex('backup_job', 'idx_owner_created', '(`owner_uid`,`created_at`)');
 
   await query(
@@ -750,6 +770,15 @@ async function migrateBackupAndVault(): Promise<void> {
       PRIMARY KEY (id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
   );
+  for (const [column, definition] of [
+    ['enabled', "tinyint(1) NOT NULL DEFAULT '1'"],
+    ['last_test_at', 'datetime DEFAULT NULL'],
+    ['last_test_ok', 'tinyint(1) DEFAULT NULL'],
+    ['last_test_msg', 'varchar(300) DEFAULT NULL'],
+    ['addtime', 'datetime DEFAULT NULL'],
+  ] as Array<[string, string]>) {
+    await ensureColumn('backup_destination', column, definition);
+  }
 
   await query(
     `CREATE TABLE IF NOT EXISTS ${table('backup_schedule')} (
@@ -773,6 +802,25 @@ async function migrateBackupAndVault(): Promise<void> {
       KEY idx_next (enabled, next_run)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
   );
+  for (const [column, definition] of [
+    ['scope', "varchar(8) NOT NULL DEFAULT 'site'"],
+    ['freq', "varchar(10) NOT NULL DEFAULT 'daily'"],
+    ['hour', "tinyint(4) NOT NULL DEFAULT '3'"],
+    ['minute', "tinyint(4) NOT NULL DEFAULT '0'"],
+    ['weekday', "tinyint(4) NOT NULL DEFAULT '1'"],
+    ['include_logs', "tinyint(1) NOT NULL DEFAULT '0'"],
+    ['dest_id', "int(11) unsigned NOT NULL DEFAULT '0'"],
+    ['keep_count', "int(11) NOT NULL DEFAULT '7'"],
+    ['keep_days', "int(11) NOT NULL DEFAULT '30'"],
+    ['enabled', "tinyint(1) NOT NULL DEFAULT '1'"],
+    ['next_run', 'datetime DEFAULT NULL'],
+    ['last_run', 'datetime DEFAULT NULL'],
+    ['last_result', 'varchar(300) DEFAULT NULL'],
+    ['addtime', 'datetime DEFAULT NULL'],
+  ] as Array<[string, string]>) {
+    await ensureColumn('backup_schedule', column, definition);
+  }
+  await ensureIndex('backup_schedule', 'idx_next', '(`enabled`, `next_run`)');
 
   await query(
     `CREATE TABLE IF NOT EXISTS ${table('user_vault')} (
