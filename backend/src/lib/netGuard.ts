@@ -220,7 +220,9 @@ type PinResolver = (u: URL) => Promise<{ address: string; family: number } | nul
 const dnsPinCache = new Map<string, { at: number; value: { address: string; family: number } | null }>();
 const DNS_PIN_TTL = 30_000;
 
-// 解析域名并校验其全部地址；返回首个地址用于 pin。IP 字面量直接校验后返回 null（无需 pin）
+// 解析域名并校验其全部地址；优先选 IPv4 用于 pin。IP 字面量直接校验后返回 null（无需 pin）。
+// 很多主机的 AAAA 可解析但本机没有 IPv6 路由，按解析顺序固定到 IPv6 会让请求直接 ENETUNREACH，
+// 因此只要存在 IPv4 就选 IPv4，仅在纯 IPv6 环境下才使用 IPv6。
 async function resolveForPin(host: string, blocked: (ip: string) => boolean, blockMsg: string): Promise<{ address: string; family: number } | null> {
   const h = String(host || '').replace(/^\[|\]$/g, '');
   if (!h) throw new Error('地址不能为空');
@@ -236,7 +238,7 @@ async function resolveForPin(host: string, blocked: (ip: string) => boolean, blo
   for (const a of addrs) {
     if (blocked(a.address)) throw new Error(blockMsg);
   }
-  const first = addrs[0];
+  const first = addrs.find((a) => a.family === 4) || addrs[0];
   const value = { address: first.address, family: first.family === 6 ? 6 : 4 };
   if (dnsPinCache.size > 500) dnsPinCache.clear();
   dnsPinCache.set(cacheKey, { at: Date.now(), value });

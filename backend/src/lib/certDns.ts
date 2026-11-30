@@ -56,8 +56,13 @@ async function fetchAllRecords(provider: any, name: string, type: string | null)
   return all;
 }
 
+// 记录名可能按「账户可见 Zone」返回：子域名授权账户（如只授权 cs.daiv.qzz.io）里
+// _acme-challenge.cs 会显示成 _acme-challenge。按完整名或父子前缀关系匹配，
+// 否则挑战记录永远匹配不到，导致无法去重、签发后也无法清理。
 function recordMatches(v: any, row: DnsRecord): boolean {
-  if (normName(v.Name) !== normName(row.name)) return false;
+  const actual = normName(v.Name);
+  const expected = normName(row.name);
+  if (actual !== expected && !actual.startsWith(expected + '.') && !expected.startsWith(actual + '.')) return false;
   if (String(v.Type) !== String(row.type)) return false;
   const val = Array.isArray(v.Value) ? v.Value.join(',') : v.Value;
   return normValue(val) === normValue(row.value);

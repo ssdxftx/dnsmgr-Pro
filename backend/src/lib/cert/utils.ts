@@ -79,7 +79,9 @@ export async function getMainDomain(host: string): Promise<string> {
 }
 
 function extractCN(subject: string): string {
-  const m = subject.match(/(?:^|,\s*)CN\s*=\s*([^,]+)/i);
+  // Node 的 X509Certificate 把 RDN 用换行分隔（如 "C=AT\nO=ZeroSSL\nCN=..."），
+  // 只按逗号/行首匹配会漏掉带多个字段的颁发者，导致 issuer 为空。
+  const m = subject.match(/(?:^|[\n,]\s*)CN\s*=\s*([^,\n]+)/i);
   return m ? m[1].trim() : '';
 }
 
