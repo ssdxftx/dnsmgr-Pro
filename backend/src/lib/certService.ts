@@ -242,6 +242,9 @@ export class CertOrderService {
     const expectedStatus = Number(pre.status);
     const token = await this.lockOrder(expectedStatus);
     try {
+      // 拿到租约后立刻落一行日志：否则处理刚开始（或进程被重启/中断）时
+      // 订单已有 processid 但日志文件还没创建，前端查看日志会提示「日志文件不存在」。
+      this.saveLog(new Date().toISOString() + ' - 开始处理证书订单 #' + this.oid + '（状态 ' + expectedStatus + '）');
       try {
         await this.load();
       } catch (e: any) {

@@ -865,12 +865,28 @@ export default async function certRoutes(app: FastifyInstance) {
     if (!(await canAccessCertOrder(id, req.user))) {
       return reply.code(404).send({ code: -1, msg: '证书订单不存在' });
     }
-    // processid 在释放租约时会清空，日志文件标识要回退到 last_processid
-    const row = await queryOne(`SELECT processid, last_processid FROM ${table('cert_order')} WHERE id = ?`, [id]);
-    const processid = safeProcessId(row?.processid) || safeProcessId(row?.last_processid);
-    if (!processid) return { code: -1, msg: '无日志' };
-    const file = join(LOG_DIR, processid + '.log');
-    if (!existsSync(file)) return { code: -1, msg: '日志文件不存在' };
+    // processid 在释放租约时会清空，日志文件标识要回退到 last_processid。
+    // 两个都要尝试：处理中断/重启后 processid 可能指向一个尚未创建的文件，
+    // 而 last_processid 仍保留上一次运行的完整日志。
+    const row = await queryOne(`SELECT processid, last_processid, islock FROM ${table('cert_order')} WHERE id = ?`, [id]);
+    const candidates = [safeProcessId(row?.processid), safeProcessId(row?.last_processid)].filter(
+      (v, i, arr) => !!v && arr.indexOf(v) === i,
+    ) as string[];
+    if (!candidates.length) return { code: -1, msg: '无日志' };
+    const findLog = (): string | null => {
+      for (const pid of candidates) {
+        const file = join(LOG_DIR, pid + '.log');
+        if (existsSync(file)) return file;
+      }
+      return null;
+    };
+    let file = findLog();
+    // 日志先由 appendLog 异步落盘；处理中的订单刚拿到锁时可能还差几毫秒，短暂重试避免误报文件不存在
+    for (let i = 0; !file && Number(row?.islock) === 1 && i < 5; i++) {
+      await new Promise((r) => setTimeout(r, 80));
+      file = findLog();
+    }
+    if (!file) return { code: -1, msg: Number(row?.islock) === 1 ? '日志正在生成，请稍后刷新' : '无日志' };
     return { code: 0, data: await readLogTail(file) };
   });
 
