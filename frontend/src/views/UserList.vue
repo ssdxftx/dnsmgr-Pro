@@ -102,6 +102,34 @@
             <n-button class="perm-add" size="small" dashed @click="addPerm">{{ t('userList.addSubPermission') }}</n-button>
           </div>
         </n-form-item>
+        <n-form-item v-if="form.level === 1" :label="t('userList.cdnPermission')">
+          <div class="perm-list">
+            <n-text depth="3" style="font-size: 12px; display: block; margin-bottom: 8px">{{ t('userList.cdnPermissionHint') }}</n-text>
+            <div v-for="(p, idx) in form.cdn_permission" :key="stableKey(p, idx)" class="perm-item">
+              <div class="perm-row">
+                <n-select
+                  v-model:value="p.domain"
+                  :options="cdnDomainOptions"
+                  :placeholder="t('userList.cdnDomainPlaceholder')"
+                  filterable
+                  tag
+                  :loading="cdnOptionBusy"
+                  class="perm-domain"
+                />
+                <div class="perm-actions">
+                  <n-select v-model:value="p.aid" :options="cdnAidOptions" class="perm-mode" />
+                  <n-button size="small" type="error" quaternary @click="removeCdnPerm(idx)">{{ t('common.delete') }}</n-button>
+                </div>
+              </div>
+              <div class="perm-row">
+                <n-checkbox v-model:checked="p.include_sub">{{ t('userList.cdnIncludeSub') }}</n-checkbox>
+                <n-select v-model:value="p.readonly" :options="cdnModeOptions" class="perm-mode" />
+              </div>
+              <n-date-picker v-model:value="p.expiretime" type="datetime" value-format="yyyy-MM-dd HH:mm:ss" clearable :placeholder="t('userList.expirePlaceholder')" style="width: 100%" />
+            </div>
+            <n-button class="perm-add" size="small" dashed @click="addCdnPerm">{{ t('userList.addCdnPermission') }}</n-button>
+          </div>
+        </n-form-item>
       </n-form>
       </n-spin>
       <template #footer>
@@ -118,7 +146,7 @@
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useResponsive } from '../composables/useResponsive';
 import { useI18n } from 'vue-i18n';
-import { NButton, NDatePicker, NInput, NTag, useMessage, useDialog } from 'naive-ui';
+import { NButton, NCheckbox, NDatePicker, NInput, NTag, useMessage, useDialog } from 'naive-ui';
 import { AddOutline, SearchOutline, RefreshOutline, PeopleOutline, ShieldCheckmarkOutline, KeyOutline } from '@vicons/ionicons5';
 import { api, getUser } from '../api';
 import PageHeader from '../components/PageHeader.vue';
@@ -150,7 +178,7 @@ const editingId = ref<number | null>(null);
 // 请求序号：慢网下先后打开两个用户时，旧响应不得覆盖新弹窗表单
 let editSeq = 0;
 const saveBusy = ref(false);
-const form = reactive<any>({ username: '', password: '', repwd: '', is_api: 0, apikey: '', level: 1, check_whole: false, stat_cache: false, permission: [], confirmPassword: '' });
+const form = reactive<any>({ username: '', password: '', repwd: '', is_api: 0, apikey: '', level: 1, check_whole: false, stat_cache: false, permission: [], cdn_permission: [], confirmPassword: '' });
 watch(showEdit, (v) => {
   if (!v) {
     form.password = '';
@@ -196,6 +224,17 @@ const levelOptions = computed(() => [
 const modeOptions = computed(() => [
   { label: t('userList.freeResolve'), value: 0 },
   { label: t('userList.readOnlyView'), value: 1 },
+]);
+const cdnModeOptions = computed(() => [
+  { label: t('userList.cdnWritable'), value: 0 },
+  { label: t('userList.readOnlyView'), value: 1 },
+]);
+const cdnDomainOptions = ref<any[]>([]);
+const cdnAccountOptions = ref<any[]>([]);
+const cdnOptionBusy = ref(false);
+const cdnAidOptions = computed(() => [
+  { label: t('userList.cdnScopeAll'), value: 0 },
+  ...cdnAccountOptions.value.map((a: any) => ({ label: `${a.name}（${a.typename || a.type}）`, value: Number(a.id) })),
 ]);
 
 const pagination = reactive({
@@ -359,6 +398,31 @@ function addPerm() {
 function removePerm(idx: number) {
   form.permission.splice(idx, 1);
 }
+function addCdnPerm() {
+  form.cdn_permission.push({ domain: '', aid: 0, include_sub: 1, readonly: 0, expiretime: null });
+}
+function removeCdnPerm(idx: number) {
+  form.cdn_permission.splice(idx, 1);
+}
+async function loadCdnGrantOptions() {
+  if (cdnOptionBusy.value) return;
+  cdnOptionBusy.value = true;
+  try {
+    const [domains, accounts] = await Promise.all([
+      api<any>('GET', '/cdn/domains/options', { limit: 5000 }).catch(() => ({ code: -1, data: [] } as any)),
+      api<any>('GET', '/cdn/accounts').catch(() => ({ code: -1, data: [] } as any)),
+    ]);
+    if (domains.code === 0) {
+      const names = [...new Set((domains.data || []).map((d: any) => String(d.name || '').trim()).filter(Boolean))];
+      cdnDomainOptions.value = names.map((name: string) => ({ label: name, value: name }));
+    }
+    if (accounts.code === 0) {
+      cdnAccountOptions.value = (accounts.data || []).filter((a: any) => a.visibility === 'shared');
+    }
+  } finally {
+    cdnOptionBusy.value = false;
+  }
+}
 function genApikey() {
   form.apikey = randomStr(16);
 }
@@ -382,7 +446,9 @@ function openAdd() {
   form.check_whole = false;
   form.stat_cache = false;
   form.permission = [];
+  form.cdn_permission = [];
   form.confirmPassword = '';
+  void loadCdnGrantOptions();
   origApi.is_api = 0;
   origApi.apikey = '';
   origLevel.value = 1;
@@ -413,6 +479,14 @@ async function openEdit(row: any) {
       form.permission = (res.data.permission || []).map((p: any) =>
         typeof p === 'string' ? { domain: p, sub: '', readonly: 0, expiretime: null } : { domain: p.domain, sub: p.sub || '', readonly: Number(p.readonly || 0), expiretime: p.expiretime || null },
       );
+      form.cdn_permission = (res.data.cdn_permission || []).map((p: any) => ({
+        domain: String(p.domain || ''),
+        aid: Number(p.aid || 0),
+        include_sub: Number(p.include_sub) === 1 ? 1 : 0,
+        readonly: Number(p.readonly || 0),
+        expiretime: p.expiretime || null,
+      }));
+      void loadCdnGrantOptions();
     } else {
       showEdit.value = false;
       message.error(res.msg);
@@ -440,6 +514,7 @@ async function save() {
   if (form.level !== 2) body.stat_cache = form.stat_cache ? 1 : 0;
   if (form.level === 1) {
     body.permission = form.permission;
+    body.cdn_permission = form.cdn_permission;
     body.check_whole = form.check_whole ? 1 : 0;
   }
   if (editingId.value) {

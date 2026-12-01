@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { table, withTransaction, listColumns, isDuplicateError } from '../../db.js';
 import { invalidateAllUserPermissions } from '../../auth.js';
+import { invalidateAllCdnPermissions } from '../cdn/access.js';
 import { invalidateEventSubscriptions } from '../events.js';
 import { bumpCdnAccountEpoch } from '../cdn/cacheEpoch.js';
 import { isGeneratedColumn, type TransactionFn } from '../../db/types.js';
@@ -973,6 +974,37 @@ export async function importArchive(file: string, opts: ImportOptions): Promise<
               rep.inserted++;
               continue;
             }
+            case 'cdn_permission': {
+              row.uid = uidMap.get(Number(row.uid)) ?? 0;
+              if (!row.uid) {
+                rep.skipped++;
+                continue;
+              }
+              const domain = String(row.domain || '').trim().toLowerCase().replace(/\.+$/, '').slice(0, 253);
+              if (!domain) {
+                rep.skipped++;
+                continue;
+              }
+              const aidRaw = Number(row.aid || 0);
+              const aid = Number.isFinite(aidRaw) && aidRaw > 0 ? Math.trunc(aidRaw) : 0;
+              const includeSub = Number(row.include_sub) === 1 ? 1 : 0;
+              const dup = await q(
+                `SELECT id FROM ${table('cdn_permission')} WHERE uid = ? AND aid = ? AND domain = ? AND include_sub = ? LIMIT 1`,
+                [row.uid, aid, domain, includeSub],
+              );
+              if (dup.length) {
+                rep.reused++;
+                continue;
+              }
+              delete row.id;
+              row.domain = domain;
+              row.aid = aid;
+              row.include_sub = includeSub;
+              row.readonly = Number(row.readonly) === 1 ? 1 : 0;
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
             case 'audit_log': {
               row.uid = uidMap.get(Number(row.uid)) ?? 0;
               delete row.id;
@@ -1071,6 +1103,7 @@ export async function importArchive(file: string, opts: ImportOptions): Promise<
 
     // 恢复可能替换权限与事件订阅：提交后立即丢弃进程内缓存。
     invalidateAllUserPermissions();
+    invalidateAllCdnPermissions();
     invalidateEventSubscriptions();
     bumpCdnAccountEpoch();
     return report;

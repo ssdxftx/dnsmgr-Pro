@@ -647,7 +647,7 @@ export default async function backupRoutes(app: FastifyInstance) {
         Number(b.dest_id || 0),
         Math.max(1, Number(b.keep_count || 7)),
         Math.max(1, Number(b.keep_days || 30)),
-        b.enabled === false ? 0 : 1,
+        b.enabled === false || Number(b.enabled) === 0 ? 0 : 1,
         next,
       ],
     );
@@ -678,7 +678,7 @@ export default async function backupRoutes(app: FastifyInstance) {
         Number(b.dest_id || 0),
         Math.max(1, Number(b.keep_count || 7)),
         Math.max(1, Number(b.keep_days || 30)),
-        b.enabled === false ? 0 : 1,
+        b.enabled === false || Number(b.enabled) === 0 ? 0 : 1,
         computeNextRun(b),
         id,
       ],

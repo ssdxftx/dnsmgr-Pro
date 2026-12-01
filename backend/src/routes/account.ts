@@ -5,6 +5,7 @@ import { getDnsProvider, dnsProviders, ADMIN_ONLY_DNS_TYPES } from '../lib/dns/f
 import { getCdnProvider, cdnConfig, getCdnConfigList, pickCdnConfig } from '../lib/cdn/factory.js';
 import { encryptAccountConfig, isSecretKey, maskConfig, mergeMaskedConfig, readAccountConfig, SECRET_MASK } from '../lib/secret.js';
 import { getVisibleAccount, listVisibleAccounts } from '../lib/accounts/visibility.js';
+import { canReadCdnAccount, getCdnPermissions, listCdnAccountsForUser } from '../lib/cdn/access.js';
 import { getDekForWrite } from '../lib/vault/service.js';
 import { bumpCdnAccountEpoch } from '../lib/cdn/cacheEpoch.js';
 import { getCachedZones, setCachedZones } from '../lib/cdn/zonesCache.js';
@@ -191,16 +192,37 @@ export default async function accountRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/cdn/accounts', auth, async (req: any) => {
-    const rows = await listVisibleAccounts('cdn_account', req.user, ['id', 'type', 'name', 'config', 'remark', 'addtime', 'owner_uid', 'visibility']);
+    const rows = await listCdnAccountsForUser(req.user, ['id', 'type', 'name', 'config', 'remark', 'addtime', 'owner_uid', 'visibility']);
     const dek = await getDekForWrite(Number(req.user.uid), String(req.user.jti || ''));
     const typeNames = Object.fromEntries(Object.entries(cdnConfig).map(([k, v]) => [k, v.name]));
+    const cdnPerms = isAdmin(req.user) ? [] : await getCdnPermissions(Number(req.user.uid));
     const data = rows.map((r: any) => {
+      const isOwner = Number(r.owner_uid) === Number(req.user.uid);
+      const canEdit = isAdmin(req.user) || (r.visibility === 'private' && isOwner);
+      const canCreate =
+        canEdit ||
+        (r.visibility === 'shared' &&
+          cdnPerms.some((p) => Number(p.readonly) !== 1 && (Number(p.aid || 0) === 0 || Number(p.aid) === Number(r.id))));
+      // 授权用户只需要账户标识用于选择接入位置，共享账户凭证始终留在服务端。
+      if (!canEdit && r.visibility === 'shared') {
+        return {
+          ...r,
+          config: null,
+          config_state: 'delegated',
+          is_owner: false,
+          can_edit: false,
+          can_create: canCreate,
+          typename: typeNames[r.type] || r.type,
+        };
+      }
       const { config, state } = readAccountConfig(r.config, dek);
       return {
         ...r,
         config: maskConfig(config),
         config_state: state,
-        is_owner: Number(r.owner_uid) === Number(req.user.uid),
+        is_owner: isOwner,
+        can_edit: canEdit,
+        can_create: canCreate,
         typename: typeNames[r.type] || r.type,
       };
     });
@@ -274,7 +296,13 @@ export default async function accountRoutes(app: FastifyInstance) {
       return { code: -1, msg: 'CDN 账户校验过于频繁，请稍后再试' };
     }
     const row: any = await getVisibleAccount('cdn_account', Number(id), req.user);
-    if (!row) return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
+    if (!row) {
+      const raw: any = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [Number(id)]);
+      if (raw && raw.visibility === 'shared' && (await canReadCdnAccount(req.user, raw))) {
+        return reply.code(403).send({ code: -1, msg: '仅账户所有者或管理员可修改', reason: 'account_admin_only' });
+      }
+      return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
+    }
     const isPrivate = row.visibility === 'private';
     const dek = isPrivate ? await getDekForWrite(Number(req.user.uid), String(req.user.jti || '')) : null;
     const base = readAccountConfig(row.config, dek);
@@ -307,7 +335,13 @@ export default async function accountRoutes(app: FastifyInstance) {
   app.delete('/api/cdn/accounts/:id', auth, async (req: any, reply: any) => {
     const { id } = req.params as any;
     const row: any = await getVisibleAccount('cdn_account', Number(id), req.user);
-    if (!row) return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
+    if (!row) {
+      const raw: any = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [Number(id)]);
+      if (raw && raw.visibility === 'shared' && (await canReadCdnAccount(req.user, raw))) {
+        return reply.code(403).send({ code: -1, msg: '仅账户所有者或管理员可删除', reason: 'account_admin_only' });
+      }
+      return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
+    }
     const cdnDomainRows: any[] = await query(`SELECT id FROM ${table('cdn_domain')} WHERE aid = ?`, [id]);
     const cdnDomainIds = cdnDomainRows.map((r) => Number(r.id)).filter((n) => n > 0);
     if (cdnDomainIds.length) {
@@ -342,8 +376,8 @@ export default async function accountRoutes(app: FastifyInstance) {
 
   app.get('/api/cdn/accounts/:id/zones', auth, async (req: any, reply: any) => {
     const { id } = req.params as any;
-    const acct: any = await getVisibleAccount('cdn_account', Number(id), req.user);
-    if (!acct) return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
+    const acct: any = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [Number(id)]);
+    if (!acct || !(await canReadCdnAccount(req.user, acct))) return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
     const dek = acct.visibility === 'private' ? await getDekForWrite(Number(req.user.uid), String(req.user.jti || '')) : null;
     const { config, state } = readAccountConfig(acct.config, dek);
     if (state === 'locked') return reply.code(423).send({ code: -1, msg: '保险库已锁定，请先解锁' });

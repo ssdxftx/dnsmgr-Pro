@@ -1,6 +1,7 @@
 import { unlink } from 'node:fs/promises';
 import { table, withTransaction } from '../../db.js';
 import { invalidateUserPermissions } from '../../auth.js';
+import { invalidateCdnPermissions } from '../cdn/access.js';
 import type { TransactionFn } from '../../db/types.js';
 import { resolveArchivePath } from '../backup/archive.js';
 import { deleteRemote } from '../backup/destinations.js';
@@ -141,6 +142,7 @@ export async function purgeUserData(uid: number): Promise<void> {
   const backupFiles = await withTransaction(async (q) => {
     const files = await purgePrivateAssets(q, uid, { deleteUserTasks: true });
     await q(`DELETE FROM ${table('permission')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('cdn_permission')} WHERE uid = ?`, [uid]);
     await q(`DELETE FROM ${table('log')} WHERE uid = ?`, [uid]);
     // API Key 是「明文即身份」的长期凭据：不清理的话，uid 被新账号复用时
     // 旧 Key 会直接认证成新用户（若新用户是管理员则等于提权）。
@@ -150,5 +152,6 @@ export async function purgeUserData(uid: number): Promise<void> {
     return files;
   });
   invalidateUserPermissions(uid);
+  invalidateCdnPermissions(uid);
   await removeBackupFiles(backupFiles);
 }

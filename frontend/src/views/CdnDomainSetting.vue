@@ -10,6 +10,8 @@
       </template>
     </PageHeader>
 
+    <n-alert v-if="access === 'readonly'" type="warning" :bordered="false" style="margin-top:12px">{{ t('cdnSetting.readonlyHint') }}</n-alert>
+    <fieldset class="domain-setting" :disabled="!canWrite" :class="{ 'is-readonly': !canWrite }">
     <n-space vertical :size="12" style="margin-top:12px">
       <n-card :title="t('cdnSetting.statusCard')" size="small" :bordered="false">
         <n-space>
@@ -119,13 +121,14 @@
         </n-form>
       </n-card>
     </n-space>
+    </fieldset>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { useRoute } from 'vue-router';
-import { NDynamicInput, NDynamicTags, useMessage } from 'naive-ui';
+import { useRoute, useRouter } from 'vue-router';
+import { NAlert, NDynamicInput, NDynamicTags, useMessage } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import { api } from '../api';
 import PageHeader from '../components/PageHeader.vue';
@@ -134,11 +137,14 @@ import { stableKey } from '../lib/stableKey';
 
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
 const message = useMessage();
 const domainId = Number(route.params.id);
 
 const info = ref<any>(null);
 const cacheRules = ref<any[]>([]);
+const access = ref('');
+const canWrite = computed(() => ['admin', 'owner', 'write'].includes(access.value));
 const saveCacheBusy = ref(false);
 const saveHttpsBusy = ref(false);
 const saveAccessBusy = ref(false);
@@ -167,8 +173,10 @@ async function load() {
   const [res] = await Promise.all([api<any>('GET', `/cdn/domains/${domainId}`), loadAccess()]);
   if (res.code !== 0) {
     message.error(res.msg);
+    router.replace('/cdn-domains');
     return;
   }
+  access.value = String(res.access || '');
   const { info: _info, cacheRules: _rules } = res.data;
   info.value = _info;
   cacheRules.value = _rules || [];
@@ -200,6 +208,7 @@ function removeRule(idx: number) {
 }
 
 async function saveCache() {
+  if (!canWrite.value) return;
   saveCacheBusy.value = true;
   try {
     const rules = cacheForm.rules.filter((r) => (r.path || '').trim() !== '');
@@ -216,6 +225,7 @@ async function saveCache() {
 }
 
 async function saveHttps() {
+  if (!canWrite.value) return;
   saveHttpsBusy.value = true;
   try {
     const res = await api('POST', `/cdn/domains/${domainId}/https`, {
@@ -234,6 +244,7 @@ async function saveHttps() {
 }
 
 async function saveAccess() {
+  if (!canWrite.value) return;
   saveAccessBusy.value = true;
   try {
     const res = await api('POST', `/cdn/domains/${domainId}/access`, accessForm);
@@ -249,6 +260,7 @@ async function saveAccess() {
 }
 
 async function setStatus(status: string) {
+  if (!canWrite.value) return;
   statusBusy.value = true;
   try {
     const res = await api('POST', `/cdn/domains/${domainId}/status`, { status });
@@ -268,6 +280,7 @@ function toggleStatus() {
 }
 
 async function saveOrigin() {
+  if (!canWrite.value) return;
   if (!originForm.origin) return message.warning(t('cdnSetting.originRequired'));
   saveOriginBusy.value = true;
   try {

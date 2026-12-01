@@ -9,6 +9,8 @@ import { SECRET_MASK } from '../lib/secret.js';
 import { purgeUserData } from '../lib/users/purge.js';
 import { requireLoginPassword } from '../lib/reauth.js';
 import { clearVaultSession } from '../lib/vault/session.js';
+import { invalidateAuthUser } from '../lib/auth/userCache.js';
+import { invalidateCdnPermissions } from '../lib/cdn/access.js';
 
 const authenticate = (app: FastifyInstance) => ({ preHandler: (app as any).authenticate });
 
@@ -19,6 +21,14 @@ function isNullOrEmpty(v: any): boolean {
 interface PermItem {
   domain: string;
   sub: string | null;
+  readonly: number;
+  expiretime: string | null;
+}
+
+interface CdnPermItem {
+  aid: number;
+  domain: string;
+  include_sub: number;
   readonly: number;
   expiretime: string | null;
 }
@@ -46,6 +56,38 @@ function normalizePermission(input: any[]): PermItem[] {
   return out;
 }
 
+function normalizeCdnPermission(input: any[]): CdnPermItem[] {
+  const out: CdnPermItem[] = [];
+  const seen = new Set<string>();
+  for (const item of input || []) {
+    if (out.length >= 500) break;
+    if (!item) continue;
+    const rawDomain = typeof item === 'string' ? item : item.domain;
+    let domain = String(rawDomain ?? '').trim().toLowerCase().replace(/^\.+/, '').replace(/\.+$/, '');
+    let includeSub = typeof item === 'string' ? 1 : Number(item.include_sub ?? 1) === 1 ? 1 : 0;
+    if (domain.startsWith('*.')) {
+      domain = domain.slice(2);
+      includeSub = 1;
+    }
+    if (!domain) throw new Error('CDN 授权域名不能为空');
+    if (domain.length > 253) throw new Error('CDN 授权域名长度不能超过 253 个字符');
+    if (!/^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/.test(domain)) throw new Error(`CDN 授权域名格式不正确：${domain}`);
+    const aid = Math.max(0, Math.trunc(Number(typeof item === 'string' ? 0 : item.aid || 0)) || 0);
+    const key = `${aid}|${domain}|${includeSub}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      aid,
+      domain,
+      include_sub: includeSub,
+      readonly: typeof item === 'string' ? 0 : Number(item.readonly) === 1 ? 1 : 0,
+      expiretime:
+        typeof item === 'string' || !item.expiretime ? null : String(item.expiretime).slice(0, 32),
+    });
+  }
+  return out;
+}
+
 async function applyPermissions(q: any, uid: number, input: any[]) {
   await q(`DELETE FROM ${table('permission')} WHERE uid = ?`, [uid]);
   const list = normalizePermission(input);
@@ -57,11 +99,33 @@ async function applyPermissions(q: any, uid: number, input: any[]) {
   }
 }
 
+async function applyCdnPermissions(q: any, uid: number, input: any[]) {
+  await q(`DELETE FROM ${table('cdn_permission')} WHERE uid = ?`, [uid]);
+  const list = normalizeCdnPermission(input);
+  if (list.length) {
+    const values = list.map(() => '(?, ?, ?, ?, ?, ?, NOW())').join(', ');
+    const params = list.flatMap((p) => [uid, p.aid, p.domain, p.include_sub, p.readonly, p.expiretime]);
+    await q(
+      `INSERT INTO ${table('cdn_permission')} (uid, aid, domain, include_sub, readonly, expiretime, addtime) VALUES ${values}`,
+      params,
+    );
+  }
+}
+
 async function savePermissions(uid: number, input: any[]) {
   await withTransaction(async (q) => {
     await applyPermissions(q, uid, input);
   });
   invalidateUserPermissions(uid);
+}
+
+async function saveUserPermissions(uid: number, dnsInput: any[] | null, cdnInput: any[] | null) {
+  await withTransaction(async (q) => {
+    if (dnsInput !== null) await applyPermissions(q, uid, dnsInput);
+    if (cdnInput !== null) await applyCdnPermissions(q, uid, cdnInput);
+  });
+  if (dnsInput !== null) invalidateUserPermissions(uid);
+  if (cdnInput !== null) invalidateCdnPermissions(uid);
 }
 
 // 超级管理员（安装服务时创建）受保护：任何其他管理员都不得修改其任何资料；
@@ -151,12 +215,23 @@ export default async function userRoutes(app: FastifyInstance) {
   app.get('/api/users/:id', auth, async (req: any) => {
     if (!checkLevel(req.user, 2)) return { code: -1, msg: '无权限' };
     const id = Number(req.params.id);
-    const row = await queryOne(`SELECT id, username, is_api, apikey, level, status, totp_open, check_whole, stat_cache, is_super FROM ${table('user')} WHERE id = ?`, [id]);
+    const row = await queryOne(`SELECT id, username, is_api, apikey, level, status, totp_open, check_whole, stat_cache, is_super, email, remark FROM ${table('user')} WHERE id = ?`, [id]);
     if (!row) return { code: -1, msg: '用户不存在' };
     const blocked = superBlocked(req, row as any);
     if (blocked) return { code: -1, msg: blocked };
     const perms = await query(`SELECT domain, sub, readonly, expiretime FROM ${table('permission')} WHERE uid = ?`, [id]);
     row.permission = perms.map((p: any) => ({ domain: p.domain, sub: p.sub || null, readonly: Number(p.readonly || 0), expiretime: p.expiretime || null }));
+    const cdnPerms = await query(
+      `SELECT aid, domain, include_sub, readonly, expiretime FROM ${table('cdn_permission')} WHERE uid = ? ORDER BY id ASC`,
+      [id],
+    );
+    row.cdn_permission = cdnPerms.map((p: any) => ({
+      aid: Number(p.aid || 0),
+      domain: p.domain,
+      include_sub: Number(p.include_sub) === 1 ? 1 : 0,
+      readonly: Number(p.readonly || 0),
+      expiretime: p.expiretime || null,
+    }));
     // API 密钥不回发明文，以掩码返回；编辑保存时掩码值会被识别为「未修改」
     if (row.apikey) row.apikey = SECRET_MASK;
     return { code: 0, data: row };
@@ -175,6 +250,7 @@ export default async function userRoutes(app: FastifyInstance) {
     const level = Number(b.level || 1);
     const checkWhole = Number(b.check_whole || 0);
     const permission = Array.isArray(b.permission) ? b.permission : [];
+    const cdnPermissionInput = Array.isArray(b.cdn_permission) ? b.cdn_permission : [];
 
     if (!username || !password) return { code: -1, msg: '用户名或密码不能为空' };
     if (username.length > 64) return { code: -1, msg: '用户名长度不能超过 64 位' };
@@ -184,6 +260,14 @@ export default async function userRoutes(app: FastifyInstance) {
     if (isApi === 1 && !apikey) return { code: -1, msg: 'API密钥不能为空' };
     if (apikey.length > 256) return { code: -1, msg: 'API密钥长度不能超过 256 位' };
     if (isApi === 1 && await queryOne(`SELECT id FROM ${table('user')} WHERE apikey = ? LIMIT 1`, [apikey])) return { code: -1, msg: 'API密钥已被使用' };
+    let cdnPermission: CdnPermItem[] = [];
+    if (level === 1) {
+      try {
+        cdnPermission = normalizeCdnPermission(cdnPermissionInput);
+      } catch (e: any) {
+        return { code: -1, msg: e?.message || 'CDN 授权格式不正确' };
+      }
+    }
     // 创建账号会直接生成可登录凭据；即使只是带子域名权限的普通用户，也可能被用于
     // 在管理员改密/吊销会话后继续访问 DNS。所有创建请求都必须重输当前登录密码。
     // 新用户密码字段是 password，管理员自己的确认密码用 confirm_password，避免两者冲突。
@@ -208,7 +292,10 @@ export default async function userRoutes(app: FastifyInstance) {
           [username, await bcrypt.hash(password, 10), isApi, apikey, level, checkWhole]
         );
         const id = Number(ins?.insertId || 0);
-        if (level === 1) await applyPermissions(q, id, permission);
+        if (level === 1) {
+          await applyPermissions(q, id, permission);
+          await applyCdnPermissions(q, id, cdnPermission);
+        }
         return id;
       });
     } catch (e: any) {
@@ -220,7 +307,7 @@ export default async function userRoutes(app: FastifyInstance) {
       targetId: uid,
       targetName: username,
       summary: `新建用户 ${username}（等级 ${level}）`,
-      detail: { username, level, isApi, checkWhole },
+      detail: { username, level, isApi, checkWhole, dns_permissions: permission.length, cdn_permissions: cdnPermission.length },
     });
     return { code: 0, msg: '添加用户成功！' };
   });
@@ -250,6 +337,8 @@ export default async function userRoutes(app: FastifyInstance) {
     const repwd = b.repwd !== undefined && b.repwd !== null ? String(b.repwd) : '';
     const permissionProvided = Array.isArray(b.permission);
     const permission = permissionProvided ? b.permission : [];
+    const cdnPermissionProvided = Array.isArray(b.cdn_permission);
+    const cdnPermissionInput = cdnPermissionProvided ? b.cdn_permission : [];
 
     if (!username) return { code: -1, msg: '用户名不能为空' };
     if (username.length > 64) return { code: -1, msg: '用户名长度不能超过 64 位' };
@@ -266,6 +355,15 @@ export default async function userRoutes(app: FastifyInstance) {
     if (Number(level) !== Number(row.level)) {
       const pwErr = await requireLoginPassword(Number(req.user.uid), b.password, req, 'user.level');
       if (pwErr) return { code: -1, msg: pwErr };
+    }
+
+    let cdnPermission: CdnPermItem[] = [];
+    if (level === 1 && cdnPermissionProvided) {
+      try {
+        cdnPermission = normalizeCdnPermission(cdnPermissionInput);
+      } catch (e: any) {
+        return { code: -1, msg: e?.message || 'CDN 授权格式不正确' };
+      }
     }
 
     // check_whole / stat_cache 仅在请求体显式携带时才更新，避免「编辑用户」这一独立接口
@@ -333,18 +431,28 @@ export default async function userRoutes(app: FastifyInstance) {
     params.push(id);
     try {
       await query(`UPDATE ${table('user')} SET ${sets.join(', ')} WHERE id = ?`, params);
+      invalidateAuthUser(id);
     } catch (e: any) {
       if (isDuplicateError(e)) return { code: -1, msg: '邮箱已被其他账号使用' };
       throw e;
     }
     const prevPerm = await queryOne<any>(`SELECT COUNT(*) AS c FROM ${table('permission')} WHERE uid = ?`, [id]);
+    const prevCdnPerm = await queryOne<any>(`SELECT COUNT(*) AS c FROM ${table('cdn_permission')} WHERE uid = ?`, [id]);
     if (level === 1) {
-      // 只有显式提交 permission 时才替换，避免局部更新清空已有授权
-      if (permissionProvided) await savePermissions(id, permission);
-    } else if (Number(row.level) === 1 || permissionProvided) {
+      // 只有显式提交对应字段时才替换，避免局部更新清空已有授权
+      if (permissionProvided || cdnPermissionProvided) {
+        await saveUserPermissions(
+          id,
+          permissionProvided ? permission : null,
+          cdnPermissionProvided ? cdnPermission : null,
+        );
+      }
+    } else if (Number(row.level) === 1 || permissionProvided || cdnPermissionProvided) {
       // 从普通用户提升为管理员，或显式提交了空权限时才清空
       await query(`DELETE FROM ${table('permission')} WHERE uid = ?`, [id]);
+      await query(`DELETE FROM ${table('cdn_permission')} WHERE uid = ?`, [id]);
       invalidateUserPermissions(id);
+      invalidateCdnPermissions(id);
     }
     if (repwd) {
       // 改密同时自增 token_version，使该用户已签发的旧 JWT 立即失效
@@ -383,13 +491,24 @@ export default async function userRoutes(app: FastifyInstance) {
     } else if (level !== 1 && prevCount > 0 && (Number(row.level) === 1 || permissionProvided)) {
       changes.push({ field: '子域名授权', to: '已清空' });
     }
+    const prevCdnCount = Number(prevCdnPerm?.c || 0);
+    if (level === 1 && cdnPermissionProvided && prevCdnCount !== cdnPermission.length) {
+      changes.push({ field: 'CDN 授权', to: `${cdnPermission.length} 条` });
+    } else if (level !== 1 && prevCdnCount > 0 && (Number(row.level) === 1 || cdnPermissionProvided)) {
+      changes.push({ field: 'CDN 授权', to: '已清空' });
+    }
     audit(req, {
       targetType: 'user',
       targetId: id,
       targetName: username,
       summary: `修改用户 ${username}`,
       changes,
-      detail: { username, level },
+      detail: {
+        username,
+        level,
+        dns_permissions: level === 1 && permissionProvided ? permission.length : undefined,
+        cdn_permissions: level === 1 && cdnPermissionProvided ? cdnPermission.length : undefined,
+      },
     });
     return { code: 0, msg: '修改用户成功！' };
   });
@@ -418,6 +537,7 @@ export default async function userRoutes(app: FastifyInstance) {
     } else {
       await query(`UPDATE ${table('user')} SET status = 1 WHERE id = ?`, [id]);
     }
+    invalidateAuthUser(id);
     audit(req, {
       targetType: 'user',
       targetId: id,
@@ -440,6 +560,7 @@ export default async function userRoutes(app: FastifyInstance) {
     if (blocked) return { code: -1, msg: blocked };
     const value = Number((req.body || {}).stat_cache) === 1 ? 1 : 0;
     await query(`UPDATE ${table('user')} SET stat_cache = ? WHERE id = ?`, [value, id]);
+    invalidateAuthUser(id);
     audit(req, {
       targetType: 'user',
       targetId: id,
@@ -464,6 +585,7 @@ export default async function userRoutes(app: FastifyInstance) {
     const pwErr = await requireLoginPassword(Number(req.user.uid), (req.body || {}).password, req, 'user.delete');
     if (pwErr) return { code: -1, msg: pwErr };
     await purgeUserData(id);
+    invalidateAuthUser(id);
     audit(req, {
       targetType: 'user',
       targetId: id,

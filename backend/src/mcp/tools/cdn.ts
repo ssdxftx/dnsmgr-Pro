@@ -49,7 +49,7 @@ const cdnTools: ToolDef[] = [
   {
     name: 'cdn_account_query',
     title: '查询CDN账户',
-    description: '查询已接入的 CDN 账户、CDN 服务商，以及账户下的站点列表。普通用户只能看到共享账户和自己创建的私有账户。',
+    description: '查询已接入的 CDN 账户、CDN 服务商，以及账户下的站点列表。普通用户只能看到自己创建的私有账户和 CDN 授权覆盖的共享账户。',
     readOnly: true,
     properties: {
       id: int('账户ID（zones 必填）'),
@@ -85,7 +85,7 @@ const cdnTools: ToolDef[] = [
     name: 'cdn_domain_query',
     title: '查询CDN加速域名',
     description:
-      '查询已接入的 CDN 加速域名、详情、缓存规则、证书状态、证书候选和联动日志，也可查询切换线路的目标站点与预检结果。',
+      '查询已接入的 CDN 加速域名、详情、缓存规则、证书状态、证书候选和联动日志，也可查询切换线路的目标站点与预检结果。普通用户只返回其私有账户和 CDN 授权范围内的域名。',
     readOnly: true,
     properties: {
       id: int('加速域名ID（get/access/cert_status/certlink_log/switch_sites/switch_check 必填）'),

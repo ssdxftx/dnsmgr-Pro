@@ -1021,6 +1021,89 @@ export default async function domainRoutes(app: FastifyInstance) {
       if (total > 0 ? cloud.length >= total : list.length < 100) break;
     }
     const res = { total: total || cloud.length, list: cloud };
+    // 以上游名称为准修正本地同账户、同 Zone 的域名：上游改名后（或子域名授权账户
+    // 被误存成父域名）本地名称会与记录实际归属不一致，导致记录列表被权限过滤为空。
+    // 这是全局数据修正，只允许管理员触发；普通用户拉取保持只读。
+    const synced: { id: number; from: string; to: string }[] = [];
+    const syncErrors: { id: number; name: string; error: string }[] = [];
+    if (checkLevel(req.user, 2)) {
+      const localRows: any[] = await query(
+        `SELECT id, name, thirdid, recordcount FROM ${table('domain')} WHERE aid = ?`,
+        [Number(aid)],
+      );
+      const byThird = new Map<string, any>();
+      for (const row of localRows) {
+        const key = String(row.thirdid ?? '').trim();
+        if (key) byThird.set(key, row);
+      }
+      for (const row of cloud) {
+        const upstreamId = String(
+          (row as any).DomainId ?? (row as any).domainId ?? (row as any).ZoneId ?? (row as any).zone_id ?? (row as any).id ?? (row as any).thirdid ?? '',
+        ).trim();
+        const upstreamName = String((row as any).Domain ?? (row as any).name ?? (row as any).domain ?? '')
+          .trim()
+          .toLowerCase()
+          .replace(/\.$/, '');
+        if (!upstreamId || !upstreamName) continue;
+        const local = byThird.get(upstreamId);
+        if (!local) continue;
+        const oldName = String(local.name || '');
+        const rc = Number((row as any).RecordCount ?? (row as any).recordcount ?? NaN);
+        const sameName = oldName.trim().toLowerCase().replace(/\.$/, '') === upstreamName;
+        if (sameName) {
+          if (Number.isFinite(rc) && rc >= 0 && Number(local.recordcount || 0) !== rc) {
+            await query(`UPDATE ${table('domain')} SET recordcount = ? WHERE id = ?`, [rc, local.id]);
+            local.recordcount = rc;
+          }
+          continue;
+        }
+        const conflict = await queryOneDomainNorm(
+          `SELECT id FROM ${table('domain')} WHERE aid = ? AND ${domainNameNorm()} = ? AND id <> ? LIMIT 1`,
+          [Number(aid), upstreamName, Number(local.id)],
+        );
+        if (conflict) {
+          syncErrors.push({ id: Number(local.id), name: upstreamName, error: '本地已存在同名域名' });
+          continue;
+        }
+        try {
+          await withTransaction(async (q) => {
+            if (Number.isFinite(rc) && rc >= 0) {
+              await q(`UPDATE ${table('domain')} SET name = ?, recordcount = ? WHERE id = ?`, [upstreamName, rc, local.id]);
+            } else {
+              await q(`UPDATE ${table('domain')} SET name = ? WHERE id = ?`, [upstreamName, local.id]);
+            }
+            // 授权的 domain 字段按名称存储，改名后必须同步，否则用户会丢失该域名权限。
+            // 若上游名称正是本地域名加上原有子域名（常见的“父域名误存为子域名授权账户”），
+            // 同步后子域名限定已包含在域名里，必须把 sub 清空，避免过滤条件变成 cs.cs.xxx。
+            const permRows: any[] = await q(`SELECT id, sub FROM ${table('permission')} WHERE domain = ?`, [oldName]);
+            const oldNorm = oldName.trim().toLowerCase().replace(/\.$/, '');
+            for (const perm of permRows) {
+              const sub = perm.sub ? String(perm.sub).trim().toLowerCase().replace(/\.$/, '') : '';
+              const nextSub = sub && upstreamName === `${sub}.${oldNorm}` ? null : perm.sub;
+              await q(`UPDATE ${table('permission')} SET domain = ?, sub = ? WHERE id = ?`, [upstreamName, nextSub, perm.id]);
+            }
+          });
+          invalidateDomainRecordCaches(Number(local.id));
+          synced.push({ id: Number(local.id), from: oldName, to: upstreamName });
+          byThird.set(upstreamId, { ...local, name: upstreamName, recordcount: Number.isFinite(rc) && rc >= 0 ? rc : local.recordcount });
+        } catch (e: any) {
+          syncErrors.push({ id: Number(local.id), name: upstreamName, error: e?.message || String(e) });
+        }
+      }
+      if (synced.length) {
+        invalidateAllUserPermissions();
+        invalidateDomainNamesCache();
+        audit(req, {
+          force: true,
+          module: 'domain',
+          action: 'domain.sync_name',
+          targetType: 'domain',
+          summary: `拉取域名时同步上游名称：${synced.length} 个`,
+          changes: synced.slice(0, 20).map((x) => ({ field: '域名', from: x.from, to: x.to })),
+          detail: { aid: Number(aid), synced: synced.slice(0, 50) },
+        });
+      }
+    }
     if (String(req.query?.diff || '') === '1') {
       const cloud = Array.isArray(res.list) ? res.list : [];
       const local: any[] = await query(`SELECT name FROM ${table('domain')} WHERE aid = ?`, [Number(aid)]);
@@ -1034,10 +1117,12 @@ export default async function domainRoutes(app: FastifyInstance) {
           existing: [...cloudMap.keys()].filter((name) => localSet.has(name)),
           missing: [...cloudMap.keys()].filter((name) => !localSet.has(name)),
           localOnly: [...localSet].filter((name) => !cloudMap.has(name)),
+          synced,
+          sync_errors: syncErrors,
         },
       };
     }
-    return { code: 0, data: res.list };
+    return { code: 0, data: res.list, synced, sync_errors: syncErrors };
   });
 
   // 导入域名

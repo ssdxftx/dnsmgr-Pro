@@ -10,6 +10,7 @@ import { hitRateLimitDistributed } from '../lib/rateLimit.js';
 import { revokeToken } from '../lib/auth/revocation.js';
 import { clearVaultSession } from '../lib/vault/session.js';
 import { requireLoginPassword } from '../lib/reauth.js';
+import { invalidateAuthUser } from '../lib/auth/userCache.js';
 import { getSysKey } from '../config.js';
 import { legacyApiEnabled, consumeOneTimeTicket } from '../lib/legacyApi.js';
 
@@ -391,6 +392,7 @@ export default async function authRoutes(app: FastifyInstance) {
         return { code: -1, msg: '动态口令已被使用，请稍后再试' };
       }
       await query(`UPDATE ${table('user')} SET totp_open = 1, totp_secret = ?, token_version = token_version + 1 WHERE id = ?`, [encryptText(bindSecret), req.user.uid]);
+      invalidateAuthUser(Number(req.user.uid));
       // token_version 已自增：为当前会话补发新令牌，避免用户刚启用 2FA 就被下一次请求踢下线。
       const nextVersion = Number(user.token_version || 0) + 1;
       const sessionToken = (app as any).jwt.sign({
@@ -407,6 +409,7 @@ export default async function authRoutes(app: FastifyInstance) {
     const closeErr = await requireCurrentTotp();
     if (closeErr) return { code: -1, msg: closeErr };
     await query(`UPDATE ${table('user')} SET totp_open = 0, totp_secret = NULL, token_version = token_version + 1 WHERE id = ?`, [req.user.uid]);
+    invalidateAuthUser(Number(req.user.uid));
     const nextVersion = Number(user.token_version || 0) + 1;
     const sessionToken = (app as any).jwt.sign({
       uid: user.id,
@@ -476,6 +479,7 @@ export default async function authRoutes(app: FastifyInstance) {
     const passwordErr = await requireLoginPassword(uid, req.body?.password, req, 'auth.logout-all');
     if (passwordErr) return { code: -1, msg: passwordErr };
     await query(`UPDATE ${table('user')} SET token_version = token_version + 1 WHERE id = ?`, [uid]);
+    invalidateAuthUser(uid);
     // 当前会话立即失效（其他会话最迟在鉴权缓存 TTL 内失效）
     const jti = String(req.user.jti || '');
     const exp = Number(req.user.exp || 0);

@@ -66,6 +66,7 @@ import jobRoutes from './routes/jobs.js';
 import { resetStaleJobs } from './lib/jobs.js';
 import { replayNoticeQueue } from './lib/monitor/msgNotice.js';
 import { yieldToEventLoop } from './lib/util.js';
+import { AUTH_USER_CACHE_MS, getAuthUserCache, setAuthUserCache, invalidateAuthUser } from './lib/auth/userCache.js';
 import eventRoutes from './routes/events.js';
 import observabilityRoutes from './routes/observability.js';
 
@@ -346,8 +347,6 @@ await app.register(jwt, {
 });
 
 // 每次请求校验账号状态与权限；用短缓存避免高频查库（封禁/改密延迟上限即该值）
-const authUserCache = new Map<number, { user: any; at: number }>();
-const AUTH_USER_CACHE_MS = 2000;
 
 const apiKeyLastTouch = new Map<number, number>();
 const API_KEY_TOUCH_MAX = 10_000;
@@ -486,25 +485,15 @@ function touchApiKey(id: number, now: number): void {
   const uid = Number(req.user?.uid || 0);
   if (!uid) return reply.code(401).send({ code: -1, msg: '未登录或登录已过期' });
   // 校验账号仍然有效：封禁/删除即时生效，权限以数据库为准（短缓存降低查询压力）
-  let entry = authUserCache.get(uid);
+  let entry = getAuthUserCache(uid);
   if (!entry || Date.now() - entry.at > AUTH_USER_CACHE_MS) {
     const dbUser = await findUserById(uid);
-    entry = { user: dbUser, at: Date.now() };
-    authUserCache.set(uid, entry);
-    // 大量账号登录时限制缓存规模，避免 Map 无界增长导致内存占用持续上升
-    if (authUserCache.size > 5000) {
-      const now = Date.now();
-      for (const [k, v] of authUserCache) if (now - v.at > AUTH_USER_CACHE_MS) authUserCache.delete(k);
-      while (authUserCache.size > 5000) {
-        const oldest = authUserCache.keys().next().value;
-        if (oldest === undefined) break;
-        authUserCache.delete(oldest);
-      }
-    }
+    if (dbUser) setAuthUserCache(uid, dbUser);
+    entry = dbUser ? getAuthUserCache(uid) : undefined;
   }
-  const dbUser = entry.user;
+  const dbUser = entry?.user;
   if (!dbUser || Number(dbUser.status) === 0) {
-    authUserCache.delete(uid);
+    invalidateAuthUser(uid);
     return reply.code(401).send({ code: -1, msg: '未登录或登录已过期' });
   }
   req.user.level = Number(dbUser.level);
@@ -518,7 +507,7 @@ function touchApiKey(id: number, now: number): void {
   req.user.api_key_name = '';
   // 令牌版本校验：改密 / 变更 2FA 后自增，使旧令牌立即失效
   if (Number(req.user.token_version || 0) !== Number(dbUser.token_version || 0)) {
-    authUserCache.delete(uid);
+    invalidateAuthUser(uid);
     return reply.code(401).send({ code: -1, msg: '登录状态已失效，请重新登录' });
   }
   // 单会话吊销：所有会话令牌都必须携带 jti，否则无法精确吊销，按失效处理

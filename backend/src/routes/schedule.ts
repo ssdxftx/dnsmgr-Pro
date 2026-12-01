@@ -199,6 +199,7 @@ export default async function scheduleRoutes(app: FastifyInstance) {
     if (!task) return { code: -1, msg: '切换策略不存在' };
     if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     if (!Number(task.active)) return { code: -1, msg: '任务未启用，请先启用' };
+    if (!Number(task.nexttime)) return { code: -1, msg: '任务未排期或已执行，请检查执行时间' };
     // 与调度 tick 共用 nexttime 认领：立即执行也不能绕过 CAS，否则会和定时执行并发打同一记录。
     const claim: any = await query(
       `UPDATE ${table('sctask')} SET nexttime = 0 WHERE id = ? AND active = 1 AND nexttime > 0`,
@@ -320,6 +321,12 @@ function buildTask(b: Record<string, any>) {
       if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw new Error('每周星期必须在 0-6 之间');
     }
     if (!/^([01]?\d|2[0-3]):[0-5]\d/.test(val.switchtime)) throw new Error('执行时间格式应为 HH:mm');
+  } else {
+    // 单次执行使用 datetime-local（YYYY-MM-DDTHH:mm）。格式错误或时间已过会算出
+    // nexttime=0，任务永远不会被调度，必须在创建时就拒绝。
+    const t = new Date(String(val.switchtime || '').replace(' ', 'T'));
+    if (Number.isNaN(t.getTime())) throw new Error('执行时间格式应为 YYYY-MM-DD HH:mm');
+    if (t.getTime() <= Date.now()) throw new Error('执行时间必须晚于当前时间');
   }
   return val;
 }

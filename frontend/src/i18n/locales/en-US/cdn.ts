@@ -1,5 +1,6 @@
 export default {
   cdnAccount: {
+    delegatedTag: 'Delegated account',
     title: 'CDN Accounts',
     subtitle: 'Manage CDN provider accounts and access configuration',
     add: 'Add Account',
@@ -20,6 +21,7 @@ export default {
     fillWarning: 'Please fill in provider and account name',
   },
   cdnSetting: {
+    readonlyHint: 'You have read-only access. Configuration is visible but cannot be changed.',
     title: 'Acceleration Domain Settings',
     subtitle: 'Configure origin, cache, HTTPS and access control for the acceleration domain',
     statusLabel: 'Status: ',

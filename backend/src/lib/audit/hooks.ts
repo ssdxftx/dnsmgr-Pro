@@ -12,7 +12,7 @@ const ANON_WRITE_ROUTES = ['/api/auth/login', '/api/auth/totp', '/api/register',
 const SCRUB_BODY_ROUTES = new Set(['/api/auth/totp-config']);
 
 function shouldSkip(req: any, route: string): boolean {
-  if (!WRITE_METHODS.has(req.method)) return true;
+  if (!WRITE_METHODS.has(req.method) && !(req as any).audit?.force) return true;
   if (!route) return true; // 404，无匹配路由
   const path = String(req.raw?.url || '').split('?')[0];
   if (SKIP_PREFIXES.some((p) => path.startsWith(p))) return true;

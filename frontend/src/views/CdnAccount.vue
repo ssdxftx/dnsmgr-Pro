@@ -58,7 +58,7 @@
 
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue';
-import { NButton, NIcon, NEllipsis, useMessage, useDialog } from 'naive-ui';
+import { NButton, NIcon, NEllipsis, NTag, useMessage, useDialog } from 'naive-ui';
 import { useI18n } from 'vue-i18n';
 import { AddOutline, CloudOutline, PeopleOutline, GlobeOutline } from '@vicons/ionicons5';
 import { api } from '../api';
@@ -109,6 +109,9 @@ const columns = computed(() => [
     key: 'actions',
     width: 160,
     render(row: any) {
+      if (row.can_edit === false) {
+        return h(NTag, { size: 'small', type: 'info', bordered: false }, { default: () => t('cdnAccount.delegatedTag') });
+      }
       return h('div', { class: 'row-actions' }, [
         h(NButton, { size: 'tiny', quaternary: true, type: 'primary', onClick: () => openEdit(row) }, { default: () => t('common.edit') }),
         h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => del(row) }, { default: () => t('common.delete') }),

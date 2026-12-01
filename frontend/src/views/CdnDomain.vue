@@ -9,12 +9,12 @@
           <n-button v-if="canCertApply" type="primary" secondary :disabled="!checkedIds.length" @click="openCertLink(checkedIds)">
             {{ t('cdnDomain.certLink') }}<template v-if="checkedIds.length">（{{ checkedIds.length }}）</template>
           </n-button>
-          <n-button @click="goZones">{{ t('cdnDomain.zoneSetting') }}</n-button>
-          <n-button type="primary" @click="openAdd">
+          <n-button v-if="isAdminUser" @click="goZones">{{ t('cdnDomain.zoneSetting') }}</n-button>
+          <n-button v-if="canConnectDomain" type="primary" @click="openAdd">
             <template #icon><n-icon :component="AddOutline" /></template>
             {{ t('cdnDomain.addDomain') }}
           </n-button>
-          <n-button @click="openSync">
+          <n-button v-if="isAdminUser" @click="openSync">
             <template #icon><n-icon :component="CloudDownloadOutline" /></template>
             {{ t('cdnDomain.syncCloud') }}
           </n-button>
@@ -101,7 +101,16 @@
           <n-input v-else v-model:value="form.name" :placeholder="t('cdnDomain.namePlaceholder')" />
         </n-form-item>
         <n-form-item :label="t('cdnDomain.linkedDomain')">
-          <n-tag v-if="matchedDomain" type="success" :bordered="false">{{ matchedDomain }}</n-tag>
+          <template v-if="dnsLinkPreview">
+            <n-tag v-if="dnsLinkPreview.can_write" type="success" :bordered="false">
+              {{ dnsLinkPreview.matched_domain }} · {{ t('cdnDomain.dnsAuto') }}
+            </n-tag>
+            <n-tag v-else-if="dnsLinkPreview.reason === 'no_dns_permission'" type="warning" :bordered="false">
+              {{ t('cdnDomain.dnsNoPermission') }}
+            </n-tag>
+            <span v-else class="link-hint">{{ t('cdnDomain.dnsNoMatch') }}</span>
+          </template>
+          <n-tag v-else-if="matchedDomain" type="success" :bordered="false">{{ matchedDomain }}</n-tag>
           <span v-else-if="form.name" class="link-warn">{{ t('cdnDomain.linkWarn') }}</span>
           <span v-else class="link-hint">{{ form.zone_name ? t('cdnDomain.matchSub') : t('cdnDomain.matchName') }}</span>
         </n-form-item>
@@ -537,7 +546,7 @@ import { NButton, NTag, NEllipsis, NCheckbox, useMessage, useDialog } from 'naiv
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { AddOutline, CloudDownloadOutline, GlobeOutline, CloudOutline, CheckmarkCircleOutline, FolderOpenOutline } from '@vicons/ionicons5';
-import { api } from '../api';
+import { api, getUser } from '../api';
 import PageHeader from '../components/PageHeader.vue';
 import ResponsiveDataTable from '../components/ResponsiveDataTable.vue';
 import TelemetryCard from '../components/TelemetryCard.vue';
@@ -553,6 +562,7 @@ import { fillHostValues } from '../lib/cdn/fillRuleHost';
 
 const { t, locale } = useI18n();
 const router = useRouter();
+const isAdminUser = computed(() => Number(getUser()?.level || 0) >= 2);
 const message = useMessage();
 const dialog = useDialog();
 const loadBusy = ref(false);
@@ -567,6 +577,8 @@ const providerCaps = ref<Record<string, any>>({});
 const dnsDomains = ref<any[]>([]);
 const dnsDomainOptions = computed(() => dnsDomains.value.map((d: any) => ({ label: d.name, value: d.id })));
 const matchedDomain = ref('');
+const dnsLinkPreview = ref<any>(null);
+let dnsPreviewSeq = 0;
 const zoneOptions = ref<any[]>([]);
 const serviceAreaOptions = computed(() => [
   { label: t('cdnDomain.areaMainland'), value: 'mainland_china' },
@@ -979,14 +991,17 @@ const stoppedCount = computed(() => domainsSummary.value?.stopped ?? localDomain
 const certPendingCount = computed(() => domainsSummary.value?.certPending ?? localDomainCounts.value.certPending);
 const canFreeCert = computed(
   () =>
-    domains.value.some((d) => d.can_freecert) ||
-    accountOptions.value.some((a: any) => providerCaps.value[accountTypes.value[a.value]]?.freecert),
+    isAdminUser.value &&
+    (domains.value.some((d) => d.can_freecert) ||
+      accountOptions.value.some((a: any) => providerCaps.value[accountTypes.value[a.value]]?.freecert)),
 );
 const canCertApply = computed(
   () =>
-    domains.value.some((d) => d.can_certapply) ||
-    accountOptions.value.some((a: any) => providerCaps.value[accountTypes.value[a.value]]?.certapply),
+    isAdminUser.value &&
+    (domains.value.some((d) => d.can_certapply) ||
+      accountOptions.value.some((a: any) => providerCaps.value[accountTypes.value[a.value]]?.certapply)),
 );
+const canConnectDomain = computed(() => isAdminUser.value || accountOptions.value.some((a: any) => a.can_create === true));
 const hasPending = computed(() => certResults.value.some((r) => r.status === 'pending'));
 const summaryType = computed(() => (certResults.value.some((r) => r.status === 'failed') ? 'warning' : 'success'));
 
@@ -1029,9 +1044,9 @@ const stepKey = computed<AddStepKey | undefined>(() => stepKeys.value[addStep.va
 const certModeOptions = computed(() => {
   const caps = providerCaps.value[accountTypes.value[form.aid]] || {};
   const opts: any[] = [{ label: t('cdnDomain.certModeNone'), value: 'none' }];
-  if (caps.freecert) opts.push({ label: t('cdnDomain.freeCert'), value: 'freecert' });
-  if (caps.certapply) opts.push({ label: t('cdnDomain.certApply'), value: 'certapply' });
-  if (caps.certlink) opts.push({ label: t('cdnDomain.certLink'), value: 'certlink' });
+  if (isAdminUser.value && caps.freecert) opts.push({ label: t('cdnDomain.freeCert'), value: 'freecert' });
+  if (isAdminUser.value && caps.certapply) opts.push({ label: t('cdnDomain.certApply'), value: 'certapply' });
+  if (isAdminUser.value && caps.certlink) opts.push({ label: t('cdnDomain.certLink'), value: 'certlink' });
   return opts;
 });
 const linkCanConfirm = computed(() => !!linkChoice.value && !!linkCandidates.value);
@@ -1077,11 +1092,17 @@ const columns = computed<any[]>(() => [
     key: 'actions',
     width: 470,
     render(row: any) {
+      const writable = row.access === 'write' || row.access === 'owner' || row.access === 'admin';
+      if (!writable) {
+        return h('div', { class: 'row-actions' }, [
+          h(NTag, { size: 'small', type: 'warning', bordered: false }, { default: () => t('cdnDomain.readonlyTag') }),
+        ]);
+      }
       const btns: any[] = [];
-      if (row.can_freecert || row.can_certapply || row.can_certlink) {
+      if ((isAdminUser.value || row.access === 'admin') && (row.can_freecert || row.can_certapply || row.can_certlink)) {
         btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'info', onClick: () => openCertMgr(row) }, { default: () => t('cdnDomain.certMgrTitle') }));
       }
-      if (providerCaps.value[row.route]?.switchPartner) {
+      if ((row.access === 'admin' || row.access === 'owner') && providerCaps.value[row.route]?.switchPartner) {
         btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'warning', onClick: () => openSwitch(row) }, { default: () => t('cdnDomain.switchRoute') }));
       }
       btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'primary', onClick: () => router.push(`/cdn-domains/${row.id}/setting`) }, { default: () => t('cdnDomain.config') }));
@@ -1138,7 +1159,7 @@ const domainsPagination = computed(() => ({
 async function loadAccounts() {
   const res = await api<any>('GET', '/cdn/accounts').catch(() => ({ code: -1, data: [] } as any));
   if (res.code === 0) {
-    accountOptions.value = res.data.map((a: any) => ({ label: `${a.id} - ${a.typename}（${a.name}）`, value: a.id }));
+    accountOptions.value = res.data.map((a: any) => ({ label: `${a.id} - ${a.typename}（${a.name}）`, value: a.id, can_create: a.can_create === true }));
     for (const a of res.data) accountTypes.value[a.id] = a.type;
   }
 }
@@ -1153,7 +1174,11 @@ function matchDnsDomain(name: string) {
   const n = String(name || '').trim().toLowerCase();
   form.did = null;
   matchedDomain.value = '';
-  if (!n) return;
+  if (!n) {
+    dnsLinkPreview.value = null;
+    dnsPreviewSeq++;
+    return;
+  }
   let best: any = null;
   for (const d of dnsDomains.value) {
     const dn = String(d.name || '').toLowerCase();
@@ -1165,6 +1190,23 @@ function matchDnsDomain(name: string) {
   if (best) {
     form.did = best.id;
     matchedDomain.value = best.name;
+  }
+  void loadDnsLinkPreview();
+}
+
+async function loadDnsLinkPreview() {
+  const name = String(form.name || '').trim();
+  const seq = ++dnsPreviewSeq;
+  if (!name) {
+    dnsLinkPreview.value = null;
+    return;
+  }
+  try {
+    const res = await api<any>('GET', '/cdn/dns-link/preview', { name, did: form.did || undefined });
+    if (seq !== dnsPreviewSeq) return;
+    dnsLinkPreview.value = res.code === 0 ? res.data : null;
+  } catch {
+    if (seq === dnsPreviewSeq) dnsLinkPreview.value = null;
   }
 }
 
@@ -1271,6 +1313,7 @@ function openAdd() {
   showScenePicker.value = false;
   showSceneTemplate.value = false;
   matchedDomain.value = '';
+  dnsLinkPreview.value = null;
   zoneOptions.value = [];
   addStep.value = 1;
   showAdd.value = true;
@@ -1339,7 +1382,6 @@ async function nextAddStep() {
         return message.warning(t('cdnDomain.subFormatInvalid'));
       if (!form.name) return message.warning(t('cdnDomain.pleaseInputSub'));
     } else if (!form.name) return message.warning(t('cdnDomain.pleaseInputDomain'));
-    if (!form.did) return message.warning(t('cdnDomain.noLinkedDomain'));
     if (await checkDomainExists(form.name)) return;
   } else if (stepKey.value === 'origin') {
     if (!form.origin) return message.warning(t('cdnDomain.pleaseInputOrigin'));
@@ -1441,6 +1483,14 @@ async function submitAdd() {
       message.success(res.msg);
       showAdd.value = false;
       loadDomains();
+      const dns = res.data?.dns;
+      if (dns && dns.linked === false) {
+        dialog.info({
+          title: t('cdnDomain.dnsHintTitle'),
+          content: dns.hint || t('cdnDomain.dnsHintFallback'),
+          positiveText: t('common.confirm'),
+        });
+      }
       // 应用加速场景（不阻断域名创建结果）
       await applySceneTemplate();
       // 由本项目管理：新签发证书需要时间，打开证书管理实时查看执行阶段

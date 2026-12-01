@@ -1,5 +1,6 @@
 export default {
   cdnAccount: {
+    delegatedTag: '授权账户',
     title: 'CDN 账户',
     subtitle: '管理 CDN 服务商账户与接入配置',
     add: '添加账户',
@@ -20,6 +21,7 @@ export default {
     fillWarning: '请填写服务商和账户名称',
   },
   cdnSetting: {
+    readonlyHint: '当前仅有只读授权，可查看配置但不能修改。',
     title: '加速域名设置',
     subtitle: '配置加速域名的回源、缓存、HTTPS 与访问控制',
     statusLabel: '状态：',

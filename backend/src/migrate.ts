@@ -24,6 +24,24 @@ export async function migrate(): Promise<void> {
   await ensureColumn('cdn_preheat_task', 'owner_uid', "int(11) NOT NULL DEFAULT '0'");
   await ensureColumn('permission', 'readonly', "tinyint(1) NOT NULL DEFAULT '0'");
   await ensureColumn('permission', 'expiretime', 'datetime DEFAULT NULL');
+  // CDN 加速域名授权：按主机名把共享 CDN 账户拆分给普通用户。
+  // aid=0 表示全部共享账户，aid>0 表示指定账户；include_sub=1 覆盖子域名。
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('cdn_permission')} (
+      id int(11) unsigned NOT NULL AUTO_INCREMENT,
+      uid int(11) unsigned NOT NULL,
+      aid int(11) unsigned NOT NULL DEFAULT '0',
+      domain varchar(255) NOT NULL,
+      include_sub tinyint(1) NOT NULL DEFAULT '1',
+      readonly tinyint(1) NOT NULL DEFAULT '0',
+      expiretime datetime DEFAULT NULL,
+      addtime datetime DEFAULT NULL,
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
+  );
+  await ensureIndex('cdn_permission', 'idx_uid', '(`uid`)');
+  await ensureIndex('cdn_permission', 'idx_domain', '(`domain`)');
+  await ensureIndex('cdn_permission', 'idx_uid_domain', '(`uid`, `domain`)');
   await query(
     `CREATE TABLE IF NOT EXISTS ${table('rate_limit')} (
       bucket varchar(191) NOT NULL,

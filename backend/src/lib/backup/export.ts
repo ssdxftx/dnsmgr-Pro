@@ -201,7 +201,7 @@ function siteFilter(name: string, ex: SiteExclusions) {
     if (name === 'account') return !ex.accounts.has(Number(row.id));
     if (name === 'cdn_account') return !ex.cdnAccounts.has(Number(row.id));
     if (name === 'cert_account') return !ex.certAccounts.has(Number(row.id));
-    if (name === 'permission' || name === 'audit_log') return !ex.users.has(Number(row.uid));
+    if (name === 'permission' || name === 'cdn_permission' || name === 'audit_log') return !ex.users.has(Number(row.uid));
     if (name === 'dns_check_task') return !ex.users.has(Number(row.uid)) && !ex.domains.has(Number(row.did));
     if (name === 'domain') return !ex.domains.has(Number(row.id));
     if (name === 'dmtask') return !ex.users.has(Number(row.owner_uid)) && !ex.domains.has(Number(row.did));

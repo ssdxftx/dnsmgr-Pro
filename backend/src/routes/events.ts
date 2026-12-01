@@ -77,10 +77,12 @@ export default async function eventRoutes(app: FastifyInstance): Promise<void> {
     }
     const name = String(req.body?.name || 'Webhook').trim().slice(0, 100) || 'Webhook';
     const secret = String(req.body?.secret || '').trim();
+    // 未填写时由服务端生成：必须把生成值返回给创建者，否则调用方无法校验回调签名。
+    const finalSecret = secret || newEventSecret();
     const active = req.body?.active === false || Number(req.body?.active) === 0 ? 0 : 1;
     let encryptedSecret: string;
     try {
-      encryptedSecret = encryptEventSecret(secret || newEventSecret());
+      encryptedSecret = encryptEventSecret(finalSecret);
     } catch (e: any) {
       return { code: -1, msg: e.message || '事件密钥不合法' };
     }
@@ -101,7 +103,7 @@ export default async function eventRoutes(app: FastifyInstance): Promise<void> {
     return {
       code: 0,
       msg: '已创建',
-      data: { id: Number(res?.insertId || 0), name, url, secret, events, active },
+      data: { id: Number(res?.insertId || 0), name, url, secret: finalSecret, events, active },
     };
   });
 

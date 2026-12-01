@@ -49,6 +49,17 @@ import { parseGroups, parseFilters, parseTop, BASIC_KEYS, basicUnit } from '../l
 import { checkLevel, matchPermission } from '../auth.js';
 import { ConfigDecryptError, decryptConfig, isEncryptedConfig, readAccountConfig, readConfigSafe } from '../lib/secret.js';
 import { canAccessCertOrder, canAccessDomainAccount, getEffectivePermissions, getVisibleAccount, listVisibleAccounts } from '../lib/accounts/visibility.js';
+import { resolveCdnDnsLink, cdnDnsHint } from '../lib/cdn/dnsLink.js';
+import {
+  canReadCdnAccount,
+  cdnAccessForName,
+  cdnDomainFilter,
+  getCdnPermissions,
+  isCdnWriteAccess,
+  listCdnAccountsForUser,
+  resolveCdnCreationAccess,
+  resolveCdnDomainAccess,
+} from '../lib/cdn/access.js';
 import { findVaultDekForRequest } from '../lib/vault/service.js';
 import { audit } from '../lib/audit/context.js';
 import { diffFields } from '../lib/audit/mask.js';
@@ -665,19 +676,45 @@ export default async function cdnRoutes(app: FastifyInstance) {
     },
   };
 
-  // 用户直传域名 id：先查归属账户，再按账户可见性收口
+  // 授权用户读取共享账户元数据：只放行账户存在性、站点列表等只读入口。
+  const authCdnAidRead = {
+    preHandler: async (req: any, reply: any) => {
+      await (app as any).authenticate(req, reply);
+      if (!req.user) return;
+      if (!(await hitRateLimitDistributed(`cloud:cdn-account:${req.user.uid}`, 180, 60_000))) return reply.code(429).send({ code: -1, msg: '请求过于频繁，请稍后再试' });
+      const acct = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [Number(req.params.aid)]);
+      if (!acct || !(await canReadCdnAccount(req.user, acct))) return reply.code(404).send({ code: -1, msg: '账户不存在' });
+      req.account = acct;
+    },
+  };
+
+  // 用户直传域名 id：账户可见 + 主机名授权双校验；越权返回 404。
   const authCdnDomain = {
     preHandler: async (req: any, reply: any) => {
       await (app as any).authenticate(req, reply);
       if (!req.user) return;
       if (!(await hitRateLimitDistributed(`cloud:cdn-domain:${req.user.uid}`, 180, 60_000))) return reply.code(429).send({ code: -1, msg: '请求过于频繁，请稍后再试' });
-      const row: any = await queryOne(`SELECT id, aid FROM ${table('cdn_domain')} WHERE id = ?`, [Number(req.params.id)]);
+      const row: any = await queryOne(`SELECT * FROM ${table('cdn_domain')} WHERE id = ?`, [Number(req.params.id)]);
       if (!row) return reply.code(404).send({ code: -1, msg: '加速域名不存在' });
-      const acct = await getVisibleAccount('cdn_account', Number(row.aid), req.user);
-      if (!acct) return reply.code(404).send({ code: -1, msg: '加速域名不存在' });
+      const acct = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [Number(row.aid)]);
+      const access = await resolveCdnDomainAccess(req.user, row, acct);
+      if (!access) return reply.code(404).send({ code: -1, msg: '加速域名不存在' });
       req.cdnDomain = row;
       req.account = acct;
+      req.cdnAccess = access;
     },
+  };
+
+  const authCdnDomainWrite = {
+    preHandler: [
+      authCdnDomain.preHandler,
+      async (req: any, reply: any) => {
+        if (!req.user) return;
+        if (!isCdnWriteAccess(req.cdnAccess)) {
+          return reply.code(403).send({ code: -1, msg: '只读授权，无法修改', reason: 'readonly' });
+        }
+      },
+    ],
   };
 
   async function loadCdnDomain(id: number): Promise<any> {
@@ -819,14 +856,10 @@ export default async function cdnRoutes(app: FastifyInstance) {
       conds.push("name LIKE ? ESCAPE '!'");
       params.push(`%${escapeLike(kw)}%`);
     }
-    const visibleAccounts = await listVisibleAccounts('cdn_account', req.user, ['id']);
-    const allowedAids = new Set(visibleAccounts.map((a: any) => Number(a.id)));
-    if (!allowedAids.size) return { code: 0, data: [] };
-    const qAid = Number(q.aid || 0);
-    if (qAid && !allowedAids.has(qAid)) return { code: 0, data: [] };
-    if (!conds.some((c) => c.startsWith('aid ='))) {
-      conds.push(`aid IN (${[...allowedAids].map(() => '?').join(',')})`);
-      params.push(...allowedAids);
+    const filter = await cdnDomainFilter(req.user);
+    if (filter.sql) {
+      conds.push(filter.sql);
+      params.push(...filter.params);
     }
     const where = conds.length ? ` WHERE ${conds.join(' AND ')}` : '';
     const limit = clampLimit(q.limit, 2000, 10000);
@@ -855,16 +888,16 @@ export default async function cdnRoutes(app: FastifyInstance) {
       conds.push('zone_id = ?');
       params.push(String(q.zone_id));
     }
-    const visibleAccounts = await listVisibleAccounts('cdn_account', req.user, ['id', 'type']);
-    const allowedAids = new Set(visibleAccounts.map((a: any) => Number(a.id)));
+    const cdnAccounts = await listCdnAccountsForUser(req.user, ['id', 'type', 'visibility', 'owner_uid']);
+    const allowedAids = new Set(cdnAccounts.map((a: any) => Number(a.id)));
     if (!allowedAids.size) return { code: 0, data: [] };
     // 显式传 aid 时也必须先通过可见性校验，避免用 aid 绕过账户归属过滤
     const qAid = Number(q.aid || 0);
     if (qAid && !allowedAids.has(qAid)) return { code: 0, data: [] };
-    // 可见账户直接下推到 SQL，避免先读全表再在内存里过滤
-    if (!conds.some((c) => c.startsWith('aid ='))) {
-      conds.push(`aid IN (${[...allowedAids].map(() => '?').join(',')})`);
-      params.push(...allowedAids);
+    const filter = await cdnDomainFilter(req.user);
+    if (filter.sql) {
+      conds.push(filter.sql);
+      params.push(...filter.params);
     }
     const where = conds.length ? ` WHERE ${conds.join(' AND ')}` : '';
     const pageSize = clampLimit(q.size, 200, 500);
@@ -881,10 +914,11 @@ export default async function cdnRoutes(app: FastifyInstance) {
       params,
     );
     const typeNames = Object.fromEntries(Object.entries(cdnConfig).map(([k, v]) => [k, v.name]));
-    const cdnAccounts = visibleAccounts;
     const freeAids = new Set(cdnAccounts.filter((a: any) => cdnConfig[a.type]?.freecert).map((a: any) => a.id));
     const certAids = new Set(cdnAccounts.filter((a: any) => cdnConfig[a.type]?.certapply).map((a: any) => a.id));
     const linkAids = new Set(cdnAccounts.filter((a: any) => cdnConfig[a.type]?.certlink).map((a: any) => a.id));
+    const accountMap = new Map<number, any>(cdnAccounts.map((a: any) => [Number(a.id), a]));
+    const cdnPerms = checkLevel(req.user, 2) ? [] : await getCdnPermissions(Number(req.user.uid));
     // 推导证书管理方式：无显式记录但已绑定联动订单时视为「由本项目管理」，兼容历史数据
     const linkedDids = new Set<number>();
     const pageIds = rows.map((r: any) => Number(r.id)).filter((n: number) => n > 0);
@@ -946,19 +980,24 @@ export default async function cdnRoutes(app: FastifyInstance) {
     for (const o of lrows as any[]) {
       for (const did of cdnLinkIds(o.link)) linkedDids.add(did);
     }
-    const data = rows.map((r: any) => ({
-      ...r,
-      routename: typeNames[r.route] || r.route,
-      cert_mode:
-        r.cert_mode === null || r.cert_mode === undefined
-          ? linkedDids.has(Number(r.id))
-            ? 'certlink'
-            : ''
-          : String(r.cert_mode),
-      can_freecert: freeAids.has(r.aid) ? 1 : 0,
-      can_certapply: certAids.has(r.aid) ? 1 : 0,
-      can_certlink: linkAids.has(r.aid) ? 1 : 0,
-    }));
+    const data = rows.map((r: any) => {
+      const access = cdnAccessForName(req.user, accountMap.get(Number(r.aid)), r.name, cdnPerms) || 'readonly';
+      return {
+        ...r,
+        access,
+        access_source: access === 'admin' ? 'admin' : access === 'owner' ? 'owner' : 'grant',
+        routename: typeNames[r.route] || r.route,
+        cert_mode:
+          r.cert_mode === null || r.cert_mode === undefined
+            ? linkedDids.has(Number(r.id))
+              ? 'certlink'
+              : ''
+            : String(r.cert_mode),
+        can_freecert: freeAids.has(r.aid) ? 1 : 0,
+        can_certapply: certAids.has(r.aid) ? 1 : 0,
+        can_certlink: linkAids.has(r.aid) ? 1 : 0,
+      };
+    });
     const total = Number(totalRow?.c || 0);
     const stopped = Number(totalRow?.stopped || 0);
     return {
@@ -978,12 +1017,14 @@ export default async function cdnRoutes(app: FastifyInstance) {
   app.get('/api/cdn/zones', auth, async (req: any, reply: any) => {
     const aid = Number(req.query?.aid || 0);
     if (aid) {
-      const acct = await getVisibleAccount('cdn_account', aid, req.user);
-      if (!acct) return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
+      const acct = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [aid]);
+      if (!acct || !(await canReadCdnAccount(req.user, acct))) return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
     }
-    const visibleAccounts = await listVisibleAccounts('cdn_account', req.user, ['id']);
+    const visibleAccounts = await listCdnAccountsForUser(req.user, ['id']);
     const allowedAids = new Set(visibleAccounts.map((a: any) => Number(a.id)));
     if (!allowedAids.size) return { code: 0, data: [] };
+    const filter = await cdnDomainFilter(req.user);
+    const filterSql = filter.sql ? ` AND ${filter.sql}` : '';
     const rows = await query(
       `SELECT aid, zone_id, MIN(route) AS route,
               MIN(name) AS primary_name,
@@ -991,10 +1032,10 @@ export default async function cdnRoutes(app: FastifyInstance) {
               GROUP_CONCAT(name ORDER BY id ASC SEPARATOR ',') AS domains
        FROM ${table('cdn_domain')}
        WHERE zone_id IS NOT NULL AND zone_id != ''
-         AND aid IN (${[...allowedAids].map(() => '?').join(',')})
+         AND aid IN (${[...allowedAids].map(() => '?').join(',')})${filterSql}
        GROUP BY aid, zone_id
        ORDER BY aid ASC, zone_id ASC`,
-      [...allowedAids],
+      [...allowedAids, ...filter.params],
     );
     const typeNames = Object.fromEntries(Object.entries(cdnConfig).map(([k, v]) => [k, v.name]));
     const localItem = (r: any) => ({
@@ -1105,7 +1146,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   // ===== 站点生命周期（EO Zone / ESA Site）=====
 
   // 云上站点列表
-  app.get('/api/cdn/accounts/:aid/sites', authAid, async (req: any) => {
+  app.get('/api/cdn/accounts/:aid/sites', authCdnAidRead, async (req: any) => {
     const aid = Number((req.params as any).aid);
     const provider: any = await cdnForZone(aid, null);
     if (!provider || typeof provider.getZones !== 'function') return { code: -1, msg: '该 CDN 类型不支持站点管理' };
@@ -4053,7 +4094,10 @@ export default async function cdnRoutes(app: FastifyInstance) {
   });
 
   // 执行切换：复用或创建目标域名 -> 更新 DNS -> 更新本地线路 -> 按需配置证书
-  app.post('/api/cdn/domains/:id/switch', authCdnDomain, async (req: any, reply: any) => {
+  app.post('/api/cdn/domains/:id/switch', authCdnDomainWrite, async (req: any, reply: any) => {
+    if (!checkLevel(req.user, 2) && req.cdnAccess !== 'owner') {
+      return reply.code(403).send({ code: -1, msg: '线路切换仅管理员或账户所有者可用', reason: 'account_admin_only' });
+    }
     const id = Number(req.params.id);
     if (!hitRateLimit(`cdn-switch:${req.user.uid}`, 10, 10 * 60_000)) {
       return { code: -1, msg: '切换操作过于频繁，请稍后再试' };
@@ -4436,7 +4480,24 @@ export default async function cdnRoutes(app: FastifyInstance) {
     const row = await loadCdnDomain(id);
     if (!row) return { code: -1, msg: '加速域名不存在' };
     const cacheRules = await query(`SELECT * FROM ${table('cdn_cache_rule')} WHERE did = ? ORDER BY id ASC`, [id]);
-    return { code: 0, data: { info: row, cacheRules } };
+    return { code: 0, data: { info: row, cacheRules }, access: req.cdnAccess };
+  });
+
+  // DNS 联动预检：只返回匹配结果和权限，不泄露 DNS 账户配置
+  app.get('/api/cdn/dns-link/preview', auth, async (req: any) => {
+    const name = String((req.query as any)?.name || '').trim();
+    if (!name) return { code: -1, msg: '加速域名不能为空' };
+    const link = await resolveCdnDnsLink(req.user, name, Number((req.query as any)?.did || 0));
+    return {
+      code: 0,
+      data: {
+        matched_domain: link.canWrite ? link.dnsDomain?.name || null : null,
+        record_name: link.canWrite ? link.recordName || '' : '',
+        type: 'CNAME',
+        can_write: link.canWrite,
+        reason: link.reason,
+      },
+    };
   });
 
   // 接入域名 + 联动 DNS + 自动同步
@@ -4447,24 +4508,29 @@ export default async function cdnRoutes(app: FastifyInstance) {
     }
     const { aid, did, name, origin, origin_type, service_area, zone_id, cert_mode, cert_order_id, cert_aid, cert_use_default } = req.body || {};
     if (!aid || !name || !origin) return { code: -1, msg: '必填参数不能为空' };
-    const visibleAcct = await getVisibleAccount('cdn_account', Number(aid), req.user);
-    if (!visibleAcct) return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
+    const host = normalizeHost(name);
+    if (!host) return { code: -1, msg: '加速域名格式不正确' };
+    const acct = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [Number(aid)]);
+    if (!acct || !(await canReadCdnAccount(req.user, acct))) return reply.code(404).send({ code: -1, msg: 'CDN账户不存在' });
+    const createAccess = await resolveCdnCreationAccess(req.user, Number(aid), host);
+    if (!createAccess) {
+      return reply.code(403).send({ code: -1, msg: '未获授权管理该加速域名，请联系管理员授权', reason: 'no_cdn_permission' });
+    }
+    if (!isCdnWriteAccess(createAccess)) {
+      return reply.code(403).send({ code: -1, msg: '只读授权，无法接入加速域名', reason: 'readonly' });
+    }
     const originHost = String(req.body?.origin_host || '');
     const protoRaw = String(req.body?.origin_protocol || 'follow');
     const originProtocol = ['follow', 'http', 'https'].includes(protoRaw) ? protoRaw : 'follow';
     const httpPort = Number(req.body?.http_port) > 0 ? Number(req.body.http_port) : 80;
     const httpsPort = Number(req.body?.https_port) > 0 ? Number(req.body.https_port) : 443;
-    const dnsDomain = await assertDnsDomainUsable(req.user, Number(did), String(name));
-    if (!dnsDomain) return reply.code(404).send({ code: -1, msg: '域名不存在或无权限' });
-    const suffix = '.' + dnsDomain.name;
-    if (name !== dnsDomain.name && !name.endsWith(suffix)) {
-      return { code: -1, msg: '加速域名必须属于所选域名的子域名' };
-    }
-    const acct = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [aid]);
-    if (!acct) return { code: -1, msg: 'CDN账户不存在' };
+    const dnsLink = await resolveCdnDnsLink(req.user, host, Number(did));
     const provider: any = getCdnProvider(acct.type, await accountConfigOf(acct));
     if (!provider) return { code: -1, msg: 'CDN模块不存在' };
     const certMode = ['freecert', 'certapply', 'certlink'].includes(cert_mode) ? cert_mode : 'none';
+    if (certMode !== 'none' && !checkLevel(req.user, 2)) {
+      return reply.code(403).send({ code: -1, msg: '证书配置仅管理员可用', reason: 'account_admin_only' });
+    }
     if (certMode !== 'none' && !checkLevel(req.user, 2)) {
       return reply.code(403).send({ code: -1, msg: '仅管理员可配置证书' });
     }
@@ -4474,12 +4540,12 @@ export default async function cdnRoutes(app: FastifyInstance) {
     // 同名域名接入串行化：若并发创建云端资源后才发现唯一键冲突，补偿删除会误删另一个
     // 请求刚创建的那份。「先查后建」必须在锁内完成。
     const createOutcome = await withDistributedLockResult(
-      `dnsmgr:cdn-add:${Number(aid)}:${String(name).toLowerCase()}`,
+      `dnsmgr:cdn-add:${Number(aid)}:${host}`,
       async () => {
-        if (await queryOne(`SELECT id FROM ${table('cdn_domain')} WHERE aid = ? AND name = ?`, [Number(aid), name])) {
+        if (await queryOne(`SELECT id FROM ${table('cdn_domain')} WHERE aid = ? AND name = ?`, [Number(aid), host])) {
           return { code: -1, msg: '该加速域名已接入' } as any;
         }
-        const cname = await provider.createDomain(name, origin, origin_type || 'ipaddr', service_area || 'mainland_china', zone_id || null);
+        const cname = await provider.createDomain(host, origin, origin_type || 'ipaddr', service_area || 'mainland_china', zone_id || null);
         if (!cname) return { code: -1, msg: '接入加速域名失败，' + provider.getError() } as any;
 
         // 应用回源协议 / 端口 / HOST（非默认值时），失败不回滚，可在详情页重试
@@ -4487,37 +4553,40 @@ export default async function cdnRoutes(app: FastifyInstance) {
         const needOriginUpdate = !!(originHost || originProtocol !== 'follow' || httpPort !== 80 || httpsPort !== 443);
         if (needOriginUpdate) {
           try {
-            const ok = await provider.updateOrigin(name, origin, origin_type || 'ipaddr', originHost, originProtocol, httpPort, httpsPort);
+            const ok = await provider.updateOrigin(host, origin, origin_type || 'ipaddr', originHost, originProtocol, httpPort, httpsPort);
             if (!ok) originError = provider.getError() || '未知错误';
           } catch (e: any) {
             originError = e?.message || String(e);
           }
         }
 
-        const recordName = calcRecordName(name, dnsDomain.name);
+        const recordName = dnsLink.recordName;
         let dnsRecord: string | null = null;
         let dnsError = '';
         let dnsProvider: any = null;
-        const dnsAcct = await queryOne(`SELECT * FROM ${table('account')} WHERE id = ?`, [dnsDomain.aid]);
-        if (dnsAcct) {
-          dnsProvider = getDnsProvider(dnsAcct.type, await accountConfigOf(dnsAcct), dnsDomain.name, dnsDomain.thirdid);
-          if (dnsProvider) {
-            const recordId = await dnsProvider.addDomainRecord(recordName, 'CNAME', cname, undefined, 600);
-            if (recordId) dnsRecord = String(recordId);
-            else dnsError = dnsProvider.getError();
-          } else dnsError = 'DNS模块不存在';
-        } else dnsError = 'DNS账户不存在';
+        const dnsDomain = dnsLink.canWrite ? dnsLink.dnsDomain : null;
+        if (dnsDomain) {
+          const dnsAcct = await queryOne(`SELECT * FROM ${table('account')} WHERE id = ?`, [dnsDomain.aid]);
+          if (dnsAcct) {
+            dnsProvider = getDnsProvider(dnsAcct.type, await accountConfigOf(dnsAcct), dnsDomain.name, dnsDomain.thirdid);
+            if (dnsProvider) {
+              const recordId = await dnsProvider.addDomainRecord(recordName, 'CNAME', cname, undefined, 600);
+              if (recordId) dnsRecord = String(recordId);
+              else dnsError = dnsProvider.getError();
+            } else dnsError = 'DNS模块不存在';
+          } else dnsError = 'DNS账户不存在';
+        }
 
         let insertRes: any;
         try {
           insertRes = await query(
             `INSERT INTO ${table('cdn_domain')} (aid, did, name, route, zone_id, origin, origin_type, origin_host, origin_protocol, http_port, https_port, service_area, cname, dns_record, status, cert_mode, addtime)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, NOW())`,
-            [aid, did, name, acct.type, zone_id || null, origin, origin_type || 'ipaddr', originHost, originProtocol, httpPort, httpsPort, service_area || 'mainland_china', cname, dnsRecord, certMode === 'none' ? null : certMode],
+            [aid, dnsDomain ? Number(dnsDomain.id) : 0, host, acct.type, zone_id || null, origin, origin_type || 'ipaddr', originHost, originProtocol, httpPort, httpsPort, service_area || 'mainland_china', cname, dnsRecord, certMode === 'none' ? null : certMode],
           );
         } catch (e: any) {
           // 云端加速域名和 CNAME 已经创建，本地写库失败必须补偿删除，否则重试会再建一份。
-          await provider.deleteDomain(name).catch(() => undefined);
+          await provider.deleteDomain(host).catch(() => undefined);
           if (dnsProvider && dnsRecord) await dnsProvider.deleteDomainRecord(dnsRecord).catch(() => undefined);
           return { code: -1, msg: '保存加速域名失败，已回滚云端资源：' + (e?.message || String(e)) } as any;
         }
@@ -4539,21 +4608,29 @@ export default async function cdnRoutes(app: FastifyInstance) {
     const created: any = createOutcome.result;
     if (created.code !== 0) return { code: created.code, msg: created.msg };
     const { cname, newId, originError, dnsRecord, dnsError, recordName } = created;
+    const dnsReason = dnsRecord ? 'linked' : dnsLink.canWrite ? 'dns_provider_error' : dnsLink.reason;
+    const dnsHint = dnsRecord
+      ? ''
+      : dnsLink.canWrite
+        ? `自动添加解析失败（${dnsError}），请手动添加 CNAME ${recordName || '@'} -> ${cname}`
+        : cdnDnsHint(dnsLink, cname, host);
 
     let msg = dnsRecord
       ? `接入成功，已自动添加 CNAME 解析记录 ${recordName} → ${cname}`
-      : `接入成功，但自动添加解析失败（${dnsError}），请手动添加 CNAME ${recordName} → ${cname}`;
+      : `接入成功；${dnsHint}`;
     if (originError) msg += `；回源配置应用失败（${originError}），可在域名详情页重试`;
 
-    // 同步与 /cdn/sync 共用账户级锁，避免并发同步对同一账户重复写库/写 DNS
-    let sync: any = { code: -1, added: 0 };
-    const syncOutcome = await withDistributedLockResult(
-      `dnsmgr:cdn-sync:${Number(aid)}`,
-      () => withAccountLimit('cdn:' + Number(aid), () => syncFromCloud(aid, did, req.user)),
-      5,
-    );
-    if (syncOutcome.locked && syncOutcome.result) sync = syncOutcome.result;
-    if (sync.code === 0 && sync.added > 0) msg += `；同时从云端同步了 ${sync.added} 个已有加速域名`;
+    // 账户级同步会扫描整个账户；普通用户接入只处理本次域名，避免把账户内其他域名带入。
+    let sync: any = { code: 0, added: 0 };
+    if (checkLevel(req.user, 2)) {
+      const syncOutcome = await withDistributedLockResult(
+        `dnsmgr:cdn-sync:${Number(aid)}`,
+        () => withAccountLimit('cdn:' + Number(aid), () => syncFromCloud(aid, Number(did) || 0, req.user)),
+        5,
+      );
+      if (syncOutcome.locked && syncOutcome.result) sync = syncOutcome.result;
+      if (sync.code === 0 && sync.added > 0) msg += `；同时从云端同步了 ${sync.added} 个已有加速域名`;
+    }
 
     // 按接入时选择的证书配置处理：平台免费证书 / 联动证书申请 / 与项目联动
     let certResult: any = null;
@@ -4575,15 +4652,31 @@ export default async function cdnRoutes(app: FastifyInstance) {
       targetName: String(name),
       summary: `接入加速域名 ${name}（${acct.type}）`,
       changes: [{ field: '加速域名', to: String(name) }],
-      detail: { aid, did, name, origin, origin_type, zone_id, cert_mode },
+      detail: { aid, did: Number(did) || 0, name: host, origin, origin_type, zone_id, cert_mode, dns_reason: dnsReason },
     });
-    return { code: 0, msg, data: { id: newId, cert: certResult } };
+    return {
+      code: 0,
+      msg,
+      data: {
+        id: newId,
+        cert: certResult,
+        dns: {
+          linked: !!dnsRecord,
+          matched_domain: dnsLink.canWrite ? dnsLink.dnsDomain?.name || null : null,
+          record_name: dnsLink.canWrite ? recordName || '' : '',
+          type: 'CNAME',
+          value: cname,
+          reason: dnsReason,
+          hint: dnsHint,
+        },
+      },
+    };
   });
 
   // 删除：可选同时删除云端加速域名（delete_cloud=1）、可选同时删除联动 DNS 解析记录（delete_dns=1）；
   // 先删除云端域名；成功后再吊销联动证书并清理本地/DNS。
   // 云端删除失败时不改动本地；证书吊销失败时保留本地记录便于重试。
-  app.delete('/api/cdn/domains/:id', authCdnDomain, async (req: any) => {
+  app.delete('/api/cdn/domains/:id', authCdnDomainWrite, async (req: any) => {
     const { id } = req.params as any;
     const deleteCloud = ['1', 'true'].includes(String(req.query?.delete_cloud || '').toLowerCase());
     const deleteDns = ['1', 'true'].includes(String(req.query?.delete_dns || '').toLowerCase());
@@ -4641,7 +4734,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   });
 
   // 状态
-  app.post('/api/cdn/domains/:id/status', authCdnDomain, async (req: any) => {
+  app.post('/api/cdn/domains/:id/status', authCdnDomainWrite, async (req: any) => {
     const { id } = req.params as any;
     const { status } = req.body || {};
     const row = await loadCdnDomain(id);
@@ -4662,7 +4755,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   });
 
   // 回源
-  app.post('/api/cdn/domains/:id/origin', authCdnDomain, async (req: any) => {
+  app.post('/api/cdn/domains/:id/origin', authCdnDomainWrite, async (req: any) => {
     const { id } = req.params as any;
     const b = req.body || {};
     const origin = asText(b.origin, 255);
@@ -4719,7 +4812,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   });
 
   // 缓存规则
-  app.post('/api/cdn/domains/:id/cache', authCdnDomain, async (req: any) => {
+  app.post('/api/cdn/domains/:id/cache', authCdnDomainWrite, async (req: any) => {
     const { id } = req.params as any;
     const { rules } = req.body || {};
     const ruleList = Array.isArray(rules) ? rules : [];
@@ -4776,7 +4869,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   });
 
   // HTTPS
-  app.post('/api/cdn/domains/:id/https', authCdnDomain, async (req: any) => {
+  app.post('/api/cdn/domains/:id/https', authCdnDomainWrite, async (req: any) => {
     const { id } = req.params as any;
     const { https_enabled, force_redirect } = req.body || {};
     const toBool = (v: any) => v === true || v === 1 || v === '1' || v === 'true' || v === 'on';
@@ -5183,7 +5276,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   });
 
   // 对已接入的加速域名执行「与项目联动」（选择已有证书或新建签发）
-  app.post('/api/cdn/domains/:id/certlink', authCdnDomain, async (req: any, reply: any) => {
+  app.post('/api/cdn/domains/:id/certlink', authCdnDomainWrite, async (req: any, reply: any) => {
     if (!checkLevel(req.user, 2)) return reply.code(403).send({ code: -1, msg: '仅管理员可配置证书' });
     const { id } = req.params as any;
     const row = await loadCdnDomain(id);
@@ -5267,7 +5360,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   }
 
   // 显式设置证书管理方式（用于切换为「不使用证书」或已完成的切换）
-  app.post('/api/cdn/domains/:id/cert_mode', authCdnDomain, async (req: any, reply: any) => {
+  app.post('/api/cdn/domains/:id/cert_mode', authCdnDomainWrite, async (req: any, reply: any) => {
     if (!checkLevel(req.user, 2)) return reply.code(403).send({ code: -1, msg: '无权限' });
     const { id } = req.params as any;
     const row = await loadCdnDomain(id);
@@ -5362,7 +5455,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   });
 
   // 与项目联动 - 立即推进：证书未签发则触发处理，已签发则创建并执行自动部署任务
-  app.post('/api/cdn/domains/:id/certlink/run', authCdnDomain, async (req: any, reply: any) => {
+  app.post('/api/cdn/domains/:id/certlink/run', authCdnDomainWrite, async (req: any, reply: any) => {
     if (!checkLevel(req.user, 2)) return reply.code(403).send({ code: -1, msg: '仅管理员可配置证书' });
     const { id } = req.params as any;
     const row = await loadCdnDomain(id);
@@ -5435,7 +5528,10 @@ export default async function cdnRoutes(app: FastifyInstance) {
   });
 
   // 站点全局配置保存
-  app.post('/api/cdn/domains/:id/zone_setting', authCdnDomain, async (req: any) => {
+  app.post('/api/cdn/domains/:id/zone_setting', authCdnDomainWrite, async (req: any, reply: any) => {
+    if (!checkLevel(req.user, 2) && req.cdnAccess !== 'owner') {
+      return reply.code(403).send({ code: -1, msg: '站点级配置仅管理员或账户所有者可用', reason: 'account_admin_only' });
+    }
     const { id } = req.params as any;
     const { setting } = req.body || {};
     const row = await loadCdnDomain(id);
@@ -6127,7 +6223,7 @@ const MAX_CACHE_OP_URLS = 100;
   });
 
   // 访问控制 - 保存
-  app.post('/api/cdn/domains/:id/access', authCdnDomain, async (req: any) => {
+  app.post('/api/cdn/domains/:id/access', authCdnDomainWrite, async (req: any) => {
     const { id } = req.params as any;
     const row = await loadCdnDomain(id);
     if (!row) return { code: -1, msg: '加速域名不存在' };

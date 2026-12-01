@@ -70,7 +70,7 @@ const cdnManageTools: ToolDef[] = [
     properties: {
       id: int('加速域名ID（除 add/sync 外的大多数动作必填）'),
       aid: int('CDN 账户ID（add/sync 必填，switch 目标账户）'),
-      did: int('DNS 域名ID（add 必填；sync 可选过滤）'),
+      did: int('DNS 域名ID（add 可选；提供且具备 DNS 写权限时自动联动解析）'),
       name: str('加速域名（add 必填）'),
       origin: str('源站地址'),
       origin_type: str('源站类型', ['ipaddr', 'domain']),
@@ -97,10 +97,10 @@ const cdnManageTools: ToolDef[] = [
     },
     actions: {
       add: {
-        desc: '接入加速域名并自动联动 DNS、同步云端及可选证书配置',
+        desc: '接入加速域名；具备 DNS 写权限时自动联动解析，缺少时返回手动解析指引。云端同步与证书配置仅管理员可用。',
         level: 1,
         scope: { module: 'cdn', write: true },
-        before: need('aid', 'did', 'name', 'origin'),
+        before: need('aid', 'name', 'origin'),
         request: (args) => ({
           method: 'POST',
           path: '/api/cdn/domains',

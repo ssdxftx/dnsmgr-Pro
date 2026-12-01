@@ -70,6 +70,13 @@ export default async function systemRoutes(app: FastifyInstance) {
       if (passwordErr) return { code: -1, msg: passwordErr };
     }
     delete b.password;
+    if ('audit_retain_days' in b) {
+      const days = Number(b.audit_retain_days);
+      if (!Number.isInteger(days) || days < 0 || days > 3650) {
+        return { code: -1, msg: '审计日志保留天数需为 0-3650 的整数' };
+      }
+      b.audit_retain_days = String(days);
+    }
     if ('qqbot_bind_code' in b) {
       const code = String(b.qqbot_bind_code ?? '').trim();
       if (code && code.length < 8) return { code: -1, msg: 'QQ 机器人绑定口令至少 8 位' };
