@@ -150,52 +150,6 @@
           </n-card>
         </n-tab-pane>
 
-        <!-- 注册设置 -->
-        <n-tab-pane name="register" :tab="t('systemSet.tabRegister')">
-          <n-card :title="t('systemSet.regConfigTitle')" :bordered="false" size="small" class="mb-16" style="max-width:520px">
-            <n-form label-placement="left" label-width="110">
-              <n-form-item :label="t('systemSet.regEnable')">
-                <n-switch :value="(cfg.register_enable || '0') === '1'" :disabled="saveBusy" @update:value="setRegisterEnable" />
-              </n-form-item>
-              <n-form-item :label="t('systemSet.regMode')">
-                <n-select v-model:value="cfg.register_mode" :options="registerModeOptions" style="width: 200px" />
-              </n-form-item>
-              <n-form-item>
-                <n-button type="primary" :loading="saveBusy" @click="saveRegister">{{ t('common.save') }}</n-button>
-              </n-form-item>
-            </n-form>
-          </n-card>
-
-          <n-card :title="t('systemSet.regCodeManage')" :bordered="false" size="small">
-            <template #header-extra>
-              <n-button type="primary" size="small" @click="showGen = true">{{ t('systemSet.genCode') }}</n-button>
-            </template>
-            <ResponsiveDataTable
-              :columns="regCodeColumns"
-              :data="regCodes"
-              :loading="regCodesLoadBusy"
-              :row-key="(row: any) => row.id"
-              :pagination="regCodePagination"
-            />
-          </n-card>
-        </n-tab-pane>
-
-        <!-- 公告管理 -->
-        <n-tab-pane name="announcements" :tab="t('systemSet.tabAnnouncements')">
-          <n-card :title="t('systemSet.announcementManage')" :bordered="false" size="small">
-            <template #header-extra>
-              <n-button type="primary" size="small" @click="openAnnouncementAdd">{{ t('systemSet.announcementAdd') }}</n-button>
-            </template>
-            <ResponsiveDataTable
-              :columns="announcementColumns"
-              :data="announcements"
-              :loading="announcementsLoadBusy"
-              :row-key="(row: any) => row.id"
-              :empty-text="t('systemSet.announcementEmpty')"
-            />
-          </n-card>
-        </n-tab-pane>
-
         <!-- 代理设置 -->
         <n-tab-pane name="proxy" :tab="t('systemSet.tabProxy')">
           <n-card :title="t('systemSet.proxyCardTitle')" :bordered="false" size="small" style="max-width:520px">
@@ -311,118 +265,6 @@
         </n-tab-pane>
       </n-tabs>
     </n-card>
-
-    <!-- 生成注册码弹窗 -->
-    <n-modal v-model:show="showGen" preset="card" :title="t('systemSet.genTitle')" class="modal-sm" :mask-closable="false">
-      <n-form label-placement="top">
-        <n-form-item :label="t('systemSet.genCount')">
-          <n-input-number v-model:value="genForm.count" :min="1" :max="100" style="width: 100%" />
-        </n-form-item>
-        <n-form-item :label="t('systemSet.genDays')">
-          <n-input-number v-model:value="genForm.days" :min="0" style="width: 100%" :placeholder="t('systemSet.genDaysPlaceholder')" />
-        </n-form-item>
-        <n-form-item :label="t('systemSet.genMaxUse')">
-          <n-input-number v-model:value="genForm.maxUse" :min="0" style="width: 100%" :placeholder="t('systemSet.genMaxUsePlaceholder')" />
-        </n-form-item>
-        <n-form-item :label="t('common.remark')">
-          <n-input v-model:value="genForm.remark" :placeholder="t('systemSet.genRemarkPlaceholder')" />
-        </n-form-item>
-      </n-form>
-      <template #footer>
-        <n-space justify="end">
-          <n-button @click="showGen = false">{{ t('common.cancel') }}</n-button>
-          <n-button type="primary" :loading="genBusy" @click="doGen">{{ t('systemSet.genBtn') }}</n-button>
-        </n-space>
-      </template>
-    </n-modal>
-
-    <!-- 生成结果弹窗 -->
-    <n-modal v-model:show="showResult" preset="card" :title="t('systemSet.resultTitle')" class="modal-sm" :mask-closable="false">
-      <n-alert type="success" class="mb-12">{{ t('systemSet.resultAlert') }}</n-alert>
-      <n-input v-model:value="resultText" type="textarea" :rows="8" readonly />
-      <template #footer>
-        <n-space justify="end">
-          <n-button @click="copyResult">{{ t('systemSet.copyAll') }}</n-button>
-          <n-button type="primary" @click="showResult = false">{{ t('common.close') }}</n-button>
-        </n-space>
-      </template>
-    </n-modal>
-
-    <!-- 公告编辑弹窗 -->
-    <n-modal
-      v-model:show="showAnnouncement"
-      preset="card"
-      :title="announcementEditingId ? t('systemSet.announcementEdit') : t('systemSet.announcementAdd')"
-      class="modal-md"
-      :mask-closable="false"
-    >
-      <n-form label-placement="top">
-        <n-form-item :label="t('systemSet.announcementTitle')" required>
-          <n-input
-            v-model:value="announcementForm.title"
-            maxlength="120"
-            show-count
-            :placeholder="t('systemSet.announcementTitlePlaceholder')"
-          />
-        </n-form-item>
-        <n-form-item :label="t('systemSet.announcementContent')" required>
-          <n-input
-            v-model:value="announcementForm.content"
-            type="textarea"
-            :rows="6"
-            maxlength="5000"
-            show-count
-            :placeholder="t('systemSet.announcementContentPlaceholder')"
-          />
-        </n-form-item>
-        <n-grid :cols="isMobile ? 1 : 2" :x-gap="12">
-          <n-grid-item>
-            <n-form-item :label="t('systemSet.announcementType')">
-              <n-select v-model:value="announcementForm.type" :options="announcementTypeOptions" />
-            </n-form-item>
-          </n-grid-item>
-          <n-grid-item>
-            <n-form-item :label="t('systemSet.announcementSort')">
-              <n-input-number v-model:value="announcementForm.sort_order" :min="-999999" :max="999999" style="width: 100%" />
-            </n-form-item>
-          </n-grid-item>
-          <n-grid-item>
-            <n-form-item :label="t('systemSet.announcementStart')">
-              <n-date-picker
-                v-model:value="announcementForm.starttime"
-                type="datetime"
-                value-format="yyyy-MM-dd HH:mm:ss"
-                clearable
-                :placeholder="t('systemSet.announcementStartPlaceholder')"
-                style="width: 100%"
-              />
-            </n-form-item>
-          </n-grid-item>
-          <n-grid-item>
-            <n-form-item :label="t('systemSet.announcementEnd')">
-              <n-date-picker
-                v-model:value="announcementForm.endtime"
-                type="datetime"
-                value-format="yyyy-MM-dd HH:mm:ss"
-                clearable
-                :placeholder="t('systemSet.announcementEndPlaceholder')"
-                style="width: 100%"
-              />
-            </n-form-item>
-          </n-grid-item>
-        </n-grid>
-        <n-form-item :label="t('systemSet.announcementActive')">
-          <n-switch v-model:value="announcementForm.active" />
-          <n-text depth="3" style="font-size: 12px; margin-left: 8px">{{ t('systemSet.announcementActiveHint') }}</n-text>
-        </n-form-item>
-      </n-form>
-      <template #footer>
-        <n-space justify="end">
-          <n-button @click="showAnnouncement = false">{{ t('common.cancel') }}</n-button>
-          <n-button type="primary" :loading="announcementSaveBusy" @click="saveAnnouncement">{{ t('common.save') }}</n-button>
-        </n-space>
-      </template>
-    </n-modal>
 
     <!-- QQ机器人使用说明 -->
     <n-modal v-model:show="showQqbotHelp" preset="card" :title="t('systemSet.qqHelpTitle')" class="modal-md" :mask-closable="false">
@@ -1033,8 +875,6 @@ function deleteCode(row: any) {
 onMounted(() => {
   loadSettings();
   loadCronKey();
-  loadRegCodes();
-  loadAnnouncements();
 });
 </script>
 

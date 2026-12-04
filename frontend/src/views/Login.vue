@@ -13,7 +13,6 @@
           <n-input v-model:value="form.password" type="password" show-password-on="click" :placeholder="t('login.passwordPlaceholder')" size="large" />
         </n-form-item>
         <n-button type="primary" size="large" block :loading="loadBusy" @click="onLogin">{{ t('login.submit') }}</n-button>
-        <n-button text style="margin-top: 12px; width: 100%" @click="router.push('/register')">{{ t('login.toRegister') }}</n-button>
       </n-form>
       <div v-else>
         <n-alert type="info" class="mb-4">{{ t('login.totpAlert') }}</n-alert>

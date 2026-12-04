@@ -113,6 +113,8 @@ export default {
     vaultNeeded: 'Enable the credential vault before backing up personal cloud accounts',
     goVault: 'Go to my cloud accounts',
     passphraseLabel: 'Vault passphrase',
+    backupKeyLabel: 'Server backup key',
+    backupKeyHint: 'Only required for server backup_key archives',
     passphraseHint: 'Passphrase mode requires the passphrase to derive the archive key',
     exportTitle: 'Export my data',
     exportHint: 'Includes your cloud credentials, domain grants, tasks and personal audit logs',

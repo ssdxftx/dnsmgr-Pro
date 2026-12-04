@@ -261,7 +261,6 @@ const menuOptions = computed<MenuOption[]>(() => [
     icon: renderIcon(SettingsOutline),
     children: [
       { label: t('nav.systemSettings'), key: 'system-settings', icon: renderIcon(SettingsOutline) },
-      { label: t('nav.users'), key: 'users', icon: renderIcon(PeopleOutline) },
       { label: t('nav.mcp'), key: 'mcp', icon: renderIcon(TerminalOutline) },
       { label: t('nav.backup'), key: 'backup', icon: renderIcon(ArchiveOutline) },
       { label: t('nav.logs'), key: 'logs', icon: renderIcon(DocumentTextOutline) },
@@ -306,7 +305,7 @@ const activeKey = computed(() => {
     'cert-accounts', 'cert-orders', 'deploy-accounts', 'deploy-tasks', 'cert-settings',
     'cert-cname',
     'backup',
-    'system-settings', 'users', 'mcp', 'logs', 'about',
+    'system-settings', 'mcp', 'logs', 'about',
   ].find((k) => route.path.startsWith('/' + k));
   return matched || '';
 });
@@ -322,7 +321,7 @@ const activeGroupMap: Record<string, string> = {
   'dm-overview': 'group-dm', 'dm-tasks': 'group-dm', 'schedule-tasks': 'group-dm',
   'optimize-settings': 'group-optimize', 'optimize-tasks': 'group-optimize',
   'cert-accounts': 'group-cert', 'cert-orders': 'group-cert', 'deploy-accounts': 'group-cert', 'deploy-tasks': 'group-cert', 'cert-settings': 'group-cert', 'cert-cname': 'group-cert',
-  'system-settings': 'group-system', users: 'group-system', mcp: 'group-system', logs: 'group-system', backup: 'group-system', about: 'group-system',
+  'system-settings': 'group-system', mcp: 'group-system', logs: 'group-system', backup: 'group-system', about: 'group-system',
   preferences: 'group-system', totp: 'group-system',
 };
 

@@ -5,7 +5,6 @@ import { isAdminUser, requiresAdmin } from './lib/admin';
 const routes = [
   { path: '/setup', component: () => import('./views/Setup.vue'), meta: { public: true } },
   { path: '/login', component: () => import('./views/Login.vue'), meta: { public: true } },
-  { path: '/register', component: () => import('./views/Register.vue'), meta: { public: true } },
   {
     path: '/',
     component: () => import('./layouts/MainLayout.vue'),
@@ -61,7 +60,6 @@ const routes = [
       { path: 'schedule-tasks/add', component: () => import('./views/ScheduleForm.vue'), meta: { titleKey: 'route.scheduleAdd' } },
       { path: 'schedule-tasks/:id/edit', component: () => import('./views/ScheduleForm.vue'), meta: { titleKey: 'route.scheduleEdit' } },
       { path: 'system-settings', component: () => import('./views/SystemSet.vue'), meta: { titleKey: 'route.systemSettings' } },
-      { path: 'users', component: () => import('./views/UserList.vue'), meta: { titleKey: 'route.users' } },
       { path: 'mcp', component: () => import('./views/McpAccess.vue'), meta: { titleKey: 'route.mcp' } },
       { path: 'logs', component: () => import('./views/UserLog.vue'), meta: { titleKey: 'route.logs' } },
       { path: 'about', component: () => import('./views/About.vue'), meta: { titleKey: 'route.about' } },

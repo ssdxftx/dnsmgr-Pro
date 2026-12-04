@@ -1,5 +1,8 @@
 # Cloudflare Workers 版未移植功能报告
 
+> 最新全量差异审计（2026-12-01，服务器版 1.37.8 vs Workers 版 0.31.0）见 `WORKERS_VS_BACKEND_AUDIT_2026-12-01.md`。本文件保留历史补全记录。
+> 2026-12-02 更新：Workers 版定位为个人自用，默认免费层；多用户、注册、注册码、公告、用户管理已全局移除，详见审计报告第 13 节。
+
 - 报告日期：2026-11-24
 - Workers 版本：0.31.0
 - 对比基线：`backend/src/routes/*`、`backend/src/lib/*`、`frontend/src/views/*`

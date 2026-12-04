@@ -563,13 +563,40 @@ function downloadKey() {
   downloadBlob('private.key', new Blob([info.value.key], { type: 'application/x-pem-file' }));
 }
 
-function downloadPfx() {
-  if (!info.value?.pfx) return message.warning(t('certOrder.noPfx'));
-  if (info.value.pfx_pass) {
-    dialog.info({ title: t('certOrder.pfxPass'), content: String(info.value.pfx_pass), positiveText: t('common.confirm') });
+function randomPfxPass() {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function buildClientPfx(crt: string, key: string, password: string) {
+  const module: any = await import('node-forge');
+  const forge = module.default || module;
+  const certPems = String(crt).match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+  if (!certPems.length) return null;
+  const certs = certPems.map((pem) => forge.pki.certificateFromPem(pem));
+  const privateKey = forge.pki.privateKeyFromPem(key);
+  const asn1 = forge.pkcs12.toPkcs12Asn1(privateKey, certs, password, { algorithm: '3des' });
+  return forge.util.encode64(forge.asn1.toDer(asn1).getBytes());
+}
+
+async function downloadPfx() {
+  if (!info.value?.crt || !info.value?.key) return message.warning(t('certOrder.noCert'));
+  try {
+    let pfx = info.value.pfx as string | null;
+    let pfxPass = info.value.pfx_pass as string | null;
+    if (!pfx) {
+      pfxPass = randomPfxPass();
+      pfx = await buildClientPfx(info.value.crt, info.value.key, pfxPass);
+    }
+    if (!pfx) return message.warning(t('certOrder.noPfx'));
+    if (pfxPass) {
+      dialog.info({ title: t('certOrder.pfxPass'), content: String(pfxPass), positiveText: t('common.confirm') });
+    }
+    const bytes = Uint8Array.from(atob(pfx), (c) => c.charCodeAt(0));
+    downloadBlob('cert.pfx', new Blob([bytes], { type: 'application/x-pkcs12' }));
+  } catch (error: any) {
+    message.error(error?.message || t('certOrder.noPfx'));
   }
-  const bytes = Uint8Array.from(atob(info.value.pfx), (c) => c.charCodeAt(0));
-  downloadBlob('cert.pfx', new Blob([bytes], { type: 'application/x-pkcs12' }));
 }
 
 function del(row: any) {

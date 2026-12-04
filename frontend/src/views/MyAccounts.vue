@@ -62,8 +62,8 @@
             <n-button v-else size="small" @click="lock">{{ t('vault.lock') }}</n-button>
             <n-button v-if="status.mode === 'passphrase'" size="small" quaternary @click="passOpen = true">{{ t('vault.changePass') }}</n-button>
             <n-button v-if="status.mode === 'passphrase'" size="small" quaternary @click="downgradeOpen = true">{{ t('vault.downgrade') }}</n-button>
-            <n-button size="small" quaternary @click="setRecovery">{{ t('vault.setRecovery') }}</n-button>
-            <n-button size="small" quaternary type="error" @click="destroyOpen = true">{{ t('vault.destroy') }}</n-button>
+            <n-button v-if="status.canSetRecovery !== false" size="small" quaternary @click="setRecovery">{{ t('vault.setRecovery') }}</n-button>
+            <n-button v-if="status.canDestroy !== false" size="small" quaternary type="error" @click="destroyOpen = true">{{ t('vault.destroy') }}</n-button>
           </n-space>
         </n-space>
       </n-card>
@@ -219,6 +219,13 @@
         :placeholder="t('vault.loginPass')"
       />
       <n-input
+        v-if="Number(auth.user?.totp_open) === 1"
+        v-model:value="vaultTotp"
+        maxlength="6"
+        class="mt-3"
+        :placeholder="t('vault.totpCode')"
+      />
+      <n-input
         v-if="status.mode === 'passphrase'"
         v-model:value="destroyPass"
         type="password"
@@ -232,7 +239,7 @@
           <n-button
             type="error"
             :loading="busy"
-            :disabled="destroyConfirm !== 'DESTROY' || !destroyLoginPass || (status.mode === 'passphrase' && !destroyPass)"
+            :disabled="destroyConfirm !== 'DESTROY' || !destroyLoginPass || (Number(auth.user?.totp_open) === 1 && vaultTotp.length < 6) || (status.mode === 'passphrase' && !destroyPass)"
             @click="destroy"
           >{{ t('vault.destroy') }}</n-button>
         </n-space>
@@ -297,7 +304,7 @@ const ready = computed(() => status.value.unlocked || status.value.mode === 'non
 watch(unlockOpen, (v) => { if (!v) unlockPass.value = ''; });
 watch(downgradeOpen, (v) => { if (!v) { downgradePass.value = ''; confirmLoginPass.value = ''; vaultTotp.value = ''; } });
 watch(recoveryOpen, (v) => { if (!v) { recoveryPass.value = ''; recoveryCode.value = ''; recoveryAck.value = false; } });
-watch(destroyOpen, (v) => { if (!v) { destroyConfirm.value = ''; destroyLoginPass.value = ''; destroyPass.value = ''; } });
+watch(destroyOpen, (v) => { if (!v) { destroyConfirm.value = ''; destroyLoginPass.value = ''; destroyPass.value = ''; vaultTotp.value = ''; } });
 watch(upgradeOpen, (v) => { if (!v) { upgradePass.value = ''; confirmLoginPass.value = ''; } });
 watch(passOpen, (v) => { if (!v) { passForm.old = ''; passForm.next = ''; confirmLoginPass.value = ''; vaultTotp.value = ''; } });
 watch(initOpen, (v) => { if (!v) { initForm.passphrase = ''; initForm.confirm = ''; confirmLoginPass.value = ''; } });
@@ -509,6 +516,7 @@ async function destroy() {
     const res = await api<any>('POST', '/vault/destroy', {
       confirm: destroyConfirm.value,
       password: destroyLoginPass.value,
+      current_code: vaultTotp.value,
       passphrase: destroyPass.value,
     });
     if (res.code !== 0) return message.error(res.msg);

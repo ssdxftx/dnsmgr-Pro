@@ -43,6 +43,9 @@
         <n-form-item :label="t('myBackup.passphraseLabel')">
           <n-input v-model:value="importPass" type="password" show-password-on="click" :placeholder="t('myBackup.passphraseHint')" />
         </n-form-item>
+        <n-form-item :label="t('myBackup.backupKeyLabel')">
+          <n-input v-model:value="importBackupKey" type="password" show-password-on="click" :placeholder="t('myBackup.backupKeyHint')" />
+        </n-form-item>
         <n-form-item :label="t('myBackup.loginPassword')">
           <n-input v-model:value="importLoginPass" type="password" show-password-on="click" :placeholder="t('myBackup.loginPasswordHint')" />
         </n-form-item>
@@ -100,6 +103,7 @@ const importing = ref(false);
 const exportPass = ref('');
 const exportLoginPass = ref('');
 const importPass = ref('');
+const importBackupKey = ref('');
 const importLoginPass = ref('');
 const fileEl = ref<HTMLInputElement | null>(null);
 const file = ref<File | null>(null);
@@ -224,6 +228,7 @@ async function doImport(dryRun: boolean, confirmed = false) {
     fd.append('mode', 'merge');
     fd.append('dry_run', dryRun ? 'true' : 'false');
     if (importPass.value) fd.append('passphrase', importPass.value);
+    if (importBackupKey.value) fd.append('backup_key', importBackupKey.value);
     // 导入会写保险库/API Key，服务端要求重输登录密码做二次确认
     if (!dryRun && importLoginPass.value) fd.append('password', importLoginPass.value);
     fd.append('file', file.value);

@@ -11,26 +11,36 @@
       <p class="pref-hint">{{ t('preferences.languageHint') }}</p>
     </n-card>
 
+    <n-card :bordered="false" :title="t('preferences.passwordTitle')" size="small" style="max-width:720px">
+      <p class="pref-hint">{{ t('preferences.passwordCardHint') }}</p>
+      <n-form label-placement="top">
+        <n-form-item :label="t('preferences.currentPassword')">
+          <n-input v-model:value="passwordForm.current" type="password" show-password-on="click" />
+        </n-form-item>
+        <n-form-item :label="t('preferences.newPassword')">
+          <n-input v-model:value="passwordForm.next" type="password" show-password-on="click" />
+        </n-form-item>
+        <n-form-item :label="t('preferences.confirmPassword')">
+          <n-input v-model:value="passwordForm.confirm" type="password" show-password-on="click" />
+        </n-form-item>
+        <n-form-item v-if="totpRequired" :label="t('login.totp')">
+          <n-input v-model:value="passwordForm.code" maxlength="6" :placeholder="t('login.totpPlaceholder')" />
+        </n-form-item>
+      </n-form>
+      <n-button type="primary" :loading="passwordSubmitting" @click="submitPassword">{{ t('preferences.changePassword') }}</n-button>
+    </n-card>
+
     <n-card :bordered="false" :title="t('preferences.apiKeysTitle')" size="small" style="max-width:920px">
       <template #header-extra>
-        <n-space :size="6">
-          <n-button size="small" type="primary" @click="openCreate">{{ t('preferences.createKey') }}</n-button>
-          <n-button v-if="keys.length" size="small" quaternary type="error" @click="askReauth('revokeAll')">{{ t('preferences.revokeAll') }}</n-button>
-        </n-space>
+        <n-button v-if="!activeKey" size="small" type="primary" @click="openCreate">{{ t('preferences.createKey') }}</n-button>
       </template>
       <p class="pref-hint">{{ t('preferences.apiKeysHint') }}</p>
 
-      <n-alert v-if="legacy.enabled" type="warning" :bordered="false" class="legacy-alert">
-        {{ t('preferences.legacyHint', { prefix: legacy.prefix }) }}
-        <n-button text type="error" size="small" @click="askReauth('legacy')">{{ t('preferences.disableLegacy') }}</n-button>
-      </n-alert>
-
-      <n-table v-if="keys.length" :single-line="false" size="small">
+      <n-table v-if="activeKey" :single-line="false" size="small">
         <thead>
           <tr>
             <th>{{ t('preferences.keyName') }}</th>
             <th>{{ t('preferences.keyPrefix') }}</th>
-            <th>{{ t('preferences.scopes') }}</th>
             <th>{{ t('preferences.expires') }}</th>
             <th>{{ t('preferences.lastUsed') }}</th>
             <th>{{ t('preferences.status') }}</th>
@@ -38,21 +48,18 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="key in keys" :key="key.id">
-            <td>{{ key.name || ('#' + key.id) }}</td>
-            <td class="mono">{{ key.key_prefix }}…</td>
-            <td class="scope-cell">{{ (key.scopes || []).join(', ') }}</td>
-            <td>{{ key.expires_at || t('preferences.never') }}</td>
-            <td>{{ key.last_used_at || t('preferences.never') }}<span v-if="key.last_used_ip" class="muted"> / {{ key.last_used_ip }}</span></td>
+          <tr>
+            <td>{{ activeKey.name || ('#' + activeKey.id) }}</td>
+            <td class="mono">{{ activeKey.key_prefix }}…</td>
+            <td>{{ activeKey.expires_at || t('preferences.never') }}</td>
+            <td>{{ activeKey.last_used_at || t('preferences.never') }}<span v-if="activeKey.last_used_ip" class="muted"> / {{ activeKey.last_used_ip }}</span></td>
             <td>
-              <n-tag size="small" :type="key.active && !key.expired ? 'success' : 'default'" :bordered="false">
-                {{ key.active && !key.expired ? t('preferences.active') : (key.expired ? t('preferences.expired') : t('preferences.revoked')) }}
-              </n-tag>
+              <n-tag size="small" type="success" :bordered="false">{{ t('preferences.active') }}</n-tag>
             </td>
             <td>
               <n-space :size="6">
-                <n-button size="tiny" quaternary type="primary" @click="askReauth('rotate', key.id)">{{ t('preferences.rotate') }}</n-button>
-                <n-button size="tiny" quaternary type="error" @click="askReauth('revoke', key.id)">{{ t('preferences.revoke') }}</n-button>
+                <n-button size="tiny" quaternary type="primary" @click="askReauth('rotate', activeKey.id)">{{ t('preferences.rotate') }}</n-button>
+                <n-button size="tiny" quaternary type="error" @click="askReauth('revoke', activeKey.id)">{{ t('preferences.revoke') }}</n-button>
               </n-space>
             </td>
           </tr>
@@ -65,10 +72,6 @@
       <n-form label-placement="top">
         <n-form-item :label="t('preferences.keyName')">
           <n-input v-model:value="createForm.name" :placeholder="t('preferences.keyNamePlaceholder')" maxlength="64" />
-        </n-form-item>
-        <n-form-item :label="t('preferences.scopes')">
-          <n-select v-model:value="createForm.scopes" multiple filterable :options="scopeOptions" :placeholder="t('preferences.scopesPlaceholder')" />
-          <p class="pref-hint">{{ t('preferences.scopesHint') }}</p>
         </n-form-item>
         <n-form-item :label="t('preferences.expires')">
           <n-date-picker v-model:value="createForm.expiresAt" type="datetime" clearable style="width:100%" />
@@ -122,7 +125,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   NAlert, NButton, NCard, NDatePicker, NEmpty, NForm, NFormItem, NInput, NModal,
-  NRadioButton, NRadioGroup, NSelect, NSpace, NTable, NTag, useMessage,
+  NRadioButton, NRadioGroup, NSpace, NTable, NTag, useMessage,
 } from 'naive-ui';
 import PageHeader from '../components/PageHeader.vue';
 import { useLocale } from '../composables/useLocale';
@@ -134,8 +137,6 @@ interface ApiKeyRow {
   id: number;
   name: string;
   key_prefix: string;
-  scopes: string[];
-  ip_allowlist: string[];
   active: number;
   expired: boolean;
   expires_at: string | null;
@@ -150,8 +151,7 @@ const auth = useAuthStore();
 const totpRequired = computed(() => Number(auth.user?.totp_open) === 1);
 
 const keys = ref<ApiKeyRow[]>([]);
-const legacy = reactive({ enabled: false, prefix: '' });
-const modules = ref<string[]>([]);
+const activeKey = computed(() => keys.value.find((key) => Number(key.active) === 1 && !key.expired) || null);
 const createShow = ref(false);
 const secretShow = ref(false);
 const reauthShow = ref(false);
@@ -159,33 +159,48 @@ const submitting = ref(false);
 const createdKey = ref('');
 const reauthPassword = ref('');
 const reauthCode = ref('');
-const pending = reactive<{ action: 'rotate' | 'revoke' | 'legacy' | 'revokeAll'; id: number }>({ action: 'revoke', id: 0 });
+const pending = reactive<{ action: 'rotate' | 'revoke'; id: number }>({ action: 'revoke', id: 0 });
+const passwordSubmitting = ref(false);
+const passwordForm = reactive({ current: '', next: '', confirm: '', code: '' });
 watch(secretShow, (v) => { if (!v) createdKey.value = ''; });
 watch(createShow, (v) => { if (!v) { createForm.password = ''; createForm.code = ''; } });
 watch(reauthShow, (v) => { if (!v) { reauthPassword.value = ''; reauthCode.value = ''; } });
 const createForm = reactive({
   name: '',
-  scopes: ['*'] as string[],
   expiresAt: null as number | null,
   ipAllowlist: '',
   password: '',
   code: '',
 });
 
-const scopeOptions = computed(() => {
-  const list = modules.value.length ? modules.value : ['*'];
-  return [
-    { label: t('preferences.allScopes'), value: '*' },
-    ...list.map((m) => ({ label: m, value: `${m}:*` })),
-  ];
-});
+const reauthHint = computed(() => (pending.action === 'rotate' ? t('preferences.reauthRotate') : t('preferences.reauthRevoke')));
 
-const reauthHint = computed(() => {
-  if (pending.action === 'legacy') return t('preferences.reauthLegacy');
-  if (pending.action === 'rotate') return t('preferences.reauthRotate');
-  if (pending.action === 'revokeAll') return t('preferences.reauthRevokeAll');
-  return t('preferences.reauthRevoke');
-});
+
+async function submitPassword() {
+  if (passwordForm.next.length < 8) return message.warning(t('preferences.passwordTooShort'));
+  if (passwordForm.next !== passwordForm.confirm) return message.warning(t('preferences.passwordMismatch'));
+  passwordSubmitting.value = true;
+  try {
+    const res = await fetch('/api/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + auth.token },
+      body: JSON.stringify({
+        current_password: passwordForm.current,
+        new_password: passwordForm.next,
+        current_code: passwordForm.code || undefined,
+      }),
+    });
+    const json = await res.json();
+    if (json.code !== 0) return message.error(json.msg || t('preferences.submitFailed'));
+    message.success(t('preferences.passwordChanged'));
+    auth.logout();
+    location.href = '/login';
+  } catch (e: any) {
+    message.error(e?.message || t('preferences.submitFailed'));
+  } finally {
+    passwordSubmitting.value = false;
+  }
+}
 
 async function onChange(value: string) {
   await setLocale(value as AppLocale);
@@ -193,21 +208,12 @@ async function onChange(value: string) {
 }
 
 async function load() {
-  const [listRes, scopeRes] = await Promise.all([
-    api<any>('GET', '/api-keys', undefined, { force: true }),
-    api<any>('GET', '/api-keys/scopes'),
-  ]);
-  if (listRes?.code === 0) {
-    keys.value = listRes.data?.list || [];
-    legacy.enabled = !!listRes.data?.legacy?.enabled;
-    legacy.prefix = String(listRes.data?.legacy?.prefix || '');
-  }
-  if (scopeRes?.code === 0) modules.value = scopeRes.data?.modules || [];
+  const res = await api<any>('GET', '/api-keys', undefined, { force: true });
+  if (res?.code === 0) keys.value = res.data?.list || [];
 }
 
 function openCreate() {
   createForm.name = '';
-  createForm.scopes = ['*'];
   createForm.expiresAt = null;
   createForm.ipAllowlist = '';
   createForm.password = '';
@@ -241,7 +247,6 @@ async function submitCreate() {
     const token = await getReauthToken(createForm.password, createForm.code);
     const res = await api<any>('POST', '/api-keys', {
       name: createForm.name || 'API Key',
-      scopes: createForm.scopes,
       expires_at: fmtDate(createForm.expiresAt),
       ip_allowlist: createForm.ipAllowlist.split(/[\s,]+/).filter(Boolean),
     }, { headers: { 'X-Reauth-Token': token } });
@@ -258,7 +263,7 @@ async function submitCreate() {
   }
 }
 
-function askReauth(action: 'rotate' | 'revoke' | 'legacy' | 'revokeAll', id = 0) {
+function askReauth(action: 'rotate' | 'revoke', id = 0) {
   pending.action = action;
   pending.id = id;
   reauthPassword.value = '';
@@ -284,14 +289,6 @@ async function submitReauth() {
       createdKey.value = String(res.data?.key || '');
       secretShow.value = true;
       message.success(t('preferences.rotateSuccess'));
-    } else if (pending.action === 'revokeAll') {
-      const res = await api<any>('POST', '/api-keys/revoke-all', undefined, { headers: { 'X-Reauth-Token': token } });
-      if (res?.code !== 0) throw new Error(res?.msg || t('preferences.submitFailed'));
-      message.success(t('preferences.revokeAllSuccess'));
-    } else if (pending.action === 'legacy') {
-      const res = await api<any>('DELETE', '/api-keys/legacy', undefined, { headers: { 'X-Reauth-Token': token } });
-      if (res?.code !== 0) throw new Error(res?.msg || t('preferences.submitFailed'));
-      message.success(t('preferences.legacyDisabled'));
     } else {
       const res = await api<any>('DELETE', `/api-keys/${pending.id}`, undefined, { headers: { 'X-Reauth-Token': token } });
       if (res?.code !== 0) throw new Error(res?.msg || t('preferences.submitFailed'));
@@ -324,13 +321,6 @@ onMounted(load);
   font-size: 13px;
   color: var(--app-text-3);
 }
-.legacy-alert {
-  margin: 8px 0 14px;
-}
-.scope-cell {
-  max-width: 260px;
-  word-break: break-word;
-}
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -339,5 +329,8 @@ onMounted(load);
 }
 .secret-box {
   margin-top: 12px;
+}
+.mt-2 {
+  margin-top: 8px;
 }
 </style>

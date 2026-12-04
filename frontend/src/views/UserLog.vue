@@ -21,15 +21,6 @@
           :caption="t('audit.range7dShort')"
         />
       </n-grid-item>
-      <n-grid-item v-reveal class="reveal d3">
-        <TelemetryCard
-          :value="stats.users30d"
-          :label="t('audit.activeUsers30d')"
-          tone="success"
-          :icon="PeopleOutline"
-          :caption="t('audit.range30dShort')"
-        />
-      </n-grid-item>
     </n-grid>
 
     <div class="app-toolbar audit-toolbar">
@@ -46,16 +37,6 @@
       />
 
       <template v-if="!isMobile">
-        <n-select
-          v-if="isAdmin"
-          v-model:value="uid"
-          :options="userOptions"
-          clearable
-          filterable
-          :placeholder="t('audit.user')"
-          size="small"
-          class="audit-toolbar__select"
-        />
         <n-select
           v-model:value="module"
           :options="moduleOptions"
@@ -182,15 +163,6 @@
     <n-drawer v-model:show="showFilters" placement="bottom" :height="range === 'custom' ? 470 : 340" @update:show="onFilterShow">
       <n-drawer-content :title="t('audit.filter')" closable>
         <div class="audit-filter">
-          <n-select
-            v-if="isAdmin"
-            v-model:value="uid"
-            :options="userOptions"
-            clearable
-            filterable
-            :placeholder="t('audit.user')"
-            size="small"
-          />
           <n-select v-model:value="module" :options="moduleOptions" clearable :placeholder="t('audit.module')" size="small" />
           <n-select v-model:value="result" :options="resultOptions" clearable :placeholder="t('audit.result')" size="small" />
           <template v-if="range === 'custom'">
@@ -253,16 +225,14 @@ const { isMobile } = useResponsive();
 
 const loadBusy = ref(false);
 const logs = ref<any[]>([]);
-const stats = reactive({ total: 0, today: 0, failed7d: 0, users30d: 0 });
+const stats = reactive({ total: 0, today: 0, failed7d: 0 });
 const page = ref(1);
 const pageSize = ref(20);
 const range = ref('7d');
 const customRange = ref<[number, number] | null>(null);
-const uid = ref<number | null>(null);
 const module = ref<string | null>(null);
 const result = ref<number | null>(null);
 const kw = ref('');
-const userOptions = ref<{ label: string; value: number }[]>([]);
 const showDetail = ref(false);
 const showFilters = ref(false);
 const filterStart = ref<number | null>(null);
@@ -273,7 +243,7 @@ const cur = ref<any>({});
 const auth = useAuthStore();
 // 角色以 store 为准：接口 403/401 后会派发 dnsmgr:user-updated，降级后按钮/tab 立即收敛
 const isAdmin = computed(() => Number(auth.user?.level ?? 0) >= 2);
-const hasFilters = computed(() => uid.value != null || !!module.value || result.value != null);
+const hasFilters = computed(() => !!module.value || result.value != null);
 
 const moduleOptions = computed(() =>
   [
@@ -340,15 +310,6 @@ const columns = computed<any[]>(() => [
     key: 'addtime',
     width: 152,
     render: (row: any) => h('span', { class: 'audit-time', title: row.addtime }, shortTime(row.addtime)),
-  },
-  {
-    title: t('audit.user'),
-    key: 'username',
-    width: 108,
-    render: (row: any) =>
-      row.uid > 0
-        ? h('span', { class: 'audit-user' }, row.username || `UID ${row.uid}`)
-        : h(NTag, { size: 'small', type: 'warning', bordered: false }, { default: () => t('userLog.system') }),
   },
   {
     title: t('audit.module'),
@@ -447,7 +408,6 @@ async function loadLogs() {
       {
         startTime,
         endTime,
-        uid: uid.value ?? undefined,
         module: module.value || undefined,
         result: result.value ?? undefined,
         kw: kw.value || undefined,
@@ -479,21 +439,6 @@ async function loadStats() {
     if (res.code === 0) Object.assign(stats, res.data);
   } catch {
     /* 统计卡失败不影响列表 */
-  }
-}
-
-async function loadUsers() {
-  if (!isAdmin.value) return;
-  try {
-    const res = await api<any>('GET', '/users', { offset: 0, limit: 200 });
-    if (res.code === 0) {
-      userOptions.value = (res.data.list || []).map((u: any) => ({
-        label: `${u.username}（#${u.id}）`,
-        value: Number(u.id),
-      }));
-    }
-  } catch {
-    /* 用户筛选失败不阻断日志查询 */
   }
 }
 
@@ -537,7 +482,6 @@ function applyFilters() {
 function reset() {
   range.value = '7d';
   customRange.value = null;
-  uid.value = null;
   module.value = null;
   result.value = null;
   kw.value = '';
@@ -563,7 +507,6 @@ async function copyDetail() {
 }
 
 onMounted(() => {
-  loadUsers();
   loadStats();
   loadLogs();
 });

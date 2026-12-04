@@ -113,6 +113,8 @@ export default {
     vaultNeeded: '请先启用凭证保险库，才能备份个人云账户',
     goVault: '前往我的云账户',
     passphraseLabel: '保险库口令',
+    backupKeyLabel: '服务器备份密钥',
+    backupKeyHint: '仅服务器版 backup_key 归档需要填写',
     passphraseHint: '口令模式导出时需输入口令，归档使用该口令派生密钥加密',
     exportTitle: '导出我的数据',
     exportHint: '将包含：你的云账户凭证、域名授权、解析任务与个人操作日志',
