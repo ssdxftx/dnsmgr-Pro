@@ -193,7 +193,7 @@ const dt = (offsetDays: number) => {
   assert(d.history[0].ip === '198.51.100.9', '失败那条的 IP 记下来了');
   assert(d.history[0].note.includes('密码错误'), '失败原因带出来');
   assert(d.history[1].ok === true, '成功那条也在');
-  assert(d.history[1].browser === 'Chrome', 'UA 能认出 Chrome');
+  assert(d.history[1].browser === 'Chrome 120', 'UA 能认出 Chrome 与主版本号');
   assert(d.profile.lastLoginAt === d.history[1].at, '最近成功登录时间取自历史，不是 user.lasttime');
   assert(d.profile.lastLoginIp === '203.0.113.10', '最近成功登录 IP 一致');
   assert(d.history[0].city === '', '没有 GeoIP 就不填城市——空着比编一个「北京」诚实');

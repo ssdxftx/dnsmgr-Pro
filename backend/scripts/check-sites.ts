@@ -251,7 +251,10 @@ assert(!r.sites.some((s: any) => s.name === 'loose.com'), '没有 zone 的域名
   assert(d.port === 443, '端口取 https_port');
 
   assert(!('originInfo' in d), '不返回 originInfo：没有回源探测数据源');
-  assert(!('security' in d), '不返回 security：没有 WAF 数据源');
+  assert(
+    d.security && d.security.supported === false && /账号级/.test(String(d.security.reason)),
+    'security 只返回能力与原因：不支持站点级三态，不编造拦截数据',
+  );
   assert(d.metrics === null, '详情也不摊流量');
 }
 
