@@ -138,7 +138,10 @@ const plan = (over) => ({
 });
 
 const daily = S.nextRunOf(plan({}), base);
-eq('每天 02:00 从 22:13 起算 → 次日 02:00', daily.toISOString().slice(0, 16), '2026-12-08T18:00');
+// 用本地时间字段比较：CI 运行在 UTC，toISOString 会把 +08:00 的预期写成前一天
+const p2 = (n) => String(n).padStart(2, '0');
+const localText = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`;
+eq('每天 02:00 从 22:13 起算 → 次日 02:00', localText(daily), '2026-12-09T02:00');
 
 const atExactly = S.nextRunOf(plan({}), new Date('2026-12-09T02:00:00'));
 ok('正好落在执行时刻要顺延到第二天', atExactly.getDate() === 10, `实际 ${atExactly.getDate()} 日`);
