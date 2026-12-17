@@ -354,6 +354,10 @@ export class AwsDns implements DnsProvider {
     return false;
   }
 
+  async getMinTTL(): Promise<number | false> {
+    return 60;
+  }
+
   async getRecordLine(): Promise<Record<string, string> | false> {
     return { 默认: 'default' };
   }

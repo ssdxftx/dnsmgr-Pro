@@ -182,6 +182,12 @@ export class DnsmgrDns implements DnsProvider {
     return (await this.sendRequest('/api/record/status/' + this.domainid, { recordid: RecordId, status: Status })) !== false;
   }
 
+  async getMinTTL(): Promise<number | false> {
+    const data = await this.getDomainInfo();
+    const ttl = Number(data?.minTTL);
+    return data && ttl > 0 ? ttl : false;
+  }
+
   async getRecordLine(): Promise<Record<string, string> | false> {
     const data = await this.getDomainInfo();
     if (data?.recordLine) {

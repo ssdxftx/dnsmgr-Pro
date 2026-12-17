@@ -208,7 +208,7 @@ export class HenetDns implements DnsProvider {
         Domain: this.domain,
         Name: this.fromFullName(name),
         Type: type,
-        Value: value.replace(/^"|"$/g, '').trim(),
+        Value: type === 'TXT' ? value.replace(/^"+|"+$/g, '').trim() : value,
         Line: 'default',
         TTL: ttl,
         MX: priority,
@@ -408,6 +408,10 @@ export class HenetDns implements DnsProvider {
 
   async setDomainRecordStatus(_RecordId: string, _Status: string) {
     return false;
+  }
+
+  async getMinTTL(): Promise<number | false> {
+    return 300;
   }
 
   async getRecordLine() {

@@ -183,6 +183,12 @@ export class Dnsla implements DnsProvider {
     return (await this.execute('PUT', '/api/recordDisable', { id: RecordId, disable: Status === '0' })) !== false;
   }
 
+  async getMinTTL(): Promise<number | false> {
+    const data = await this.execute('GET', '/api/dnsMeasures', { id: this.domainid });
+    const ttl = Number(data?.minTTL);
+    return data && ttl > 0 ? ttl : false;
+  }
+
   async getRecordLine(): Promise<Record<string, string> | false> {
     const data = await this.execute('GET', '/api/availableLine', { domain: this.domain });
     if (!data) return false;

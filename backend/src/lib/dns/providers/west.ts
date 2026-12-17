@@ -20,18 +20,28 @@ export class WestDns implements DnsProvider {
     return this.error;
   }
 
-  private async execute(params: Record<string, any>): Promise<any> {
+  private async execute(params: Record<string, any>, method: 'GET' | 'POST' = 'POST'): Promise<any> {
     params.username = this.username;
     const time = String(Date.now());
     params.time = time;
     params.token = createHash('md5').update(this.username + this.apiPassword + time).digest('hex');
     try {
-      const res = await fetchWithProxy(this.baseUrl + '/domain/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(params).toString(),
-        signal: AbortSignal.timeout(15000),
-      });
+      const queryParams = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== null) queryParams.append(k, String(v));
+      }
+      const query = queryParams.toString();
+      const url = this.baseUrl + '/domain/' + (method === 'GET' ? '?' + query : '');
+      const init: RequestInit =
+        method === 'GET'
+          ? { method: 'GET', signal: AbortSignal.timeout(15000) }
+          : {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: query,
+              signal: AbortSignal.timeout(15000),
+            };
+      const res = await fetchWithProxy(url, init);
       const buf = await res.arrayBuffer();
       const text = new TextDecoder('gbk').decode(buf);
       const arr = JSON.parse(text);
@@ -49,7 +59,7 @@ export class WestDns implements DnsProvider {
   }
 
   async getDomainList(KeyWord: string | null = null, PageNumber = 1, PageSize = 20): Promise<DomainListResult | false> {
-    const data = await this.execute({ act: 'getdomains', page: PageNumber, limit: PageSize, domain: KeyWord ?? undefined });
+    const data = await this.execute({ act: 'getdomains', page: PageNumber, limit: PageSize, domain: KeyWord ?? undefined }, 'GET');
     if (!data) return false;
     const list = (data.items || []).map((row: any) => ({ DomainId: row.domain, Domain: row.domain, RecordCount: 0 }));
     return { total: data.total || 0, list };

@@ -1,5 +1,6 @@
 import type { DnsProvider, DomainListResult, RecordListResult, RecordInfo } from '../types.js';
 import { findRecordById } from '../recordLookup.js';
+import { isSafeRecordId } from '../recordId.js';
 
 import { fetchWithProxy } from '../../http.js';
 export class Dynv6Dns implements DnsProvider {
@@ -144,6 +145,7 @@ export class Dynv6Dns implements DnsProvider {
   }
 
   async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     return findRecordById(this, RecordId);
   }
 
@@ -179,6 +181,7 @@ export class Dynv6Dns implements DnsProvider {
   }
 
   async updateDomainRecord(RecordId: string, Name: string, Type: string, Value: string, _Line = 'default', _TTL = 600, MX = 1, _Weight: number | null = null, _Remark: string | null = null) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     if (!Value && Value !== '0') {
       this.error = '记录值不能为空';
       return false;
@@ -195,6 +198,7 @@ export class Dynv6Dns implements DnsProvider {
   }
 
   async deleteDomainRecord(RecordId: string) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     const zoneID = await this.getZoneID();
     if (zoneID === false) return false;
     return (await this.sendRequest('DELETE', '/zones/' + zoneID + '/records/' + RecordId)) !== false;

@@ -48,6 +48,12 @@ export async function getConfiguredProxyAgent(): Promise<ProxyAgent | undefined>
   return cachedProxyAgent;
 }
 
+/** 获取直连 dispatcher，供账户级 proxy=0 时绕过全局代理。 */
+export function getDirectAgent(): Agent {
+  if (!directAgent) directAgent = new Agent();
+  return directAgent;
+}
+
 /**
  * 把系统代理应用到 undici 全局 dispatcher。
  * 直接调用 fetch() 的客户端无需逐个改代码即可走代理；显式传入 dispatcher 的请求仍以自身为准。

@@ -204,7 +204,7 @@ export class GoEdgeDns implements DnsProvider {
       // 当前页长度不是总数：必须查 count，否则 page*pageSize>=total 会在第一页就结束索引。
       let total = offset + list.length + (list.length >= pageSize ? 1 : 0);
       try {
-        const countData = await this.request('/NSRecordService/countNSRecords', { nsDomainId: Number(this.domainid) });
+        const countData = await this.request('/NSRecordService/countAllNSRecords', { ...basePayload });
         const n = Number(countData?.count);
         if (Number.isFinite(n) && n >= 0) total = Math.max(n, offset + list.length);
       } catch {
@@ -283,6 +283,22 @@ export class GoEdgeDns implements DnsProvider {
     }
   }
 
+  async updateDomainRecordRemark(RecordId: string, Remark: string | null): Promise<boolean> {
+    const current = await this.getDomainRecordInfo(RecordId);
+    if (!current) return false;
+    return this.updateDomainRecord(
+      RecordId,
+      current.Name,
+      current.Type,
+      current.Value,
+      current.Line === 'default' ? '' : current.Line,
+      current.TTL,
+      current.MX ?? 1,
+      current.Weight,
+      Remark ?? '',
+    );
+  }
+
   async deleteDomainRecord(RecordId: string) {
     const current = await this.getDomainRecordInfo(RecordId);
     if (!current) return false;
@@ -318,6 +334,10 @@ export class GoEdgeDns implements DnsProvider {
     }
   }
 
+  async getMinTTL(): Promise<number | false> {
+    return 1;
+  }
+
   async getRecordLine(): Promise<Record<string, string> | false> {
     const methods = [
       '/NSRouteService/findAllDefaultWorldRegionRoutes',
@@ -335,7 +355,7 @@ export class GoEdgeDns implements DnsProvider {
         }
       }
       if (this.domainid) {
-        const data = await this.request('/NSRouteService/findAllNSRoutes', {});
+        const data = await this.request('/NSRouteService/findAllNSRoutes', this.withUserId({ nsClusterId: this.nsClusterId, nsDomainId: Number(this.domainid) }));
         for (const route of data.nsRoutes || []) {
           if (!route?.code || map.has(route.code)) continue;
           map.set(route.code, route.name || route.code);

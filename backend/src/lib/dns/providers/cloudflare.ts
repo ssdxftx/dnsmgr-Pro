@@ -1,6 +1,7 @@
 import { domainToASCII } from 'node:url';
 import { Cloudflare } from '../../clients/Cloudflare.js';
 import type { DnsProvider, DomainListResult, RecordListResult, RecordInfo } from '../types.js';
+import { isSafeRecordId } from '../recordId.js';
 
 export class CloudflareDns implements DnsProvider {
   private client: Cloudflare;
@@ -111,6 +112,7 @@ export class CloudflareDns implements DnsProvider {
   }
 
   async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     const data = await this.send('GET', '/zones/' + this.config.domainid + '/dns_records/' + RecordId);
     if (!data || !data.result) return false;
     return this.extractRow(data.result);
@@ -142,6 +144,7 @@ export class CloudflareDns implements DnsProvider {
   }
 
   async updateDomainRecord(RecordId: string, Name: string, Type: string, Value: string, Line = '0', TTL = 600, MX = 1, _Weight: number | null = null, Remark: string | null = null, pausedState?: boolean) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     if (Type === 'SRV' && !this.srvNameParts(Name)) {
       this.error = 'SRV 记录名需形如 _service._proto';
       return false;
@@ -160,6 +163,7 @@ export class CloudflareDns implements DnsProvider {
   }
 
   async deleteDomainRecord(RecordId: string) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     return (await this.send('DELETE', '/zones/' + this.config.domainid + '/dns_records/' + RecordId)) !== false;
   }
 
@@ -177,7 +181,7 @@ export class CloudflareDns implements DnsProvider {
   }
 
   async getRecordLine() {
-    return { default: '0', proxied: '1' };
+    return { 仅DNS: '0', 已代理: '1' };
   }
 
   async addDomain(Domain: string) {

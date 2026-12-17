@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { DnsProvider, DomainListResult, RecordListResult, RecordInfo } from '../types.js';
 import { findRecordById } from '../recordLookup.js';
+import { isSafeRecordId } from '../recordId.js';
 
 import { fetchWithProxy } from '../../http.js';
 export class QingcloudDns implements DnsProvider {
@@ -68,10 +69,8 @@ export class QingcloudDns implements DnsProvider {
       } catch {
         arr = null;
       }
-      if (arr && ((arr.code !== undefined && arr.code === 0) || arr.domains !== undefined) && res.status === 200) {
-        return arr;
-      }
-      if (method === 'DELETE' && res.status === 204) {
+      const okStatus = res.status === 200 || res.status === 201;
+      if ((okStatus && arr && ((arr.code !== undefined && arr.code === 0) || arr.domains !== undefined)) || res.status === 204) {
         return arr;
       }
       if (arr?.message) {
@@ -149,7 +148,7 @@ export class QingcloudDns implements DnsProvider {
     const pageSize = 100;
     for (let page = 1; page <= 200; page++) {
       const param: Record<string, any> = { zone_name: this.domainid, offset: (page - 1) * pageSize, limit: pageSize };
-      if (KeyWord) param.search_word = KeyWord;
+      if (KeyWord) param.domain_name = KeyWord;
       const data = await this.execute('GET', '/v1/dns/host/', param);
       if (!data) return false;
       const batch = Array.isArray(data.domains) ? data.domains : [];
@@ -161,12 +160,39 @@ export class QingcloudDns implements DnsProvider {
     return hosts;
   }
 
+  private filterRecords(
+    list: RecordInfo[],
+    KeyWord: string | null,
+    SubDomain: string | null,
+    Value: string | null,
+    Type: string | null,
+    Line: string | null,
+    Status: string | null,
+  ): RecordInfo[] {
+    if (SubDomain) list = list.filter((v) => v.Name.toLowerCase() === SubDomain.toLowerCase());
+    if (KeyWord) {
+      const kw = KeyWord.toLowerCase();
+      list = list.filter((v) => v.Name.toLowerCase().includes(kw) || String(v.Value).toLowerCase().includes(kw));
+    }
+    if (Value) list = list.filter((v) => v.Value === Value);
+    if (Type) list = list.filter((v) => v.Type === Type);
+    if (Line) list = list.filter((v) => String(v.Line) === Line);
+    if (Status) list = list.filter((v) => v.Status === Status);
+    return list;
+  }
+
   async getDomainRecords(
     PageNumber = 1,
     PageSize = 20,
     KeyWord: string | null = null,
     SubDomain: string | null = null,
+    Value: string | null = null,
+    Type: string | null = null,
+    Line: string | null = null,
+    Status: string | null = null,
   ): Promise<RecordListResult | false> {
+    const page = Math.max(1, Number(PageNumber) || 1);
+    const size = Math.max(1, Number(PageSize) || 20);
     if (SubDomain) {
       let host = SubDomain;
       if (host === '@' || host === '') {
@@ -174,22 +200,32 @@ export class QingcloudDns implements DnsProvider {
       } else if (!host.endsWith('.')) {
         host = host + '.' + this.domain + '.';
       }
-      return this.getHostRecords(host.replace(/\.$/, ''));
+      const res = await this.getHostRecords(host.replace(/\.$/, ''));
+      if (res === false) return false;
+      const list = this.filterRecords(res.list, KeyWord, SubDomain, Value, Type, Line, Status);
+      return { total: list.length, list: list.slice((page - 1) * size, page * size) };
     }
     // 主机汇总行没有 Type/Value/真实 RecordId，不能直接作为解析记录返回；
-    // 先取全部主机，再逐个展开成可编辑的具体记录，最后在本地按页切片。
+    // 先取全部主机，再逐个展开成可编辑的具体记录，最后在本地过滤并按页切片。
     const hosts = await this.getAllHosts(KeyWord);
     if (hosts === false) return false;
     const all: RecordInfo[] = [];
-    for (const row of hosts) {
-      const host = String(row.domain_name || '').replace(/\.+$/, '');
-      if (!host) continue;
-      const expanded = await this.getHostRecords(host);
-      if (expanded === false) return false;
-      all.push(...expanded.list);
+    // 有界并发展开主机，避免大 Zone 逐主机串行请求导致列表超时
+    for (let i = 0; i < hosts.length; i += 8) {
+      const chunk = hosts.slice(i, i + 8);
+      const results = await Promise.all(chunk.map(async (row: any) => {
+        const host = String(row.domain_name || '').replace(/\.+$/, '');
+        if (!host) return [] as RecordInfo[];
+        const expanded = await this.getHostRecords(host);
+        return expanded === false ? false : expanded.list;
+      }));
+      for (const list of results) {
+        if (list === false) return false;
+        all.push(...list);
+      }
     }
-    const start = Math.max(0, (Number(PageNumber) - 1) * Number(PageSize));
-    return { total: all.length, list: all.slice(start, start + Number(PageSize)) };
+    const filtered = this.filterRecords(all, KeyWord, SubDomain, Value, Type, Line, Status);
+    return { total: filtered.length, list: filtered.slice((page - 1) * size, page * size) };
   }
 
   async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {
@@ -232,8 +268,10 @@ export class QingcloudDns implements DnsProvider {
       return false;
     }
     const value = this.buildValue(Type, Value, Number(MX));
-    const [domainRecordId, recordValueId] = String(RecordId).split('_');
-    const existing = await this.execute('GET', '/v1/dr_id/' + domainRecordId);
+    const ids = this.parseRecordId(RecordId);
+    if (!ids) return false;
+    const [domainRecordId, recordValueId] = ids;
+    const existing = await this.getZoneRecord(domainRecordId);
     if (!existing) return false;
     let mode = 1;
     let weight = 0;
@@ -257,15 +295,29 @@ export class QingcloudDns implements DnsProvider {
       }
     }
     const param = {
-      zone_name: this.domainid,
       domain_name: Name,
       view_id: Number(Line),
+      class: existing.data?.rd_class || 'IN',
       type: Type,
       ttl: Number(TTL),
-      record: JSON.stringify(record),
+      records: JSON.stringify(record),
       mode,
     };
     return (await this.execute('POST', '/v1/dr_id/' + domainRecordId, param)) !== false;
+  }
+
+  async updateDomainRecordRemark(RecordId: string, Remark: string | null): Promise<boolean> {
+    const current = await this.getDomainRecordInfo(RecordId);
+    if (!current) return false;
+    const zone = String(this.domain).replace(/\.+$/, '');
+    const name = String(current.Name || '');
+    const host = name === '' || name === '@' ? `${zone}.` : `${name}.${zone}.`;
+    const data = await this.execute('POST', '/v1/dns/host/', {
+      zone_name: this.domainid,
+      domain_name: host,
+      description: Remark ?? '',
+    });
+    return data !== false;
   }
 
   async deleteDomainRecord(RecordId: string) {
@@ -274,8 +326,10 @@ export class QingcloudDns implements DnsProvider {
       this.error = '该记录标识为主机汇总行，请先按子域名筛选后再删除具体记录';
       return false;
     }
-    const [domainRecordId, recordValueId] = String(RecordId).split('_');
-    const existing = await this.execute('GET', '/v1/dr_id/' + domainRecordId);
+    const ids = this.parseRecordId(RecordId);
+    if (!ids) return false;
+    const [domainRecordId, recordValueId] = ids;
+    const existing = await this.getZoneRecord(domainRecordId);
     if (!existing) return false;
     const record: any[] = [];
     for (const recordGroup of existing.data?.record || []) {
@@ -289,36 +343,66 @@ export class QingcloudDns implements DnsProvider {
       }
     }
     if (record.length === 0) {
-      const param = { ids: JSON.stringify([domainRecordId]), target: 'record', action: 'delete' };
+      const param = { ids: [this.idValue(domainRecordId)], target: 'record', action: 'delete' };
       return (await this.execute('POST', '/v1/change_record_status/', param)) !== false;
     }
     const info = existing.data;
     let name = String(info.domain_name || '').slice(0, -(String(info.zone_name || '').length + 1));
     if (name === '') name = '@';
     const param = {
-      zone_name: this.domainid,
       domain_name: name,
       view_id: info.view_id,
+      class: info.rd_class || 'IN',
       type: info.rd_type,
       ttl: info.ttl,
-      record: JSON.stringify(record),
+      records: JSON.stringify(record),
       mode: info.mode,
     };
     return (await this.execute('POST', '/v1/dr_id/' + domainRecordId, param)) !== false;
   }
 
   async setDomainRecordStatus(RecordId: string, Status: string) {
-    const recordValueId = String(RecordId).split('_')[1];
-    if (!recordValueId) {
-      this.error = '该记录标识为主机汇总行，请先按子域名筛选后再启停具体记录';
-      return false;
-    }
-    const param = { ids: JSON.stringify([recordValueId]), target: 'value', action: Status === '0' ? 'stop' : 'enable' };
+    const ids = this.parseRecordId(RecordId);
+    if (!ids) return false;
+    const recordValueId = ids[1];
+    const param = { ids: [this.idValue(recordValueId)], target: 'value', action: Status === '0' ? 'stop' : 'enable' };
     return (await this.execute('POST', '/v1/change_record_status/', param)) !== false;
   }
 
+  private idValue(id: string): number | string {
+    const n = Number(id);
+    return Number.isSafeInteger(n) && String(n) === id ? n : id;
+  }
+
+  //解析"记录ID_记录值ID"格式的RecordId
+  private parseRecordId(RecordId: string): [string, string] | null {
+    const parts = String(RecordId).split('_');
+    if (parts.length !== 2 || !isSafeRecordId(parts[0]) || !isSafeRecordId(parts[1])) {
+      this.error = '记录ID格式不正确';
+      return null;
+    }
+    return [parts[0], parts[1]];
+  }
+
+  //获取记录详情，并确认其属于当前域名
+  private async getZoneRecord(domainRecordId: string): Promise<any | false> {
+    const data = await this.execute('GET', '/v1/dr_id/' + domainRecordId);
+    if (!data) return false;
+    const zone = String(data.data?.zone_name || '').replace(/\.$/, '').toLowerCase();
+    const want = String(this.domainid || '').replace(/\.$/, '').toLowerCase();
+    if (!zone || zone !== want) {
+      this.error = '记录不属于当前域名';
+      return false;
+    }
+    return data;
+  }
+
+  async getMinTTL(): Promise<number | false> {
+    return 60;
+  }
+
   async getRecordLine(): Promise<Record<string, string> | false> {
-    const data = await this.execute('GET', '/v1/zone/view/', { zone_name: this.domainid, type: 'GET_FULL' });
+    const data = await this.execute('GET', '/v1/zone/view/', { zone_name: this.domainid, action: 'GET_FULL' });
     if (!data) return false;
     const list: Record<string, string> = {};
     for (const row of data.zone_views || []) {

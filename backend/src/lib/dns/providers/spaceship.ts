@@ -111,13 +111,18 @@ export class SpaceshipDns implements DnsProvider {
   async getDomainRecords(
     PageNumber = 1,
     PageSize = 20,
-    _KeyWord: string | null = null,
+    KeyWord: string | null = null,
     SubDomain: string | null = null,
+    Value: string | null = null,
+    Type: string | null = null,
+    _Line: string | null = null,
+    Status: string | null = null,
   ): Promise<RecordListResult | false> {
+    const localFilter = !!(SubDomain || KeyWord || Value || Type || Status);
     let rawItems: any[] = [];
     let total = 0;
-    if (SubDomain) {
-      // 本地过滤必须翻页拉全量，固定 take=100 会在记录超过 100 条时漏记录
+    if (localFilter) {
+      // 厂商接口只支持分页，本地过滤必须翻页拉全量；固定 take=100 会在记录超过 100 条时漏记录
       let skip = 0;
       for (let page = 0; page < 200; page++) {
         const data = await this.sendRequest('GET', '/dns/records/' + this.domain, { take: 100, skip });
@@ -152,8 +157,18 @@ export class SpaceshipDns implements DnsProvider {
         UpdateTime: null,
       };
     });
-    if (SubDomain) {
-      list = list.filter((v) => v.Name.toLowerCase() === SubDomain.toLowerCase());
+    if (localFilter) {
+      if (SubDomain) list = list.filter((v) => v.Name.toLowerCase() === SubDomain.toLowerCase());
+      if (KeyWord) {
+        const kw = KeyWord.toLowerCase();
+        list = list.filter((v) => v.Name.toLowerCase().includes(kw) || String(v.Value).toLowerCase().includes(kw));
+      }
+      if (Value) list = list.filter((v) => v.Value === Value);
+      if (Type) list = list.filter((v) => v.Type === Type);
+      if (Status) list = list.filter((v) => v.Status === Status);
+      const page = Math.max(1, Number(PageNumber) || 1);
+      const size = Math.max(1, Number(PageSize) || 20);
+      return { total: list.length, list: list.slice((page - 1) * size, page * size) };
     }
     return { total: total || list.length, list };
   }

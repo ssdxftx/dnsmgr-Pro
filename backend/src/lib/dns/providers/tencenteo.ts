@@ -142,6 +142,10 @@ export class TencentEoDns implements DnsProvider {
     return (await this.send('ModifyDnsRecordsStatus', param)) !== false;
   }
 
+  async getMinTTL(): Promise<number | false> {
+    return 60;
+  }
+
   async getRecordLine() {
     return { 默认: 'Default' };
   }

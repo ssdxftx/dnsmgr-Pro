@@ -45,10 +45,11 @@ const typeOptions = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA', 'RED
 const lineOptions = computed(() => Object.entries(lines.value).map(([name, code]) => ({ label: name, value: code })));
 
 onMounted(async () => {
-  // 域名信息与线路列表相互独立，并行拉取
-  const [dl, lr] = await Promise.all([
+  // 域名信息、线路列表与默认线路相互独立，并行拉取
+  const [dl, lr, qi] = await Promise.all([
     api<any>('GET', '/domains?basic=1', undefined, { cache: true }),
     api<any>('GET', `/domains/${domainId}/lines`),
+    api<any>('GET', `/domains/${domainId}/quickinfo?light=1`),
   ]);
   if (dl.code === 0) {
     const d = (dl.data || []).find((x: any) => x.id === domainId);
@@ -56,8 +57,10 @@ onMounted(async () => {
   }
   if (lr.code === 0) {
     lines.value = lr.data || {};
-    const def = Object.values(lines.value)[0];
-    if (def) form.line = def;
+    const def = qi.code === 0 && qi.data?.defaultLine !== undefined
+      ? String(qi.data.defaultLine)
+      : Object.values(lines.value)[0];
+    if (def !== undefined) form.line = def;
   }
 });
 

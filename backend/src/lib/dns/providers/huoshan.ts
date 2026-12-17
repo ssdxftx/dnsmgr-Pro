@@ -1,11 +1,20 @@
 import { Volcengine } from '../../clients/Volcengine.js';
 import type { DnsProvider, DomainListResult, RecordListResult, RecordInfo } from '../types.js';
 
+const TRADE_INFO: Record<string, { level: number; ttl: number }> = {
+  free_inner: { level: 1, ttl: 600 },
+  professional_inner: { level: 2, ttl: 300 },
+  enterprise_inner: { level: 3, ttl: 60 },
+  ultimate_inner: { level: 4, ttl: 1 },
+  ultimate_exclusive_inner: { level: 5, ttl: 1 },
+};
+
 export class HuoshanDns implements DnsProvider {
   private client: Volcengine;
   private error = '';
   private domain: string;
   private domainid: string;
+  private domainInfo: any = null;
 
   constructor(config: Record<string, any>) {
     this.client = new Volcengine(config.AccessKeyId, config.SecretAccessKey, 'open.volcengineapi.com', 'DNS', '2018-08-01', 'cn-north-1');
@@ -139,14 +148,42 @@ export class HuoshanDns implements DnsProvider {
     return (await this.send('POST', 'UpdateRecordStatus', params)) !== false;
   }
 
+  private async getDomainInfo(): Promise<any | false> {
+    if (this.domainInfo) return this.domainInfo;
+    const data = await this.send('GET', 'QueryZone', { ZID: Number(this.domainid) });
+    if (!data) return false;
+    this.domainInfo = data;
+    return data;
+  }
+
+  private tradeInfo(): { level: number; ttl: number } {
+    return TRADE_INFO[String(this.domainInfo?.TradeCode)] || TRADE_INFO.free_inner;
+  }
+
+  async getMinTTL(): Promise<number | false> {
+    if (!(await this.getDomainInfo())) return false;
+    return this.tradeInfo().ttl;
+  }
+
   async getRecordLine() {
-    return {
-      默认: 'default',
-      电信: 'telecom',
-      联通: 'unicom',
-      移动: 'mobile',
-      海外: 'oversea',
-    };
+    const info = await this.getDomainInfo();
+    if (!info) return false;
+    const level = this.tradeInfo().level;
+    const data = await this.send('GET', 'ListLines');
+    if (!data) return false;
+    const list: Record<string, string> = { 默认: 'default' };
+    for (const row of data.Lines || []) {
+      if (String(row.Value) === 'default') continue;
+      if (Number(row.Level) > level) continue;
+      if (row.Name) list[String(row.Name)] = String(row.Value);
+    }
+    const custom = await this.send('GET', 'ListCustomLines');
+    if (custom && Number(custom.TotalCount) > 0) {
+      for (const row of custom.CustomerLines || []) {
+        if (row.NameCN && row.Line) list[String(row.NameCN)] = String(row.Line);
+      }
+    }
+    return list;
   }
 
   async addDomain(Domain: string) {

@@ -21,6 +21,7 @@ import { Dynv6Dns } from './providers/dynv6.js';
 import { TechnitiumDns } from './providers/technitium.js';
 import { AwsDns } from './providers/aws.js';
 import type { DnsProvider } from './types.js';
+import { runWithProxyMode } from '../proxyScope.js';
 
 export interface FieldConfig {
   name: string;
@@ -384,5 +385,16 @@ export function getDnsProvider(
   const Ctor = providerMap[type];
   if (!Ctor) return false;
   const merged = { ...config, domain, domainid: domainid || '' };
-  return new Ctor(merged);
+  const instance = new Ctor(merged);
+  // 账户级 proxy 配置：显式 0 强制直连，显式 1 强制走系统代理；未配置时沿用原有全局行为。
+  const rawProxy = config.proxy;
+  if (rawProxy === undefined || rawProxy === null || rawProxy === '') return instance;
+  const useProxy = Number(rawProxy) === 1;
+  return new Proxy(instance, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== 'function') return value;
+      return (...args: any[]) => runWithProxyMode(useProxy, () => value.apply(target, args));
+    },
+  });
 }

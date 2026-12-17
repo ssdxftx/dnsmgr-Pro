@@ -413,7 +413,7 @@ async function loadCdnGrantOptions() {
       api<any>('GET', '/cdn/accounts').catch(() => ({ code: -1, data: [] } as any)),
     ]);
     if (domains.code === 0) {
-      const names = [...new Set((domains.data || []).map((d: any) => String(d.name || '').trim()).filter(Boolean))];
+      const names = [...new Set<string>((domains.data || []).map((d: any) => String(d.name || '').trim()).filter(Boolean))];
       cdnDomainOptions.value = names.map((name: string) => ({ label: name, value: name }));
     }
     if (accounts.code === 0) {

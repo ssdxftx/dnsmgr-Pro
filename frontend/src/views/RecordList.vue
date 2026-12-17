@@ -9,7 +9,7 @@
           </n-button>
           <n-button v-if="accountType === 'aliyun'" @click="router.push(`/domains/${domainId}/weight`)">{{ t('route.recordWeight') }}</n-button>
           <n-button v-if="accountType === 'dnspod'" @click="router.push(`/domains/${domainId}/alias`)">{{ t('route.recordAlias') }}</n-button>
-          <n-button v-if="accountType === 'aliyun'" @click="router.push(`/domains/${domainId}/recordlog`)">{{ t('route.recordLog') }}</n-button>
+          <n-button v-if="logSupported" @click="router.push(`/domains/${domainId}/recordlog`)">{{ t('route.recordLog') }}</n-button>
           <n-button v-if="access.writable" @click="router.push(`/domains/${domainId}/records/import`)">{{ t('route.recordImport') }}</n-button>
         </n-space>
       </template>
@@ -55,11 +55,13 @@ const message = useMessage();
 const domainId = computed(() => Number(route.params.id));
 const domainName = ref('');
 const accountType = ref('');
+const providerMeta = ref<Record<string, any>>({});
 const subFilter = computed(() => (route.query.sub as string) || '');
 const displayTitle = computed(() => {
   if (!domainName.value) return t('record.domainFallback', { id: domainId.value });
   return subFilter.value ? `${subFilter.value}.${domainName.value}` : domainName.value;
 });
+const logSupported = computed(() => !!providerMeta.value[accountType.value]?.log);
 const access = ref<{ admin: boolean; readonly: boolean; writable: boolean }>({ admin: false, readonly: true, writable: false });
 const domainIndex = ref<Record<string, { id: number; sub: string }>>({});
 const recordTable = ref<InstanceType<typeof RecordTable> | null>(null);
@@ -104,6 +106,11 @@ async function loadRecords() {
   }
 }
 
+async function loadProviders() {
+  const res = await api<any>('GET', '/dns/providers', undefined, { cache: true });
+  if (res.code === 0) providerMeta.value = res.data || {};
+}
+
 async function loadDomainInfo() {
   const res = await api<any>('GET', '/domains', { limit: 0 }, { cache: true });
   if (res.code === 0) {
@@ -135,5 +142,6 @@ watch(
 onMounted(() => {
   loadRecords();
   loadDomainInfo();
+  loadProviders();
 });
 </script>

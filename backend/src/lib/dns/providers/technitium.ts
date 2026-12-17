@@ -190,7 +190,7 @@ export class TechnitiumDns implements DnsProvider {
     }
     if (Type === 'PTR') return { ptrName: Value };
     if (Type === 'CAA') {
-      const parts = Value.split(' ');
+      const parts = Value.split(' ', 3);
       if (parts.length === 3) return { flags: parts[0], tag: parts[1], value: parts[2].replace(/^"+|"+$/g, '') };
       return {};
     }

@@ -100,6 +100,13 @@
         style="margin-top: 12px"
       />
       <n-alert
+        v-if="runningResult.truncated"
+        type="warning"
+        :show-icon="false"
+        :title="t('dnsCheck.truncated', { total: runningResult.total })"
+        style="margin-top: 12px"
+      />
+      <n-alert
         v-if="runningResult.proxied && runningResult.proxied.length"
         type="info"
         :show-icon="false"

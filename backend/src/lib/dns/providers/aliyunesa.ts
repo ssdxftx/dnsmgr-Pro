@@ -132,14 +132,12 @@ export class AliyunEsaDns implements DnsProvider {
     return res && res.RecordId ? String(res.RecordId) : false;
   }
 
-  async updateDomainRecord(RecordId: string, Name: string, Type: string, Value: string, Line = '0', TTL = 600, MX = 1, _Weight: number | null = null, Remark: string | null = null) {
-    const rn = Name === '@' ? this.domain : Name + '.' + this.domain;
+  async updateDomainRecord(RecordId: string, _Name: string, Type: string, Value: string, Line = '0', TTL = 600, MX = 1, _Weight: number | null = null, Remark: string | null = null) {
     const type = Type === 'A' || Type === 'AAAA' ? 'A/AAAA' : Type;
     const data = this.buildData(Type, Value, MX);
     const param: Record<string, any> = {
       Action: 'UpdateRecord',
       RecordId,
-      RecordName: rn,
       Type: type,
       Proxied: Line === '1' ? 'true' : 'false',
       Ttl: Number(TTL),
@@ -157,6 +155,10 @@ export class AliyunEsaDns implements DnsProvider {
   async setDomainRecordStatus(_RecordId: string, _Status: string) {
     this.error = '阿里云 ESA 不支持记录级启用/暂停';
     return false;
+  }
+
+  async getMinTTL(): Promise<number | false> {
+    return 1;
   }
 
   async getRecordLine() {

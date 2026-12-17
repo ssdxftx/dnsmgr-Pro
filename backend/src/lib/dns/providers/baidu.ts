@@ -1,5 +1,6 @@
 import { BaiduCloud } from '../../clients/BaiduCloud.js';
 import type { DnsProvider, DomainListResult, RecordListResult, RecordInfo } from '../types.js';
+import { isSafeRecordId } from '../recordId.js';
 
 export class BaiduDns implements DnsProvider {
   /** 厂商接口无分页参数：列表由本地切片，按 ID 查找时一次取全量即可，避免逐页重复请求 */
@@ -19,6 +20,19 @@ export class BaiduDns implements DnsProvider {
 
   private clientToken(): string {
     return Math.random().toString(16).slice(2) + Date.now().toString(16);
+  }
+
+  private relativeName(row: any): string {
+    const rr = row.rr;
+    if (rr !== undefined && rr !== null && rr !== '') return String(rr);
+    const full = String(row.name || '').replace(/\.$/, '');
+    const zone = String(row.zone_name || this.domain || '').replace(/\.$/, '');
+    if (!zone) return full;
+    const lowerFull = full.toLowerCase();
+    const lowerZone = zone.toLowerCase();
+    if (lowerFull === lowerZone) return '@';
+    if (lowerFull.endsWith('.' + lowerZone)) return full.slice(0, full.length - zone.length - 1);
+    return full;
   }
 
   private async send(method: string, path: string, query?: Record<string, any> | null, params?: Record<string, any> | null): Promise<any> {
@@ -62,7 +76,7 @@ export class BaiduDns implements DnsProvider {
     let list = (data.records || []).map((row: any) => ({
       RecordId: row.id,
       Domain: this.domain,
-      Name: row.rr,
+      Name: this.relativeName(row),
       Type: row.type,
       Value: row.value,
       Line: row.line,
@@ -73,7 +87,7 @@ export class BaiduDns implements DnsProvider {
       Remark: row.description ?? null,
       UpdateTime: null,
     }));
-    if (SubDomain) list = list.filter((v: any) => v.Name === SubDomain);
+    if (SubDomain) list = list.filter((v: any) => String(v.Name).toLowerCase() === SubDomain.toLowerCase());
     else {
       if (KeyWord) list = list.filter((v: any) => (v.Name || '').includes(KeyWord) || (v.Value || '').includes(KeyWord));
       if (Value) list = list.filter((v: any) => v.Value === Value);
@@ -87,13 +101,14 @@ export class BaiduDns implements DnsProvider {
   }
 
   async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     const data = await this.send('GET', '/v1/dns/zone/' + this.domain + '/record', { id: RecordId });
     if (!data || !data.records?.length) return false;
     const r = data.records[0];
     return {
       RecordId: r.id,
       Domain: this.domain,
-      Name: r.rr,
+      Name: this.relativeName(r),
       Type: r.type,
       Value: r.value,
       Line: r.line,
@@ -116,16 +131,19 @@ export class BaiduDns implements DnsProvider {
   }
 
   async updateDomainRecord(RecordId: string, Name: string, Type: string, Value: string, Line = 'default', TTL = 600, MX = 1, _Weight: number | null = null, Remark: string | null = null) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     const params: Record<string, any> = { rr: Name, type: Type, value: Value, line: Line, ttl: Number(TTL), description: Remark ?? undefined };
     if (Type === 'MX') params.priority = Number(MX);
     return (await this.send('PUT', '/v1/dns/zone/' + this.domain + '/record/' + RecordId, { clientToken: this.clientToken() }, params)) !== false;
   }
 
   async deleteDomainRecord(RecordId: string) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     return (await this.send('DELETE', '/v1/dns/zone/' + this.domain + '/record/' + RecordId, { clientToken: this.clientToken() })) !== false;
   }
 
   async setDomainRecordStatus(RecordId: string, Status: string) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     const q: Record<string, any> = { clientToken: this.clientToken() };
     q[Status === '1' ? 'enable' : 'disable'] = '';
     return (await this.send('PUT', '/v1/dns/zone/' + this.domain + '/record/' + RecordId, q)) !== false;
@@ -138,7 +156,7 @@ export class BaiduDns implements DnsProvider {
       联通: 'cnc',
       移动: 'cmnet',
       教育网: 'edu',
-      搜索引擎: 'search',
+      '搜索引擎(百度)': 'search',
     };
   }
 

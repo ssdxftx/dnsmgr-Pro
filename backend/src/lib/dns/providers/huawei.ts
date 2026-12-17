@@ -1,5 +1,6 @@
 import { HuaweiCloud } from '../../clients/HuaweiCloud.js';
 import { HUAWEI_LINES } from './huaweiLines.js';
+import { isSafeRecordId } from '../recordId.js';
 import type { DnsProvider, DomainListResult, RecordListResult, RecordInfo } from '../types.js';
 
 export class HuaweiDns implements DnsProvider {
@@ -62,7 +63,6 @@ export class HuaweiDns implements DnsProvider {
       name: KeyWord ?? undefined,
       offset,
       limit: PageSize,
-      records: Value ?? undefined,
     };
     if (Status) query.status = Status === '1' ? 'ACTIVE' : 'DISABLE';
     if (SubDomain) {
@@ -74,48 +74,58 @@ export class HuaweiDns implements DnsProvider {
       query.sort_key = allowedSort[SortField];
       query.sort_dir = String(SortOrder).toLowerCase() === 'desc' ? 'desc' : 'asc';
     }
+    if (Value) {
+      // ShowRecordSetByZone 不支持 records 查询参数，改为拉取全部页后本地过滤，保证分页总数准确。
+      const matched: RecordInfo[] = [];
+      const fetchSize = 500;
+      const keyword = Value.toLowerCase();
+      for (let page = 0; page < 200; page++) {
+        const pageOffset = page * fetchSize;
+        const data = await this.send('GET', '/v2.1/zones/' + this.domainid + '/recordsets', { ...query, offset: pageOffset, limit: fetchSize });
+        if (!data) return false;
+        const batch: any[] = Array.isArray(data.recordsets) ? data.recordsets : [];
+        for (const row of batch) {
+          const item = this.mapRecordset(row);
+          if (String(item.Value ?? '').toLowerCase().includes(keyword)) matched.push(item);
+        }
+        const total = Number(data.metadata?.total_count || 0);
+        if (!batch.length) break;
+        if (total > 0 ? pageOffset + batch.length >= total : batch.length < fetchSize) break;
+      }
+      const pageSize = Math.max(1, Number(PageSize) || 20);
+      const pageOffset = Math.max(0, (PageNumber - 1) * pageSize);
+      return { total: matched.length, list: matched.slice(pageOffset, pageOffset + pageSize) };
+    }
     const data = await this.send('GET', '/v2.1/zones/' + this.domainid + '/recordsets', query);
     if (!data) return false;
-    const list = (data.recordsets || []).map((row: any) => {
-      let name = String(row.name || '').slice(0, -(String(row.zone_name || '').length + 1));
-      if (name === '') name = '@';
-      return {
-        RecordId: row.id,
-        Domain: (row.zone_name || '').replace(/\.$/, ''),
-        Name: name,
-        Type: row.type,
-        Value: Array.isArray(row.records) ? row.records.join(',') : row.records,
-        Line: row.line,
-        TTL: row.ttl,
-        MX: row.mx ?? null,
-        Status: row.status === 'ACTIVE' ? '1' : '0',
-        Weight: row.weight ?? null,
-        Remark: row.description ?? null,
-        UpdateTime: row.updated_at ?? null,
-      };
-    });
+    const list = (data.recordsets || []).map((row: any) => this.mapRecordset(row));
     return { total: data.metadata?.total_count || 0, list };
   }
 
-  async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {
-    const data = await this.send('GET', '/v2.1/zones/' + this.domainid + '/recordsets/' + RecordId);
-    if (!data) return false;
-    let name = String(data.name || '').slice(0, -(String(data.zone_name || '').length + 1));
+  private mapRecordset(row: any): RecordInfo {
+    let name = String(row.name || '').slice(0, -(String(row.zone_name || '').length + 1));
     if (name === '') name = '@';
     return {
-      RecordId: data.id,
-      Domain: (data.zone_name || '').replace(/\.$/, ''),
+      RecordId: row.id,
+      Domain: (row.zone_name || '').replace(/\.$/, ''),
       Name: name,
-      Type: data.type,
-      Value: Array.isArray(data.records) ? data.records.join(',') : data.records,
-      Line: data.line,
-      TTL: data.ttl,
-      MX: data.mx ?? null,
-      Status: data.status === 'ACTIVE' ? '1' : '0',
-      Weight: data.weight ?? null,
-      Remark: data.description ?? null,
-      UpdateTime: data.updated_at ?? null,
+      Type: row.type,
+      Value: Array.isArray(row.records) ? row.records.join(',') : row.records,
+      Line: row.line,
+      TTL: row.ttl,
+      MX: row.mx ?? null,
+      Status: row.status === 'ACTIVE' ? '1' : '0',
+      Weight: row.weight ?? null,
+      Remark: row.description ?? null,
+      UpdateTime: row.updated_at ?? null,
     };
+  }
+
+  async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
+    const data = await this.send('GET', '/v2.1/zones/' + this.domainid + '/recordsets/' + RecordId);
+    if (!data) return false;
+    return this.mapRecordset(data);
   }
 
   async addDomainRecord(Name: string, Type: string, Value: string, Line = 'default_view', TTL = 600, MX = 1, Weight: number | null = null, Remark: string | null = null) {
@@ -132,6 +142,7 @@ export class HuaweiDns implements DnsProvider {
   }
 
   async updateDomainRecord(RecordId: string, Name: string, Type: string, Value: string, Line = 'default_view', TTL = 600, MX = 1, Weight: number | null = null, Remark: string | null = null) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     const name = this.getHost(Name);
     let value = Value;
     if (Type === 'TXT' && !value.startsWith('"')) value = '"' + value + '"';
@@ -144,10 +155,14 @@ export class HuaweiDns implements DnsProvider {
   }
 
   async deleteDomainRecord(RecordId: string) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
     return (await this.send('DELETE', '/v2.1/zones/' + this.domainid + '/recordsets/' + RecordId)) !== false;
   }
 
   async setDomainRecordStatus(RecordId: string, Status: string) {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
+    // 状态接口不限定 zone，先确认记录属于当前域名
+    if (!(await this.getDomainRecordInfo(RecordId))) return false;
     const params = { status: Status === '1' ? 'ENABLE' : 'DISABLE' };
     return (await this.send('PUT', '/v2.1/recordsets/' + RecordId + '/statuses/set', null, params)) !== false;
   }

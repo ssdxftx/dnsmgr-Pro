@@ -262,6 +262,7 @@ export default {
     actualValue: 'Actual Value',
     notFound: 'Not found',
     mismatch: 'Mismatch',
+    truncated: '{total} records found; only the first batch was checked. Narrow the scope for full coverage',
     cloudflareProxied: 'Cloudflare proxy enabled ({count})',
     cloudflareProxiedStatus: 'Cloudflare proxy enabled',
     selectDomain: 'Please select a domain',

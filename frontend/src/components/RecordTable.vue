@@ -180,6 +180,7 @@ const dialog = useDialog();
 const { busy, run } = useAction();
 
 const linesByDid = ref<Record<number, Record<string, string>>>({});
+const defaultLineByDid = ref<Record<number, string>>({});
 const currentDid = ref<number | null>(null);
 const checked = ref<string[]>([]);
 // 服务端分页/筛选后只保留当前页仍存在的选中项，避免跨页残留导致确认数量与提交不一致
@@ -415,9 +416,24 @@ function jumpToDomain(row: any, name: string) {
 }
 
 async function ensureLines(did: number | null) {
-  if (!did || linesByDid.value[did]) return;
-  const res = await api<any>('GET', `/domains/${did}/lines`);
-  if (res.code === 0) linesByDid.value[did] = res.data;
+  if (!did) return;
+  const tasks: Promise<void>[] = [];
+  if (!linesByDid.value[did]) {
+    tasks.push(api<any>('GET', `/domains/${did}/lines`).then((res) => {
+      if (res.code === 0) linesByDid.value[did] = res.data;
+    }).catch(() => undefined));
+  }
+  if (!(did in defaultLineByDid.value)) {
+    tasks.push(api<any>('GET', `/domains/${did}/quickinfo?light=1`).then((res) => {
+      if (res.code === 0 && res.data?.defaultLine !== undefined) defaultLineByDid.value[did] = String(res.data.defaultLine);
+    }).catch(() => undefined));
+  }
+  await Promise.all(tasks);
+}
+
+function preferredLine(did: number | null): string {
+  if (!did) return 'default';
+  return defaultLineByDid.value[did] ?? Object.values(linesByDid.value[did] || {})[0] ?? 'default';
 }
 
 // 记录类型 → 徽章配色分组
@@ -585,13 +601,13 @@ async function saveRemark() {
   }
 }
 
-function openAdd() {
+async function openAdd() {
   if (!props.showAdd || !props.domainId) return;
   editingId.value = null;
   editingDid.value = props.domainId;
   currentDid.value = props.domainId;
-  ensureLines(props.domainId);
-  Object.assign(form, { name: '', type: 'A', value: '', line: 'default', ttl: 600, mx: 1, remark: '' });
+  await ensureLines(props.domainId);
+  Object.assign(form, { name: '', type: 'A', value: '', line: preferredLine(props.domainId), ttl: 600, mx: 1, remark: '' });
   showEdit.value = true;
 }
 

@@ -262,6 +262,7 @@ export default {
     actualValue: '本地解析值',
     notFound: '未查询到',
     mismatch: '不匹配',
+    truncated: '记录数 {total} 条，仅检测前若干条；请缩小检测范围',
     cloudflareProxied: '已开启 Cloudflare 代理（{count} 条）',
     cloudflareProxiedStatus: '已开启 Cloudflare 代理',
     selectDomain: '请选择域名',

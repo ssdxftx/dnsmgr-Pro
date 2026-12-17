@@ -97,7 +97,7 @@ export class BtDns implements DnsProvider {
     Line: string | null = null,
     Status: string | null = null,
   ): Promise<RecordListResult | false> {
-    const param: Record<string, any> = { domain_id: this.domainid, domain_type: this.domainType, p: PageNumber, rows: PageSize };
+    const param: Record<string, any> = { domain_id: this.domainid, domain_type: this.domainType };
     if (SubDomain) {
       param.searchKey = 'record';
       param.searchValue = SubDomain;
@@ -113,13 +113,33 @@ export class BtDns implements DnsProvider {
     } else if (Status) {
       param.searchKey = 'state';
       param.searchValue = Status === '0' ? '1' : '0';
-    } else if (Line) {
-      param.searchKey = 'line';
-      param.searchValue = Line;
     }
-    const data = await this.execute('/api/v1/dns/record/list', param);
-    if (!data) return false;
-    const list: RecordInfo[] = (data.data || []).map((row: any) => ({
+    const pageSize = Math.max(1, Number(PageSize) || 20);
+    if (!Line) {
+      const data = await this.execute('/api/v1/dns/record/list', { ...param, p: PageNumber, rows: pageSize });
+      if (!data) return false;
+      const list: RecordInfo[] = (data.data || []).map((row: any) => this.mapRecord(row));
+      return { total: data.count || 0, list };
+    }
+    // 列表接口不支持按 line 搜索，拉取全部页后本地过滤，保证线路筛选与总数准确。
+    const fetchSize = 500;
+    const all: RecordInfo[] = [];
+    for (let p = 1; p <= 200; p++) {
+      const data = await this.execute('/api/v1/dns/record/list', { ...param, p, rows: fetchSize });
+      if (!data) return false;
+      const batch: RecordInfo[] = (data.data || []).map((row: any) => this.mapRecord(row));
+      all.push(...batch);
+      const count = Number(data.count || 0);
+      if (!batch.length) break;
+      if (count > 0 ? all.length >= count : batch.length < fetchSize) break;
+    }
+    const filtered = all.filter((r) => String(r.Line) === String(Line));
+    const offset = Math.max(0, (PageNumber - 1) * pageSize);
+    return { total: filtered.length, list: filtered.slice(offset, offset + pageSize) };
+  }
+
+  private mapRecord(row: any): RecordInfo {
+    return {
       RecordId: String(row.record_id),
       Domain: this.domain,
       Name: row.record,
@@ -133,8 +153,7 @@ export class BtDns implements DnsProvider {
       Weight: String(row.type).toUpperCase() === 'MX' ? null : row.MX,
       Remark: row.remark ?? null,
       UpdateTime: formatTime(row.created_at),
-    }));
-    return { total: data.count || 0, list };
+    };
   }
 
   async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {
@@ -185,19 +204,29 @@ export class BtDns implements DnsProvider {
     return (await this.execute(path, { record_id: RecordId, domain_id: this.domainid, domain_type: this.domainType })) !== false;
   }
 
+  async getMinTTL(): Promise<number | false> {
+    return 300;
+  }
+
   async getRecordLine(): Promise<Record<string, string> | false> {
+    // record/get_views 未见于公开 API 文档，调用失败时回退到默认线路。
     const data = await this.execute('/api/v1/dns/record/get_views', {});
-    if (!data) return false;
     const list: Record<string, string> = {};
-    const walk = (lineList: any[]) => {
-      for (const row of lineList) {
-        if (row.free && list[row.name] === undefined) {
-          list[row.name] = String(row.viewId);
-          if (row.children?.length) walk(row.children);
+    if (Array.isArray(data)) {
+      const walk = (lineList: any[]) => {
+        for (const row of lineList) {
+          if (row.free && list[row.name] === undefined) {
+            list[row.name] = String(row.viewId);
+            if (row.children?.length) walk(row.children);
+          }
         }
-      }
-    };
-    walk(data || []);
+      };
+      walk(data);
+    }
+    if (!Object.keys(list).length) {
+      this.error = '';
+      return { 默认: '0' };
+    }
     return list;
   }
 

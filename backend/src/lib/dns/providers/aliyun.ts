@@ -51,7 +51,9 @@ export class AliyunDns implements DnsProvider {
     Status: string | null = null,
     SortField: string | null = null,
     SortOrder: string | null = null,
+    _GroupId: string | null = null,
   ): Promise<RecordListResult | false> {
+    // DescribeDomainRecords 的 GroupId 是域名分组 ID，与解析记录分组无关，不能用于按记录分组过滤。
     const param: Record<string, any> = { Action: 'DescribeDomainRecords', DomainName: this.domain, PageNumber, PageSize };
     if (SubDomain || Type || Line || Value) {
       param.SearchMode = 'ADVANCED';
@@ -138,8 +140,21 @@ export class AliyunDns implements DnsProvider {
     return { total: data.TotalCount || 0, list };
   }
 
-  // 阿里云 ALIDNS 无「记录分组」能力（官方不存在 DescribeRecordGroups / ChangeRecordGroup 两个 Action），
-  // 故作意不实现 getRecordGroups / changeRecordGroup；路由的 typeof 门控将返回「该DNS类型不支持分组」。
+  // DescribeRecordGroups / ChangeRecordGroup 未收录于公开 OpenAPI，但网关与操作审计均确认存在，属于未公开接口。
+  async getRecordGroups(): Promise<any[] | false> {
+    const data = await this.request({ Action: 'DescribeRecordGroups', DomainName: this.domain, PageSize: 100, Lang: 'zh' });
+    if (!data) return false;
+    return data.RecordGroups?.RecordGroup || [];
+  }
+
+  async changeRecordGroup(RecordIdList: string[], GroupId: string): Promise<boolean> {
+    return (await this.request({
+      Action: 'ChangeRecordGroup',
+      DomainName: this.domain,
+      RecordIdList: JSON.stringify(RecordIdList),
+      GroupId,
+    })) !== false;
+  }
 
   async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {
     const data = await this.request({ Action: 'DescribeDomainRecordInfo', RecordId });
@@ -161,18 +176,16 @@ export class AliyunDns implements DnsProvider {
     };
   }
 
-  async addDomainRecord(Name: string, Type: string, Value: string, Line = 'default', TTL = 600, MX: number | null = null, Weight: number | null = null, Remark: string | null = null) {
+  async addDomainRecord(Name: string, Type: string, Value: string, Line = 'default', TTL = 600, MX: number | null = null, _Weight: number | null = null, Remark: string | null = null) {
     const param: Record<string, any> = { Action: 'AddDomainRecord', DomainName: this.domain, RR: Name, Type, Value, Line: convertLineCode(Line), TTL: Number(TTL) };
     if (MX !== null && MX !== undefined) param.Priority = Number(MX);
-    if (Weight !== null && Weight !== undefined) param.Weight = Number(Weight);
     const data = await this.request(param);
     return data && data.RecordId ? String(data.RecordId) : false;
   }
 
-  async updateDomainRecord(RecordId: string, Name: string, Type: string, Value: string, Line = 'default', TTL = 600, MX: number | null = null, Weight: number | null = null, Remark: string | null = null) {
+  async updateDomainRecord(RecordId: string, Name: string, Type: string, Value: string, Line = 'default', TTL = 600, MX: number | null = null, _Weight: number | null = null, Remark: string | null = null) {
     const param: Record<string, any> = { Action: 'UpdateDomainRecord', RecordId, RR: Name, Type, Value, Line: convertLineCode(Line), TTL: Number(TTL) };
     if (MX !== null && MX !== undefined) param.Priority = Number(MX);
-    if (Weight !== null && Weight !== undefined) param.Weight = Number(Weight);
     return (await this.request(param)) !== false;
   }
 

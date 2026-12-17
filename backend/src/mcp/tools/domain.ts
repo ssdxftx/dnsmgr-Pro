@@ -5,6 +5,7 @@ import { md5, sameDomain, matchPermission, checkLevel } from '../../auth.js';
 import { getEffectivePermissions } from '../../lib/accounts/visibility.js';
 import { configGet, getSysKey } from '../../config.js';
 import { dnsProviders, getDnsProvider } from '../../lib/dns/factory.js';
+import { defaultRecordLine } from '../../lib/dns/defaultLine.js';
 import { certConfig } from '../../lib/cert/factory.js';
 import { deployConfig, isDeployImplemented } from '../../lib/deploy/factory.js';
 import { canAccessDomainAccount, getVisibleAccount } from '../../lib/accounts/visibility.js';
@@ -432,6 +433,7 @@ async function domainInfo(ctx: McpContext, args: ToolArgs): Promise<any> {
     config: domainMeta(String(row.account_type || '')),
     recordLine: lines,
     minTTL: Number(quick?.data?.minTTL || 1),
+    defaultLine: quick?.data?.defaultLine ?? defaultRecordLine(String(row.account_type || '')),
   };
   delete data.account_type;
   if (boolValue(args.loginurl)) data.loginurl = await loginUrl(ctx, row);
@@ -452,6 +454,7 @@ async function domainQuickInfo(ctx: McpContext, args: ToolArgs): Promise<any> {
     data: {
       recordLine: lines,
       minTTL: Number(quick?.data?.minTTL || 1),
+      defaultLine: quick?.data?.defaultLine ?? defaultRecordLine(String(row.account_type || '')),
       weight: meta.weight ?? false,
       remark: meta.remark ?? 0,
       alias: meta.alias,
@@ -812,7 +815,7 @@ const tools: ToolDef[] = [
         },
       },
       info: {
-        desc: '获取域名详细信息（含DNS服务商能力、解析线路列表、最小TTL）',
+        desc: '获取域名详细信息（含DNS服务商能力、解析线路列表、默认线路、最小TTL）',
         level: 1,
         scope: { module: 'dns' },
         before: (args) => {
@@ -822,7 +825,7 @@ const tools: ToolDef[] = [
         handler: (args, ctx) => domainInfo(ctx, args),
       },
       quickinfo: {
-        desc: '获取域名可用的解析线路、最小TTL、是否支持权重/备注/ALIAS',
+        desc: '获取域名可用的解析线路、默认线路、最小TTL、是否支持权重/备注/ALIAS',
         level: 1,
         scope: { module: 'dns' },
         before: (args) => {

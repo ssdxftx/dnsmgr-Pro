@@ -4,6 +4,7 @@ import net from 'node:net';
 import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici';
 import { withHostLimit } from './hostLimit.js';
 import { getConfiguredProxyAgent } from './proxy.js';
+import { currentProxyMode } from './proxyScope.js';
 
 // SSRF 防护：默认禁止请求内网/回环/链路本地/云元数据地址。
 // 如需访问内网目标（自建服务等），显式设置 DNSMGR_ALLOW_PRIVATE_FETCH=1。
@@ -386,7 +387,13 @@ export async function safeFetch(
   const resolve: PinResolver = privateFetchAllowed()
     ? async () => null
     : (u) => resolveForPin(u.hostname, isPrivateIp, '禁止访问内网地址');
-  return withHostLimit(raw, () => followFetch(raw, init, maxRedirects, resolve, opts.useProxy !== false, opts));
+  const mode = currentProxyMode();
+  const useProxy = opts.useProxy !== false && mode !== false;
+  if (mode === true && opts.useProxy !== false) {
+    const proxy = await getConfiguredProxyAgent();
+    if (!proxy) throw new Error('代理服务器或端口未配置');
+  }
+  return withHostLimit(raw, () => followFetch(raw, init, maxRedirects, resolve, useProxy, opts));
 }
 
 // 跳转时会随请求转发的敏感凭据头，跨主机跳转时必须剥离，避免被 302 带到攻击者/元数据地址

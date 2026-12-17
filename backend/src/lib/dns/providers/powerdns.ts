@@ -123,8 +123,8 @@ export class PowerDns implements DnsProvider {
   }
 
   async getDomainRecords(
-    _PageNumber = 1,
-    _PageSize = 20,
+    PageNumber = 1,
+    PageSize = 20,
     KeyWord: string | null = null,
     SubDomain: string | null = null,
     Value: string | null = null,
@@ -189,7 +189,9 @@ export class PowerDns implements DnsProvider {
       if (Type) filtered = filtered.filter((v) => v.Type === Type);
       if (Status) filtered = filtered.filter((v) => v.Status === Status);
     }
-    return { total: filtered.length, list: filtered };
+    const page = Math.max(1, Number(PageNumber) || 1);
+    const size = Math.max(1, Number(PageSize) || 20);
+    return { total: filtered.length, list: filtered.slice((page - 1) * size, page * size) };
   }
 
   async getDomainRecordInfo(RecordId: string): Promise<RecordInfo | false> {

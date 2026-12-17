@@ -1538,6 +1538,12 @@ export default async function domainRoutes(app: FastifyInstance) {
     const recordLine = line === undefined || line === null || line === '' ? defaultRecordLine(info.account.type) : String(line);
     const ok = await provider.updateDomainRecord(recordId, name, type, value, recordLine, Number(ttl || 600), mxOrDefault(mx), weight ?? null, remarkText);
     if (!ok) return { code: -1, msg: provider.getError() };
+    // 阿里云等厂商的 updateDomainRecord 不写 Remark，需要单独补调备注接口。
+    // 已自行处理 Remark 的厂商重复调用同值也无副作用，故这里不因失败回滚已完成的记录修改。
+    if (remark !== undefined && typeof (provider as any).updateDomainRecordRemark === 'function') {
+      const changed = !cur || String(cur.Remark ?? '') !== String(remarkText ?? '');
+      if (changed) await (provider as any).updateDomainRecordRemark(recordId, remarkText).catch(() => false);
+    }
     audit(req, {
       targetType: 'record',
       targetId: recordId,
@@ -1819,12 +1825,13 @@ export default async function domainRoutes(app: FastifyInstance) {
     }
     const provider: any = getDnsProvider(info.account.type, await accountConfigOf(info.account), info.domain.name, info.domain.thirdid);
     if (!provider) return { code: -1, msg: '该厂商暂未支持' };
+    const light = String((req.query as any)?.light || '') === '1';
     let minTTL = 1;
-    if (typeof provider.getMinTTL === 'function') {
+    if (!light && typeof provider.getMinTTL === 'function') {
       const t = await provider.getMinTTL();
       if (t !== false && t) minTTL = t;
     }
-    return { code: 0, data: { minTTL } };
+    return { code: 0, data: { minTTL, defaultLine: defaultRecordLine(info.account.type) } };
   });
 
   // 解析记录分组列表（阿里云 / DNSPod）
@@ -2443,11 +2450,16 @@ export default async function domainRoutes(app: FastifyInstance) {
     const invalid = validateRecordInput(type, upstreamName, value);
     if (invalid) return { code: -1, msg: invalid };
     const line = asText(b.line);
+    const remarkText = asText(b.remark) || null;
     const ok = await ctx.provider.updateDomainRecord(
       recordid, upstreamName, type, value, line || undefined, legacyNumber(b.ttl, 600), legacyNumber(b.mx, 1),
-      b.weight !== undefined && b.weight !== '' ? legacyNumber(b.weight, 0) : null, asText(b.remark) || null,
+      b.weight !== undefined && b.weight !== '' ? legacyNumber(b.weight, 0) : null, remarkText,
     );
     if (!ok) return { code: -1, msg: '修改解析记录失败，' + ctx.provider.getError() };
+    if (b.remark !== undefined && typeof ctx.provider.updateDomainRecordRemark === 'function') {
+      const changed = !cur || String(cur.Remark ?? '') !== String(remarkText ?? '');
+      if (changed) await ctx.provider.updateDomainRecordRemark(recordid, remarkText).catch(() => false);
+    }
     invalidateDomainRecordCaches(id);
     audit(req, { targetType: 'record', targetId: recordid, targetName: recFull(upstreamName, ctx.info.domain.name), summary: `旧版API修改解析 ${upstreamName} ${type} ${value}` });
     return { code: 0, msg: '修改解析记录成功！' };

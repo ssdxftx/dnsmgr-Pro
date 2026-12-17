@@ -1,10 +1,10 @@
 # Workers 版与服务器版全量差异审计报告
 
 - 报告日期：2026-12-01
-- 最后更新：2026-12-04
-- 服务器版版本：1.37.8
+- 最后更新：2026-12-06
+- 服务器版版本：1.37.9
 - Workers 版版本：0.31.0
-- 服务器版基线提交：`5b73d63 feat(cdn): 按域名授权共享 CDN 账户并自动联动 DNS`
+- 服务器版基线提交：`6ba48ec fix(workers): 完成逐模块契约对齐与安全加固`
 - 对比对象：`backend/src/routes/*.ts`、`backend/src/lib/*`、`frontend/src/*`、`workers/src/worker.ts`、`workers/schema.sql`
 - 报告性质：差异审计与修复跟踪
 
@@ -551,7 +551,7 @@ Workers 版定位为部署者个人自用，本轮移除多用户体系，并把
 | 部署 | 跨域跳转剥离完整敏感头集合；补齐 IPv4-mapped IPv6 私网判断；拒绝过期证书和过期 CDN 候选；部署编辑与重置增加锁条件；执行前先加锁并复检状态；`task.info` 解密移入 try；明文私钥回退；FTP 写入/关闭 30 秒超时；部署 Cron 应用时段窗口 |
 | 备份/前端 | 目的地、计划、远端浏览/删除/拉回、计划立即执行全部要求登录密码；远端下载按二进制读取并支持服务器版归档；合并恢复改用 `INSERT OR IGNORE` 避免覆盖；整站 replace 无条件清理审计日志；远端归档按文件名识别 user/site；上传失败改为任务失败；删除备份同时删除远端副本；个人导入恢复 `api_key`；修复 `/api/logs` 列名；端点变更强制重填凭据；计划立即执行检查维护模式并加锁；系统设置校验审计保留天数；MyBackup 增加服务器备份密钥输入；服务器版归档恢复保留当前管理员账号，避免 bcrypt/TOTP 不兼容导致锁死 |
 
-验证结果：`cd /workspace/workers && npm run check` 通过（17 routes、27 fields、93 permission checks、16 frontend checks，dry-run 4304.01 KiB / gzip 706.58 KiB）；`frontend npm run build`、`check:i18n`、`check:format` 通过；后端 `tsc`、`check:mcp`、`check:audit`、`check:backup` 通过。本地 Worker 冒烟通过：reauth 令牌访问普通接口返回 401；`domains?limit=0` 返回全量；记录搜索返回 `Domain/_writable`；`/api/logs?domain=...` 不再 500；备份目的地/计划无密码创建、删除均 400；带 `X-Confirm-Password-B64` 创建和删除成功；密码修改后旧 token 401、新密码登录成功、再改回成功；EAB 默认 manual；Cron 200。
+验证结果：`cd /workspace/workers && npm run check` 通过（17 routes、27 fields、107 permission checks、16 frontend checks，dry-run 4379.28 KiB / gzip 718.42 KiB）；`frontend npm run build`、`check:i18n`、`check:format` 通过；后端 `tsc`、`check:mcp`、`check:audit`、`check:backup` 通过。本地 Worker 冒烟通过：reauth 令牌访问普通接口返回 401；`domains?limit=0` 返回全量；记录搜索返回 `Domain/_writable`；`/api/logs?domain=...` 不再 500；备份目的地/计划无密码创建、删除均 400；带 `X-Confirm-Password-B64` 创建和删除成功；密码修改后旧 token 401、新密码登录成功、再改回成功；EAB 默认 manual；Cron 200。
 
 仍未对齐或属于平台边界：
 
@@ -563,3 +563,25 @@ Workers 版定位为部署者个人自用，本轮移除多用户体系，并把
 - MCP 工具集仍少于后端完整管理工具；异步任务未持久化 total/done/failed 进度。
 - 部署私网/回环目标仍由 Workers 运行时限制拒绝；K8s 自定义 CA/客户端证书不支持。
 - 证书待处理订单的上游取消、真实步骤日志、服务端 PFX 仍未完全对齐。
+
+## 18. 边界项对齐（2026-12-06）
+
+本轮逐项处理第 17 节列出的边界，除 Workers 运行时无法提供的部署私网/K8s 客户端证书外，其余均已落地。
+
+| 边界 | 对齐结果 |
+|---|---|
+| ESA `certapply` 自动通配符订单 | 新增 `cdnApplyWildcardCert`：解析 EdgeOne/ESA 站点作用域，复用或创建根域 + 一级通配符证书订单，创建/复用自动部署任务，立即处理或后台触发签发；签发后通过 `cdn_domain_id` 自动上传绑定。证书覆盖判断支持一级通配符 |
+| UCloud 购买点立即持久化 | UCloud 购买成功后立即写入 `cert_order.info` 并标记 `stage=purchased`；后续 CSR/验证记录获取失败时，重试复用已购 `CertificateID`，不再重复购买 |
+| EdgeOne 历史哈希命名迁移 | 强制 HTTPS 与访问控制改用服务器版 SHA-1 前 12 位命名；读取同时兼容旧字面量规则，写入时复用旧规则并重命名为哈希名，清理重复旧规则；访问控制 IP 规则后缀对齐为 `ip_acl` |
+| 华为云完整线路 | 引入服务器版 `huaweiLines.ts` 全量线路表，替换 6 条静态子集 |
+| dnsmgr 动态线路 | 读取 `/api/domain/:id` 的 `recordLine` 动态生成线路，失败回退默认线路 |
+| DNS 检测截断标记 | 免费 10 条/付费 200 条上限保留，响应新增 `truncated`；前端检测结果弹窗提示仅检测首批记录 |
+| MCP 工具全集 | 新增 21 个 Worker 可执行工具，工具数 65，等于后端 69 个减去单用户化设计排除的 `user_*` 与 `announcement_*` 4 个；新增证书账户/部署/设置/CNAME、Cloudflare Hostname/Tunnel、容灾、优选IP、定时切换、到期提醒、操作日志、域名分类、系统管理 |
+| 证书上游取消与步骤日志 | 重置/删除证书订单时调用腾讯云 `CancelAuditCertificate`、阿里云 `CancelPendingCertificate`、UCloud `CancelCertificateOrder` + `DeleteSSLCertificate`；新增 `cert_order_log` 表，记录购买、验证、签发、失败、重置等步骤，日志接口返回真实步骤 |
+| 部署私网/K8s 自定义 CA | 保持 Workers 运行时边界：`fetch`/套接字无法连接私网、回环，也无法注入客户端证书或自定义 CA；继续在配置校验阶段明确拒绝并提示改用公网可达目标或前端证书导出 |
+
+附带修复：API Key 作用域读取此前把 JSON 字符串 `["*"]` 当成逗号分隔文本，导致新建令牌的 MCP 工具列表为空；现改为先解析 JSON，再归一化作用域。
+
+验证结果：`cd /workspace/workers && npm run check` 通过（17 routes、27 fields、107 permission checks、16 frontend checks，dry-run 4379.28 KiB / gzip 718.42 KiB）；`frontend npm run build`、`check:i18n`、`check:format` 通过。本地 Worker 冒烟：MCP `tools/list` 返回 65 个工具，新增工具调用 `operation_log_query`、`cert_settings_query`、`dmonitor_query`、`schedule_query`、`cert_cname_query` 均返回 `code:0`；DNS 检测响应包含 `truncated` 字段。
+
+仍属平台限制：部署私网/回环与 K8s 自定义 CA/客户端证书不支持；免费层服务端生成 PFX 受 10ms CPU 限制，继续由前端生成或使用 PEM。单用户化设计排除的 `user_*`、`announcement_*` 工具不恢复。

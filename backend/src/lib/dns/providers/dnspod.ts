@@ -190,6 +190,48 @@ export class Dnspod implements DnsProvider {
     return (await this.send('ModifyRecordStatus', { Domain: this.domain, RecordId: Number(RecordId), Status: s })) !== false;
   }
 
+  async getDomainRecordLog(PageNumber = 1, PageSize = 20, _KeyWord: string | null = null, _StartDate: string | null = null, _EndDate: string | null = null): Promise<RecordListResult | false> {
+    const offset = (Number(PageNumber) - 1) * Number(PageSize);
+    const data = await this.send('DescribeDomainLogList', { Domain: this.domain, Offset: offset, Limit: Number(PageSize) });
+    if (!data) return false;
+    const list = (data.LogList || []).map((row: any) => {
+      const text = String(row ?? '');
+      // 腾讯云日志格式：时间(IP) 操作内容 Uin:xxx
+      const m = /^([^(]+)\(([^)]*)\)\s*(.*?)(?:\s+Uin:.*)?$/.exec(text);
+      return {
+        RecordId: '',
+        Domain: this.domain,
+        Name: '',
+        Type: '',
+        Value: '',
+        Line: '',
+        TTL: 0,
+        MX: null,
+        Status: '',
+        Weight: null,
+        Remark: m ? m[3] : text,
+        UpdateTime: m ? m[1].trim() : null,
+      };
+    });
+    return { total: Number(data.TotalCount) || 0, list };
+  }
+
+  async getMinTTL(): Promise<number | false> {
+    const info = await this.send('DescribeDomain', { Domain: this.domain });
+    const ttl = Number(info?.DomainInfo?.TTL);
+    if (info && ttl > 0) return ttl;
+    const purview = await this.send('DescribeDomainPurview', { Domain: this.domain });
+    if (purview) {
+      for (const row of purview.PurviewList || []) {
+        if (row.Name === '记录 TTL 最低' || row.Name === 'Min TTL value') {
+          const n = Number(row.Value);
+          if (n > 0) return n;
+        }
+      }
+    }
+    return false;
+  }
+
   async getRecordLine() {
     const data = await this.send('DescribeRecordLineCategoryList', { Domain: this.domain });
     if (data) {
