@@ -9,6 +9,7 @@ import { cnameEquals, normalizeHost, shortRecordName, siteCoversDomain } from '.
 import { getDnsProvider } from '../lib/dns/factory.js';
 import { certConfig } from '../lib/cert/factory.js';
 import { getCdnAccountEpoch } from '../lib/cdn/cacheEpoch.js';
+import { buildSites, buildSiteDetail } from '../lib/cdn/sites.js';
 import { clearZonesCache, getCachedZones, setCachedZones } from '../lib/cdn/zonesCache.js';
 import {
   ensureWildcardOrder,
@@ -1097,6 +1098,31 @@ export default async function cdnRoutes(app: FastifyInstance) {
       };
     });
     return { code: 0, data, cloud: true };
+  });
+
+  /*
+   * 站点工作台：把 cdn_domain 按 (账户, zone) 聚成「站点」。
+   *
+   * 和 /cdn/zones 的区别：zones 回答「有哪些站点」（含云端尚未接入域名的），
+   * 这个接口回答「我手上的站点现在什么状态」——所以要带上证书、域名数、状态。
+   * 流量指标一律 null：统计是按账户采集的，没有 zone 维度，摊到站点上就是编数据。
+   */
+  app.get('/api/cdn/sites', auth, async (req: any) => {
+    const { sites, stats } = await buildSites(req.user);
+    return { code: 0, data: sites, stats };
+  });
+
+  app.get('/api/cdn/sites/:id', auth, async (req: any, reply: any) => {
+    let key = String(req.params?.id || '');
+    // 前端把 `账户:zone` 整段 encodeURIComponent 了，这里还原一次
+    try {
+      key = decodeURIComponent(key);
+    } catch {
+      /* 非法百分号编码：原样传下去，parseSiteKey 会判掉 */
+    }
+    const detail = await buildSiteDetail(req.user, key);
+    if (!detail) return reply.code(404).send({ code: -1, msg: '站点不存在或无权访问' });
+    return { code: 0, data: detail };
   });
 
   // 站点配置读取
@@ -6038,6 +6064,15 @@ export default async function cdnRoutes(app: FastifyInstance) {
   async function dispatchCacheOp(op: 'purge' | 'preheat', type: string, urls: string[], user: any) {
     const grouped = new Map<string, { route: string; aid: number; provider: any; urls: string[] }>();
     const failed: { url: string; msg: string }[] = [];
+    const taskType = type === 'dir' ? 'dir' : op === 'preheat' ? 'preheat' : 'url';
+    const addtime = new Date();
+    const ownerUid = Number(user?.uid || 0);
+    const taskRows: any[][] = [];
+    // 前置校验失败的 URL 也要落历史：否则页面只看到「提交失败」，却在任务列表里找不到任何痕迹
+    const reject = (url: string, msg: string) => {
+      failed.push({ url, msg });
+      taskRows.push([url, taskType, '', null, 1, msg, addtime, ownerUid, 0]);
+    };
     const domains = dedupe(urls.map((u) => domainFromUrl(u)).filter(Boolean));
     // 一次 IN 查询预取本次涉及的全部加速域名，避免每个 URL 都做一次点查
     const rows = domains.length
@@ -6055,7 +6090,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
     for (const url of urls) {
       const domain = domainFromUrl(url);
       if (!domain) {
-        failed.push({ url, msg: 'URL 格式错误' });
+        reject(url, 'URL 格式错误');
         continue;
       }
       const candidates = (rowsByName.get(domain) || []).filter((r) => Number(r?.id) > 0);
@@ -6068,19 +6103,19 @@ export default async function cdnRoutes(app: FastifyInstance) {
         if (visibleCache.get(aid)) visible.push(candidate);
       }
       if (!visible.length) {
-        failed.push({ url, msg: `未找到加速域名 ${domain}` });
+        reject(url, `未找到加速域名 ${domain}`);
         continue;
       }
       // 同名加速域名可能存在于多个账户（唯一键是 aid+name）；没有账户上下文时
       // 直接失败比随机挑一个更安全，避免把刷新/预热打到错误的厂商站点。
       if (visible.length > 1) {
-        failed.push({ url, msg: `加速域名 ${domain} 存在于多个账户，请在对应账户的域名详情中操作` });
+        reject(url, `加速域名 ${domain} 存在于多个账户，请在对应账户的域名详情中操作`);
         continue;
       }
       const row: any = visible[0];
       const provider: any = await cdnForRow(row);
       if (!provider) {
-        failed.push({ url, msg: 'CDN 账户不存在' });
+        reject(url, 'CDN 账户不存在');
         continue;
       }
       // 按「账户 + 站点(zone)」分组：同一账户下不同站点的 provider 实例（站点上下文）不同，
@@ -6091,13 +6126,11 @@ export default async function cdnRoutes(app: FastifyInstance) {
     }
 
     const success: { url: string; taskId: string | null }[] = [];
-    const taskRows: any[][] = [];
-    const addtime = new Date();
     for (const g of grouped.values()) {
       const fn = g.provider ? g.provider[op] : undefined;
-      const taskType = type === 'dir' ? 'dir' : op === 'preheat' ? 'preheat' : 'url';
       let taskId: string | false = false;
       let errMsg: string | null = null;
+      const startedAt = Date.now();
       try {
         if (typeof fn !== 'function') {
           errMsg = '该厂商暂不支持此操作';
@@ -6111,6 +6144,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
         taskId = false;
         errMsg = e?.message || '提交失败';
       }
+      const durationMs = Math.max(0, Date.now() - startedAt);
       const status = taskId === false ? 1 : 0;
       for (const u of g.urls) {
         if (taskId === false) failed.push({ url: u, msg: errMsg || '提交失败' });
@@ -6123,14 +6157,15 @@ export default async function cdnRoutes(app: FastifyInstance) {
           status,
           errMsg,
           addtime,
-          Number(user?.uid || 0),
+          ownerUid,
+          durationMs,
         ]);
       }
     }
     // 批量写入任务历史，最多 100 行，减少逐条 INSERT 的数据库往返
     if (taskRows.length) {
       await query(
-        `INSERT INTO ${table('cdn_cache_task')} (url, type, provider, task_id, status, msg, addtime, owner_uid) VALUES ?`,
+        `INSERT INTO ${table('cdn_cache_task')} (url, type, provider, task_id, status, msg, addtime, owner_uid, duration_ms) VALUES ?`,
         [taskRows],
       );
     }

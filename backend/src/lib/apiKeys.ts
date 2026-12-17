@@ -4,7 +4,7 @@ import { BlockList, isIP } from 'node:net';
 export const API_KEY_MODULES = [
   'auth', 'apikeys', 'dns', 'cdn', 'cert', 'deploy', 'cloudflare', 'monitor',
   'schedule', 'optimize', 'dnscheck', 'expire', 'backup', 'vault', 'users',
-  'system', 'audit', 'jobs', 'events', 'general',
+  'system', 'audit', 'jobs', 'events', 'general', 'mcp',
 ] as const;
 
 export type ApiKeyModule = (typeof API_KEY_MODULES)[number];

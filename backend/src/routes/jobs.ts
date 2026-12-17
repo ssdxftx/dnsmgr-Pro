@@ -1,6 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { query, queryOne, table } from '../db.js';
 import { clampLimit, clampOffset } from '../lib/util.js';
+import { createJob, runJobInBackground } from '../lib/jobs.js';
+import { buildRetryWorker } from '../lib/jobRetry.js';
+import { audit } from '../lib/audit/context.js';
 
 function parseJson(v: any): any {
   if (v == null) return null;
@@ -64,5 +67,35 @@ export default async function jobRoutes(app: FastifyInstance): Promise<void> {
     if (!row) return { code: -1, msg: '任务不存在' };
     if (!admin(req.user) && Number(row.uid) !== Number(req.user.uid)) return { code: -1, msg: '无权限' };
     return { code: 0, data: shape(row) };
+  });
+
+  // 重跑失败的作业：只接受终态（failed / partial），按原 type + detail 重新入队。
+  // 有执行器的类型由 buildRetryWorker 决定；以发起人身份执行并重新校验资源可见性。
+  app.post('/api/jobs/:id/retry', auth, async (req: any) => {
+    const id = Number(req.params.id);
+    const row: any = await queryOne(`SELECT * FROM ${table('async_job')} WHERE id = ?`, [id]);
+    if (!row) return { code: -1, msg: '任务不存在' };
+    if (!admin(req.user) && Number(row.uid) !== Number(req.user.uid)) return { code: -1, msg: '无权限' };
+    const status = String(row.status || '');
+    if (status !== 'failed' && status !== 'partial') {
+      return { code: -1, msg: '只有失败或部分成功的任务可以重跑' };
+    }
+    const detail = parseJson(row.detail) || {};
+    const built = await buildRetryWorker(String(row.type || ''), detail, req.user);
+    const run = built.run;
+    if (built.error || !run) return { code: -1, msg: built.error || '该类型的任务不支持重跑' };
+    const jobId = await createJob(Number(req.user.uid), String(row.type), built.total || 1, detail, {
+      dedupeGlobal: !!built.dedupeGlobal,
+    });
+    if (!jobId) return { code: -1, msg: '已有同类任务正在执行，或后台任务已达并发上限，请稍后再试' };
+    runJobInBackground(jobId, run);
+    audit(req, {
+      targetType: 'job',
+      targetId: jobId,
+      targetName: `#${jobId}`,
+      summary: `重跑作业 #${id}（${row.type}）`,
+      detail: { from: id, type: row.type, new_id: jobId },
+    });
+    return { code: 0, msg: '已重新提交', data: { id: jobId } };
   });
 }

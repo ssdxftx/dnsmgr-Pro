@@ -21,6 +21,7 @@ import { configGet, configSet } from '../config.js';
 import { escapeLike, clientMessage, clampLimit, clampOffset, fmtDateTime, logDir, safeProcessId } from '../lib/util.js';
 import { assertDeployConfigAllowed } from '../lib/netGuard.js';
 import { localResolve } from '../lib/dns/localResolve.js';
+import { flattenDnsList, checkDnsRecords } from '../lib/cert/dnsCheck.js';
 import { requireLoginPassword } from '../lib/reauth.js';
 import { hitRateLimit } from '../lib/rateLimit.js';
 import { createJob, runJobInBackground } from '../lib/jobs.js';
@@ -754,6 +755,131 @@ export default async function certRoutes(app: FastifyInstance) {
     return { code: 0, msg: '批量任务已启动', data: { job_id: jobId, total: ids.length } };
   });
 
+  // 批量续签：把可以续签的订单重置为待处理并交给后台任务逐张推进。
+  // 与调度器的自动续签不同，这里尊重用户明确勾选：手动导入（aid=0）、
+  // 待验证/进行中、已吊销、已锁定的订单一律跳过并说明原因，不静默忽略。
+  app.post('/api/cert/orders/batch-renew', auth, async (req: any, reply: any) => {
+    const raw = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const ids: number[] = [...new Set<number>(raw.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n) && n > 0))].slice(0, 100);
+    if (!ids.length) return { code: -1, msg: '请选择要续签的证书' };
+    if (!hitRateLimit(`cert-renew:${req.user.uid}`, 5, 10 * 60_000)) {
+      return { code: -1, msg: '批量续签过于频繁，请 10 分钟后再试' };
+    }
+
+    const skipped: { id: number; reason: string }[] = [];
+    const targets: number[] = [];
+    for (const id of ids) {
+      // 不存在与无权访问给同一个原因，避免泄露他人订单是否存在；单张不行就跳过，不拖垮整批
+      if (!(await canAccessCertOrder(id, req.user))) {
+        skipped.push({ id, reason: '证书订单不存在或无权访问' });
+        continue;
+      }
+      const row: any = await queryOne(
+        `SELECT id, aid, status, islock, retry2 FROM ${table('cert_order')} WHERE id = ?`,
+        [id],
+      );
+      if (!row) {
+        skipped.push({ id, reason: '证书订单不存在或无权访问' });
+        continue;
+      }
+      const st = Number(row.status);
+      if (Number(row.islock) === 1) {
+        skipped.push({ id, reason: '订单正在处理中，稍后再试' });
+        continue;
+      }
+      if (st === 4) {
+        skipped.push({ id, reason: '证书已吊销，请重新申请' });
+        continue;
+      }
+      if (st === 1) {
+        skipped.push({ id, reason: '仍在等待 DNS 验证，先完成验证' });
+        continue;
+      }
+      if (st === 2) {
+        skipped.push({ id, reason: '上一张申请还在进行中' });
+        continue;
+      }
+      if (st === 0) {
+        skipped.push({ id, reason: '已在待处理队列中' });
+        continue;
+      }
+      if (Number(row.aid) === 0) {
+        skipped.push({ id, reason: '手动导入的证书没有 ACME 通道，需重新上传' });
+        continue;
+      }
+      if (st !== 3 && !(st < 0)) {
+        skipped.push({ id, reason: `当前状态 ${st} 无法续签` });
+        continue;
+      }
+      // 原子重置：只有仍处于刚才读到的状态且未被锁定的订单才会被重置，
+      // 避免与调度器/另一个标签页同时操作同一张订单。
+      const res: any = await query(
+        `UPDATE ${table('cert_order')}
+            SET status = 0, retry = 0, retry2 = 0, retrytime = NOW(), processid = NULL,
+                error = NULL, updatetime = NOW(), issend = 0, islock = 0
+          WHERE id = ? AND status = ? AND (islock = 0 OR islock IS NULL)`,
+        [id, st],
+      );
+      if (!res?.affectedRows) {
+        skipped.push({ id, reason: '订单状态已变化，请刷新后重试' });
+        continue;
+      }
+      targets.push(id);
+    }
+
+    if (!targets.length) {
+      return { code: 0, msg: '没有可续签的订单', data: { applied: 0, skipped, ids: [], job_id: 0 } };
+    }
+
+    const jobId = await createJob(Number(req.user.uid), 'cert.orders.renew', targets.length, { ids: targets });
+    if (jobId) {
+      runJobInBackground(jobId, async (progress, signal) => {
+        let done = 0;
+        let failed = 0;
+        const results: any[] = [];
+        for (const id of targets) {
+          if (signal.aborted) break;
+          try {
+            const code = await new CertOrderService(id).process(true);
+            if (signal.aborted) break;
+            if (code === 3) {
+              await processOrderLink(id).catch(() => undefined);
+              certOrderSend(id, true).catch(() => undefined);
+              await emitEvent('cert.order.issued', { order_id: id });
+            } else if (code < 0) {
+              failed += 1;
+              await emitEvent('cert.order.failed', { order_id: id, status: code });
+            }
+            results.push({ id, code, ok: code >= 0 });
+          } catch (e: any) {
+            failed += 1;
+            const error = clientMessage(e, '续签失败');
+            results.push({ id, ok: false, error });
+            await emitEvent('cert.order.failed', { order_id: id, error });
+          }
+          done += 1;
+          await progress(done, failed, results);
+        }
+        return results;
+      });
+    }
+
+    // 后台任务起不来（同类任务在跑/并发额度满）时不回滚已重置的订单：
+    // 它们状态为 0，调度器下一轮会继续推进（findRunningOrders 现在也会扫 isauto=0 的进行中订单）。
+    audit(req, {
+      targetType: 'cert_order',
+      targetId: targets.length === 1 ? String(targets[0]) : '',
+      targetName: `${targets.length} 张证书`,
+      summary: `批量续签 ${targets.length} 张证书${skipped.length ? `，跳过 ${skipped.length} 张` : ''}`,
+      detail: { ids: targets, skipped, job_id: jobId },
+    });
+    return {
+      code: 0,
+      msg: jobId ? '批量续签已启动' : '已重置为待处理，等待调度器继续',
+      data: { applied: targets.length, skipped, ids: targets, job_id: jobId },
+    };
+  });
+
   app.post('/api/cert/orders/:id/reset', auth, async (req: any, reply: any) => {
     const { id } = req.params as any;
     if (!(await canAccessCertOrder(id, req.user))) {
@@ -888,6 +1014,39 @@ export default async function certRoutes(app: FastifyInstance) {
     }
     if (!file) return { code: -1, msg: Number(row?.islock) === 1 ? '日志正在生成，请稍后刷新' : '无日志' };
     return { code: 0, data: await readLogTail(file) };
+  });
+
+  // 单张订单的 DNS 验证记录与公网查询结果（只读，不推进订单）
+  app.post('/api/cert/orders/:id/dns-check', auth, async (req: any, reply: any) => {
+    const { id } = req.params as any;
+    if (!(await canAccessCertOrder(id, req.user))) {
+      return reply.code(404).send({ code: -1, msg: '证书订单不存在' });
+    }
+    const row: any = await queryOne(
+      `SELECT id, status, dns, retry, retrytime FROM ${table('cert_order')} WHERE id = ?`,
+      [id],
+    );
+    if (!row) return reply.code(404).send({ code: -1, msg: '证书订单不存在' });
+    const status = Number(row.status);
+    // 只有等待验证（1）或 DNS 相关失败（-3 添加失败 / -4 验证失败）时才去查挑战记录；
+    // 已签发订单的 dns 字段是历史残留，拿它去查只会得到「未检测到」误导用户。
+    const checkable = status === 1 || status === -3 || status === -4;
+    const records = checkable ? flattenDnsList(decryptConfig(row.dns) || {}) : [];
+    const outcome = await checkDnsRecords(records, localResolve);
+    return {
+      code: 0,
+      data: {
+        orderId: Number(row.id),
+        status,
+        state: outcome.state,
+        records: outcome.records,
+        note: outcome.note,
+        checkedAt: fmtDateTime(new Date()),
+        retry: Number(row.retry || 0),
+        retrytime: row.retrytime ? fmtDateTime(new Date(row.retrytime)) : '',
+        resolver: '本机解析 → 阿里云 DoH → DNSPod DoH',
+      },
+    };
   });
 
   // ============ CNAME 代理 ============
@@ -1100,6 +1259,8 @@ export default async function certRoutes(app: FastifyInstance) {
     const deployAcct = await getVisibleAccount('cert_account', Number(aid), req.user);
     if (!deployAcct) return reply.code(404).send({ code: -1, msg: '证书账户不存在' });
     if (Number(deployAcct.deploy) !== 1) return { code: -1, msg: '该账户不是自动部署账户，不能用于部署任务' };
+    const daMeta: any = await queryOne(`SELECT status FROM ${table('deploy_account_meta')} WHERE acc_id = ?`, [Number(aid)]);
+    if (daMeta && Number(daMeta.status) === 0) return { code: -1, msg: '部署账户已停用，先在部署账户页启用' };
     if (!(await canAccessCertOrder(oid, req.user))) {
       return reply.code(404).send({ code: -1, msg: '证书订单不存在' });
     }
@@ -1131,6 +1292,8 @@ export default async function certRoutes(app: FastifyInstance) {
     const deployAcct = await getVisibleAccount('cert_account', Number(aid), req.user);
     if (!deployAcct) return reply.code(404).send({ code: -1, msg: '证书账户不存在' });
     if (Number(deployAcct.deploy) !== 1) return { code: -1, msg: '该账户不是自动部署账户，不能用于部署任务' };
+    const daMeta: any = await queryOne(`SELECT status FROM ${table('deploy_account_meta')} WHERE acc_id = ?`, [Number(aid)]);
+    if (daMeta && Number(daMeta.status) === 0) return { code: -1, msg: '部署账户已停用，先在部署账户页启用' };
     if (!(await canAccessCertOrder(oid, req.user))) {
       return reply.code(404).send({ code: -1, msg: '证书订单不存在' });
     }

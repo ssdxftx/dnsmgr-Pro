@@ -3,6 +3,7 @@ import { domainNameNorm, queryOneDomainNorm } from '../lib/domainNorm.js';
 import { queryOne, table } from '../db.js';
 import { checkLevel } from '../auth.js';
 import { getEffectivePermissions } from '../lib/accounts/visibility.js';
+import { buildPulse } from '../lib/dashboard/pulse.js';
 
 const authenticate = (app: FastifyInstance) => ({ preHandler: (app as any).authenticate });
 
@@ -10,7 +11,10 @@ function domainKey(v: any): string {
   return String(v ?? '').trim().toLowerCase().replace(/\.$/, '');
 }
 
-/** 仪表盘只返回计数，避免首页为了三个数字拉取全部域名/CDN 域名 */
+/**
+ * `/dashboard/summary` 只返回三个计数，给壳层侧栏用——首页不该为了三个数字拉全表。
+ * `/dashboard/pulse` 是首屏那句话的数据：告警、任务、证书、凭据现算，缺失维度如实标 available:false。
+ */
 export default async function dashboardRoutes(app: FastifyInstance) {
   const auth = authenticate(app);
 
@@ -105,5 +109,10 @@ export default async function dashboardRoutes(app: FastifyInstance) {
         cdnDomains: Number(cdnDomains?.c || 0),
       },
     };
+  });
+
+  app.get('/api/dashboard/pulse', auth, async (req: any) => {
+    const data = await buildPulse(req.user);
+    return { code: 0, data };
   });
 }

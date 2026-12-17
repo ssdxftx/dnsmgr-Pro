@@ -1,0 +1,662 @@
+/* ============================================================
+   入口页（登录 / 注册 / 安装）· Aurora
+   与 v2 壳层同一套 token，只是没有侧栏与顶栏。
+   ============================================================ */
+
+.auth2 {
+  position: relative;
+  /* .aurora-root 是 container query 的容器（container-type:inline-size）。
+     带 size containment 的元素高度不再由内容撑开，长表单会被压在一个视口里、底部够不到。
+     入口页不需要容器查询，这里还原成普通块。 */
+  container-type: normal;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  /* 只裁横向：用 clip 而不是 hidden——hidden 会让这个元素变成滚动容器，
+     安装向导比一屏高时整页就不再随文档滚动，底部按钮永远够不到 */
+  overflow-x: clip;
+}
+
+/* 背景：一层很淡的网格 + 左上角的绿光，都不抢内容 */
+.auth2::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(820px 460px at 16% 8%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 66%),
+    linear-gradient(color-mix(in srgb, var(--line) 60%, transparent) 1px, transparent 1px) 0 0 / 72px 72px,
+    linear-gradient(90deg, color-mix(in srgb, var(--line) 60%, transparent) 1px, transparent 1px) 0 0 / 72px 72px;
+  -webkit-mask-image: radial-gradient(1100px 760px at 24% 18%, #000 26%, transparent 76%);
+  mask-image: radial-gradient(1100px 760px at 24% 18%, #000 26%, transparent 76%);
+}
+
+/* ---------------- 左侧 ---------------- */
+.auth2-hero {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 56px 64px 48px;
+  min-width: 0;
+}
+
+.auth2-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.auth2-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: var(--accent-ink);
+  background: linear-gradient(140deg, #3ef0c0, #12b98f);
+  box-shadow: 0 10px 30px -14px rgba(43, 232, 176, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.auth2-mark svg {
+  width: 20px;
+  height: 20px;
+}
+.auth2-name {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+.auth2-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.auth2-eyebrow {
+  margin-top: 40px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.auth2-title {
+  margin: 14px 0 0;
+  font-family: var(--font-display);
+  font-size: 42px;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+}
+.auth2-title em {
+  font-style: normal;
+  color: var(--accent);
+}
+.auth2-desc {
+  margin: 16px 0 0;
+  max-width: 460px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text-2);
+}
+
+.auth2-stats {
+  display: flex;
+  gap: 44px;
+  margin: 40px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.auth2-stats b {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.auth2-stats b i {
+  font-style: normal;
+  color: var(--accent);
+  margin-left: 1px;
+}
+.auth2-stats span {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.auth2-platforms {
+  margin-top: 56px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-3);
+}
+.auth2-platforms .dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--line-3);
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: middle;
+}
+.auth2-platforms .more {
+  color: var(--text-2);
+}
+
+/* ---------------- 右侧 ---------------- */
+.auth2-side {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 40px 40px 32px;
+  gap: 14px;
+  /* 安装向导这类长表单会比一屏高：让这一列自己滚，
+     而不是指望整个文档滚（`.aurora-root` 的高度不随内容增长）。 */
+  max-height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.auth2-tools {
+  position: absolute;
+  top: 22px;
+  right: 26px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.auth2-tool {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color var(--dur-1), background var(--dur-1);
+}
+.auth2-tool:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.auth2-tool.on {
+  color: var(--text);
+  background: var(--surface-2);
+  border-color: var(--line);
+}
+.auth2-tool svg {
+  width: 15px;
+  height: 15px;
+}
+
+.auth2-card {
+  /* 用上下 auto 外边距做居中：内容比一屏矮时居中，比一屏高时贴顶，顶部不会被裁掉 */
+  margin-block: auto;
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 28px 26px 24px;
+  box-shadow: 0 40px 80px -50px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.auth2-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+.auth2-head p {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+  line-height: 1.6;
+}
+
+.auth2-foot {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  letter-spacing: 0.02em;
+}
+
+/* ---------------- 表单原子 ---------------- */
+.afield {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+}
+.afield > label {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.afield-row {
+  display: flex;
+  gap: 8px;
+}
+.afield-row .ainput {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ainput {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  transition: border-color var(--dur-1), box-shadow var(--dur-1), background var(--dur-1);
+}
+.ainput::placeholder {
+  color: var(--text-4);
+}
+.ainput:hover {
+  border-color: var(--line-3);
+}
+.ainput:focus {
+  outline: none;
+  background: var(--surface-3);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.ainput.mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+}
+.ainput[readonly] {
+  color: var(--text-3);
+  background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+
+.awrap {
+  position: relative;
+}
+.awrap .ainput {
+  padding-right: 42px;
+}
+.aeye {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+}
+.aeye:hover {
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.aeye svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* 分段选择（数据库类型等二选一） */
+.aseg {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.aseg button {
+  flex: 1;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition: color var(--dur-1), background var(--dur-1);
+}
+.aseg button:hover:not(:disabled) {
+  color: var(--text);
+}
+.aseg button.on {
+  background: var(--surface-3);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.aseg button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 复选框（「记住这台设备」） */
+.acheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+.acheck input {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--surface-2);
+  cursor: pointer;
+  position: relative;
+  transition: border-color 0.15s, background 0.15s;
+}
+.acheck input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.acheck input:checked::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--accent-fg, #08120f);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.acheck input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+.acheck-hint {
+  margin: 6px 0 0;
+  padding-left: 23px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-4);
+}
+
+/* 提示条 */
+.anote {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-left-width: 2px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+}
+.anote b {
+  color: var(--text);
+  font-weight: 600;
+}
+.anote.info {
+  border-left-color: var(--info);
+}
+.anote.ok {
+  border-left-color: var(--ok);
+}
+.anote.warn {
+  border-left-color: var(--warn);
+}
+.anote.danger {
+  border-left-color: var(--danger);
+}
+
+/* 分节标题 */
+.asec {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 22px 0 2px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-4);
+}
+.asec::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+/* 链接与次要动作 */
+.alink {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  text-align: center;
+  cursor: pointer;
+}
+.alink:hover {
+  color: var(--accent);
+}
+.alink-inline {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.auth2 .btn-primary {
+  height: 42px;
+  border-radius: 10px;
+  margin-top: 18px;
+  font-size: 13.5px;
+}
+
+/* 文件选择 */
+.afile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-2) 50%, transparent);
+  font-size: 12px;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.afile:hover {
+  border-color: var(--line-3);
+  color: var(--text-2);
+}
+.afile input {
+  display: none;
+}
+
+/* 加载中的按钮文案不抖 */
+.auth2 .busy {
+  opacity: 0.72;
+}
+
+/* ---------------- 公告 ---------------- */
+.an-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(3, 6, 12, 0.62);
+  backdrop-filter: blur(6px);
+}
+.an-panel {
+  width: 100%;
+  max-width: 520px;
+  max-height: min(78vh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  box-shadow: 0 50px 100px -50px #000;
+  overflow: hidden;
+}
+.an-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.an-head .x {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+}
+.an-head .x:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.an-body {
+  padding: 6px 18px 16px;
+  overflow: auto;
+}
+.an-item {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.an-item:last-child {
+  border-bottom: 0;
+}
+.an-item h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.an-item .t {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+.an-item .f {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-4);
+}
+.an-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---------------- 窄屏 ---------------- */
+@media (max-width: 980px) {
+  .auth2 {
+    grid-template-columns: minmax(0, 1fr);
+    /* 单列时 grid 默认会把两行拉伸铺满整屏，导致品牌区与表单之间出现一大段空白 */
+    align-content: start;
+  }
+  .auth2-hero {
+    justify-content: flex-start;
+    padding: 24px 22px 0;
+  }
+  .auth2-eyebrow,
+  .auth2-desc,
+  .auth2-stats,
+  .auth2-platforms {
+    display: none;
+  }
+  .auth2-title {
+    margin-top: 16px;
+    font-size: 26px;
+  }
+  .auth2-side {
+    justify-content: flex-start;
+    padding: 14px 20px 36px;
+  }
+  .auth2-tools {
+    position: static;
+    align-self: flex-end;
+    margin-bottom: 2px;
+  }
+  .auth2-card {
+    padding: 22px 18px 20px;
+  }
+}
+
+@media (max-width: 420px) {
+  .auth2-title {
+    font-size: 24px;
+  }
+  .auth2-card {
+    border-radius: 14px;
+  }
+}
+
+
+/* ---------------- 浅色下的层次 ----------------
+   深色靠发光区分层级，浅色只能靠边框与阴影，否则卡片会浮不起来 */
+.auth2[data-theme='light']::before {
+  background:
+    radial-gradient(760px 420px at 14% 6%, rgba(43, 232, 176, 0.16), transparent 66%),
+    linear-gradient(#dfe6f2 1px, transparent 1px) 0 0 / 72px 72px,
+    linear-gradient(90deg, #dfe6f2 1px, transparent 1px) 0 0 / 72px 72px;
+}
+.auth2[data-theme='light'] .auth2-card {
+  border-color: #dfe6f2;
+  box-shadow: 0 24px 60px -38px rgba(16, 32, 60, 0.35), inset 0 1px 0 #fff;
+}
+.auth2[data-theme='light'] .ainput {
+  background: #f7f9fd;
+}
+.auth2[data-theme='light'] .ainput:focus {
+  background: #fff;
+}
+.auth2[data-theme='light'] .an-overlay {
+  background: rgba(18, 28, 46, 0.34);
+}

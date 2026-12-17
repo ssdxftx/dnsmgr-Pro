@@ -7,7 +7,7 @@ import type { AuditRow } from './types.js';
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const SKIP_PREFIXES = ['/api/setup', '/api/health'];
 // QQ 机器人 webhook 是匿名入口，但绑定变更必须留痕（含来源 IP），不能整体跳过审计
-const ANON_WRITE_ROUTES = ['/api/auth/login', '/api/auth/totp', '/api/register', '/api/qqbot/webhook'];
+const ANON_WRITE_ROUTES = ['/api/auth/login', '/api/auth/totp', '/api/register', '/api/qqbot/webhook', '/api/auth/accept-invite', '/api/auth/sso/exchange'];
 // 这些路由的请求体包含可继续用于登录/二次确认的短时令牌，审计只记录字段名。
 const SCRUB_BODY_ROUTES = new Set(['/api/auth/totp-config']);
 

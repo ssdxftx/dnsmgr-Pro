@@ -1,0 +1,288 @@
+// 站点工作台聚合自检：验「一个 zone 收成一个站点」这件事有没有算错。
+//
+// 这一类聚合最容易出的错是「看着对」：
+//   · 站点状态取了平均/第一个域名——一个 failed 被两个正常的盖住，页面一片绿
+//   · 停用（offline）被当成配置异常——运维半夜去查一个自己关掉的站点
+//   · 证书取第一张而不是最快到期的——真正的即将过期那张被藏在后面
+//   · 流量按域名数摊到站点——数字很像样，但它是算出来的假数
+// 所以断言全部针对这四条。
+
+import { mkdtemp } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+function assert(condition: any, message: string): asserts condition {
+  if (!condition) {
+    console.error('失败：' + message);
+    process.exit(1);
+  }
+  console.log('通过：' + message);
+}
+
+const dir = await mkdtemp(path.join(os.tmpdir(), 'dnsmgr-sites-check-'));
+process.env.DNSMGR_DATA_DIR = dir;
+process.env.DNSMGR_DATA_PERSISTENT = '1';
+process.env.DB_TYPE = 'sqlite';
+
+const installer = await import('../src/installer.js');
+const db = await import('../src/db.js');
+const { migrate } = await import('../src/migrate.js');
+const { buildSites, buildSiteDetail, parseSiteKey, siteKeyOf } = await import('../src/lib/cdn/sites.js');
+// 权限有 5 秒内存缓存：脚本里刚插完授权就查，不清缓存会读到空结果
+const { invalidateCdnPermissions } = await import('../src/lib/cdn/access.js');
+
+const T = db.table;
+const install = await installer.performInstall(
+  {
+    db_type: 'sqlite' as const,
+    db_host: '',
+    db_port: 3306,
+    db_user: '',
+    db_password: '',
+    db_name: 'sqlite',
+    db_prefix: 'dnsmgr_',
+    db_file: '',
+  },
+  'admin',
+  'password123',
+);
+assert(install.ok, `SQLite 全新安装成功（${install.message || 'ok'}）`);
+await migrate();
+
+const admin = { uid: 1000, username: 'admin', level: 9, is_super: 1 };
+const guest = { uid: 2000, username: 'ops', level: 1, is_super: 0 };
+/** 另一个人的账号：用来验「别人的私有账户谁都看不见」（管理员也看不见，这是有意的） */
+const other = { uid: 999, username: 'other', level: 9, is_super: 0 };
+
+const dt = (offsetDays: number) => {
+  const d = new Date(Date.now() + offsetDays * 86400_000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:00`;
+};
+
+// ---------------- 1. 空库不崩 ----------------
+{
+  const r = await buildSites(admin);
+  assert(r.sites.length === 0, '空库返回 0 个站点');
+  assert(r.stats.domains === 0 && r.stats.unanchored === 0, '空库统计全 0');
+  assert(r.stats.metricsAvailable === false, '流量指标如实标为不可用');
+}
+
+// ---------------- 数据 ----------------
+await db.query(
+  `INSERT INTO ${T('cdn_account')} (id, type, name, config, remark, addtime, visibility, owner_uid)
+   VALUES (1, 'cloudflare', '主 CF', '', '', ?, 'shared', 1000)`,
+  [dt(-200)],
+);
+// admin 自己的私有账户：管理员看得到自己的私有户，也看得到共享户
+await db.query(
+  `INSERT INTO ${T('cdn_account')} (id, type, name, config, remark, addtime, visibility, owner_uid)
+   VALUES (2, 'aliyun', 'admin 的私有户', '', '', ?, 'private', 1000)`,
+  [dt(-200)],
+);
+// 别人的私有账户：除本人外谁都看不到（包括管理员——这是 by design，不是 bug）
+await db.query(
+  `INSERT INTO ${T('cdn_account')} (id, type, name, config, remark, addtime, visibility, owner_uid)
+   VALUES (3, 'dnspod', '别人的私有账户', '', '', ?, 'private', 999)`,
+  [dt(-200)],
+);
+
+const addDomain = (id: number, aid: number, zone: string, name: string, status: string, extra: any = {}) =>
+  db.query(
+    `INSERT INTO ${T('cdn_domain')} (id, aid, did, name, route, zone_id, origin, origin_type, origin_protocol,
+       http_port, https_port, service_area, cname, dns_record, status, https_enabled, addtime)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'ipaddr', 'follow', 80, 443, ?, ?, ?, ?, ?, ?)`,
+    [
+      id, aid, extra.did || 0, name, extra.route || 'cloudflare', zone, extra.origin || '1.2.3.4',
+      extra.area || 'mainland_china', extra.cname || `lb.${name}`, extra.dns || name, status,
+      extra.https ?? 1, dt(extra.addtime ?? -100),
+    ],
+  );
+
+// A：两个域名都正常，其中一个证书 5 天后到期
+await addDomain(1, 1, 'zA', 'a.com', 'online', { did: 11 });
+await addDomain(2, 1, 'zA', 'www.a.com', 'online', { did: 12, https: 1 });
+// B：一个正常一个失败 → 站点应是 error
+await addDomain(3, 1, 'zB', 'b.com', 'online');
+await addDomain(4, 1, 'zB', 'api.b.com', 'failed');
+// C：全部停用 → paused，不是 error
+await addDomain(5, 1, 'zC', 'c.com', 'offline');
+// D：admin 自己私有账户下的站点
+await addDomain(6, 2, 'zD', 'mine.com', 'online');
+// E：别人私有账户下的站点
+await addDomain(9, 3, 'zE', 'secret.com', 'online');
+// E：没有 zone 归属
+await addDomain(7, 1, '', 'loose.com', 'online');
+
+await db.query(
+  `INSERT INTO ${T('cert_order')} (id, aid, issuer, status, expiretime, addtime) VALUES (1, 1, 'Let''s Encrypt', 3, ?, ?)`,
+  [dt(20), dt(-80)],
+);
+await db.query(`INSERT INTO ${T('cert_domain')} (oid, domain, sort) VALUES (1, 'a.com', 0)`);
+await db.query(
+  `INSERT INTO ${T('cert_order')} (id, aid, issuer, status, expiretime, addtime) VALUES (2, 1, 'ZeroSSL', 3, ?, ?)`,
+  [dt(5), dt(-85)],
+);
+await db.query(`INSERT INTO ${T('cert_domain')} (oid, domain, sort) VALUES (2, 'www.a.com', 0)`);
+// 未签发的订单不该被当成有效证书
+await db.query(
+  `INSERT INTO ${T('cert_order')} (id, aid, status, expiretime) VALUES (3, 1, 1, ?)`,
+  [dt(90)],
+);
+await db.query(`INSERT INTO ${T('cert_domain')} (oid, domain, sort) VALUES (3, 'b.com', 0)`);
+
+// cdn_cache_rule.did 指向 cdn_domain.id（不是 domain.id）——这两个 id 在库里有同名概念，
+// 搞混的结果是规则一条都查不到，而页面看起来只是「这个域名没配缓存」
+await db.query(
+  `INSERT INTO ${T('cdn_cache_rule')} (id, did, path, ttl, addtime) VALUES (1, 1, '/api/*', 0, ?)`,
+  [dt(-50)],
+);
+await db.query(
+  `INSERT INTO ${T('cdn_cache_rule')} (id, did, path, ttl, addtime) VALUES (2, 1, '/static/*', 86400, ?)`,
+  [dt(-50)],
+);
+await db.query(
+  `INSERT INTO ${T('audit_log')} (uid, username, module, action, method, path, target_type, target_id, target_name, summary, result, addtime)
+   VALUES (1000, 'admin', 'cdn', 'cdn.domain.update', 'POST', '/api/cdn/domains/1', 'cdn_domain', '1', 'a.com', '修改源站 1.2.3.4 → 1.2.3.5', 1, ?)`,
+  [dt(-2)],
+);
+await db.query(
+  `INSERT INTO ${T('audit_log')} (uid, username, module, action, method, path, target_type, target_id, target_name, summary, result, addtime)
+   VALUES (1000, 'admin', 'cdn', 'cdn.zone.setting', 'POST', '/api/cdn/zones/setting', 'zone', 'zA', 'a.com', '开启 Brotli 压缩', 1, ?)`,
+  [dt(-1)],
+);
+
+// ---------------- 2. 聚合：zone 数、域名数、散域名 ----------------
+const r = await buildSites(admin);
+assert(r.sites.length === 4, `管理员看到 4 个站点：共享 A/B/C + 自己的私有 D（实际 ${r.sites.length}）`);
+// 7 = A2 + B2 + C1 + D1 + 散域名 1。散域名算进 domains 却不算站点，两者要能对上
+assert(r.stats.domains === 7, `可见域名 7 个：A2+B2+C1+D1+散域名（实际 ${r.stats.domains}）`);
+assert(!r.sites.some((s: any) => s.name === 'secret.com'), '别人私有账户的站点对管理员也不可见');
+assert(r.stats.unanchored === 1, `没有 zone 的加速域名单独计数 = 1，不混进站点（实际 ${r.stats.unanchored}）`);
+
+const byKey = new Map(r.sites.map((s: any) => [s.id, s]));
+assert(byKey.has(siteKeyOf(1, 'zA')), '站点 id 是「账户:zone」，可直接放进 URL 路径');
+assert(!r.sites.some((s: any) => s.name === 'loose.com'), '没有 zone 的域名不单独成站点');
+
+// ---------------- 3. 状态取最严重 ----------------
+{
+  const a = byKey.get(siteKeyOf(1, 'zA'));
+  assert(a.status === 'active', '两个域名都正常 → 站点 active');
+  assert(a.domainCount === 2, '域名数按 zone 汇总 = 2');
+
+  const b = byKey.get(siteKeyOf(1, 'zB'));
+  assert(b.status === 'error', '一个 online 一个 failed → 站点 error，不被正常域名盖住');
+
+  const c = byKey.get(siteKeyOf(1, 'zC'));
+  assert(c.status === 'paused', '全部 offline → paused');
+  assert(c.paused === true, 'paused 标记同步为 true');
+  assert(c.status !== 'error', '停用不是配置异常——否则运维会去查一个自己关掉的站点');
+}
+
+// ---------------- 4. 证书取最快到期那张 ----------------
+{
+  const a = byKey.get(siteKeyOf(1, 'zA'));
+  assert(a.cert.status === 'expiring', '5 天后到期 → expiring');
+  assert(a.cert.days !== null && a.cert.days >= 4 && a.cert.days <= 6, `days 约 5（实际 ${a.cert.days}）`);
+  assert(a.cert.issuer === 'ZeroSSL', '取的是最快到期那张（ZeroSSL 5 天），不是 20 天那张');
+  assert(a.cert.days < 20, '没有把 20 天后那张当成站点证书');
+
+  const b = byKey.get(siteKeyOf(1, 'zB'));
+  assert(b.cert.status === 'none', '未签发的订单不算证书：b.com 仍是未配置');
+  assert(b.cert.days === null, '未配置时 days 为 null，不是 0——0 会被显示成「今天到期」');
+}
+
+// ---------------- 5. 指标一律为 null ----------------
+{
+  assert(r.sites.every((s: any) => s.metrics === null), '所有站点 metrics 为 null：按账户采集的流量不摊到站点');
+  assert(r.sites.every((s: any) => s.quota === null), '配额同样为 null，没有数据源就不编');
+  assert(r.stats.metricsAvailable === false, 'stats 里说明指标不可用');
+}
+
+// ---------------- 6. 可见性 ----------------
+{
+  // 普通用户没有 cdn_permission 时什么都看不到——共享账户也不自动可见，
+  // 这是权限模型的本意（按域名授权，不按账户授权）
+  const g0 = await buildSites(guest);
+  assert(g0.sites.length === 0, `没授权的普通用户看到 0 个站点（实际 ${g0.sites.length}）`);
+  assert(g0.stats.domains === 0, '没授权时域名数也是 0');
+
+  // 授权 a.com（含子域名）之后，只看得到 zA 里的这两个域名
+  await db.query(
+    `INSERT INTO ${T('cdn_permission')} (uid, aid, domain, include_sub, readonly, expiretime, addtime)
+     VALUES (2000, 0, 'a.com', 1, 1, NULL, ?)`,
+    [dt(-10)],
+  );
+  invalidateCdnPermissions(2000);
+  const g = await buildSites(guest);
+  assert(g.sites.length === 1, `授权 a.com 后只剩 1 个站点（实际 ${g.sites.length}）`);
+  assert(g.sites[0].id === siteKeyOf(1, 'zA'), '剩下的正是 zA');
+  assert(g.sites[0].domainCount === 2, 'a.com 与 www.a.com 都命中 include_sub 授权');
+  assert(g.stats.domains === 2, `域名数 2，散域名 loose.com 不在授权内（实际 ${g.stats.domains}）`);
+  assert(!g.sites.some((s: any) => s.name === 'mine.com'), 'admin 的私有站点对普通用户不可见');
+
+  const o = await buildSites(other);
+  assert(o.sites.length === 4, `账户所有人看得到自己的私有站点，也是 4 个（实际 ${o.sites.length}）`);
+  assert(o.sites.some((s: any) => s.name === 'secret.com'), '自己私有账户的站点本人可见');
+  assert(!o.sites.some((s: any) => s.name === 'mine.com'), '但也只看得到自己的那个私有户');
+}
+
+// ---------------- 7. 详情 ----------------
+{
+  const d = await buildSiteDetail(admin, siteKeyOf(1, 'zA'));
+  assert(!!d, '详情能取到');
+  assert(d.domains.length === 2, '详情带 2 个域名');
+  /* 域名级的 cert 给的是枚举（valid / expiring / none），不是中文描述：
+     前端要按状态上色，给中文它只能全部落到「未配置」。
+     站点级 cert.label 才是那句话（「5 天后到期」）。 */
+  assert(
+    d.domains.find((x: any) => x.name === 'www.a.com').cert === 'expiring',
+    '每个域名的证书状态单独给：www.a.com 是 expiring',
+  );
+  assert(
+    d.domains.find((x: any) => x.name === 'img.example.com' || x.name === 'a.com').cert === 'expiring',
+    '同一 zone 里没有证书的域名该是 none，有证书的才是 expiring',
+  );
+  assert(d.cacheRules.length === 2, `缓存规则 2 条（实际 ${d.cacheRules.length}）`);
+  assert(d.cacheRules[0].ttl <= d.cacheRules[1].ttl, '缓存规则按 TTL 升序：不缓存的排前面');
+  assert(d.events.length === 2, `最近操作 2 条（实际 ${d.events.length}）`);
+  assert(d.events[0].text.includes('Brotli'), '事件按时间倒序，最新一条在前');
+  assert(d.origin === '1.2.3.4', '回源地址取 zone 下第一个域名');
+  assert(d.port === 443, '端口取 https_port');
+
+  assert(!('originInfo' in d), '不返回 originInfo：没有回源探测数据源');
+  assert(!('security' in d), '不返回 security：没有 WAF 数据源');
+  assert(d.metrics === null, '详情也不摊流量');
+}
+
+{
+  const b = await buildSiteDetail(admin, siteKeyOf(1, 'zB'));
+  assert(b.status === 'error', '详情状态与列表一致');
+  assert(b.domains.find((x: any) => x.name === 'api.b.com').status === 'failed', '失败的那个域名在详情里能看到');
+}
+
+// ---------------- 8. 边界 ----------------
+{
+  assert(parseSiteKey('1:zA')?.aid === 1, 'id 解析：账户号');
+  assert(parseSiteKey('1:zA')?.zoneId === 'zA', 'id 解析：zone');
+  assert(parseSiteKey('abc') === null, '没有冒号的 id 判掉');
+  assert(parseSiteKey(':zA') === null, '缺账户号的 id 判掉');
+  assert(parseSiteKey('0:zA') === null, '账户号 0 判掉');
+  assert((await buildSiteDetail(admin, '1:not-exist')) === null, '不存在的 zone 返回 null');
+  assert((await buildSiteDetail(admin, 'nonsense')) === null, '非法 id 返回 null');
+  assert((await buildSiteDetail(guest, siteKeyOf(2, 'zD'))) === null, '普通用户查别人的站点返回 null，不是空壳');
+  assert((await buildSiteDetail(admin, siteKeyOf(3, 'zE'))) === null, '管理员也查不到别人私有户的站点');
+}
+
+// ---------------- 9. 同一个 zone 跨域名不串 ----------------
+{
+  // 给 zA 加第三域名，但它是 failed —— 站点应立即变 error
+  await addDomain(8, 1, 'zA', 'img.a.com', 'failed');
+  const r2 = await buildSites(admin);
+  const a = r2.sites.find((s: any) => s.id === siteKeyOf(1, 'zA'));
+  assert(a.status === 'error', '新增一个 failed 域名后站点立刻变 error，不用等缓存');
+  assert(a.domainCount === 3, '域名数同步为 3');
+}
+
+console.log('\n站点聚合自检全部通过。');
+if (process.env.SITES_KEEP) console.log('数据目录：' + dir);

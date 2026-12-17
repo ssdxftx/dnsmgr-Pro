@@ -122,7 +122,9 @@ export default async function preheatRoutes(app: FastifyInstance) {
       const urls = loadUrls(row.urls);
       result = row.op === 'purge' ? await purgeUrls(urls, Number(row.owner_uid) || 0) : await preheatUrls(urls, Number(row.owner_uid) || 0);
       const next = fmtDateTime(calcNextRun(row.cycle, row.interval_min, row.run_time));
-      await query(`UPDATE ${table('cdn_preheat_task')} SET last_run = NOW(), next_run = ? WHERE id = ?`, [next, id]);
+      const r = result || { success: 0, failed: 0 };
+      const lastStatus = r.success > 0 && r.failed > 0 ? 'partial' : r.success > 0 ? 'done' : 'failed';
+      await query(`UPDATE ${table('cdn_preheat_task')} SET last_run = NOW(), next_run = ?, last_status = ? WHERE id = ?`, [next, lastStatus, id]);
     });
     if (!locked) return { code: -1, msg: '自动预热任务正在执行，请稍后再试' };
     return { code: 0, ...(result || { success: 0, failed: 0 }) };

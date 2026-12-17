@@ -1,5 +1,6 @@
 import { configGet } from '../../config.js';
-import { logNotify } from '../notifyLog.js';
+import { logNotifyChannel } from '../notifyLog.js';
+import { allowedNotifyChannels } from '../notifyPrefs.js';
 import { query, table } from '../../db.js';
 import { Aliyun } from '../clients/Aliyun.js';
 import { fmtDateTime } from '../util.js';
@@ -341,6 +342,8 @@ export async function sendNotice(action: number, task: NoticeTask, result: Check
   }
   mailContent += `<br/><font color="grey">${SITENAME}</font><br/><font color="grey">${fmtDateTime()}</font>`;
 
+  const eventKey = action === 1 ? 'monitor.alert' : 'monitor.recover';
+  const allowed = await allowedNotifyChannels(eventKey);
   let attempted = 0;
   let delivered = 0;
   const [mailOn, wxOn, tgOn, qqOn, webOn, customOn] = await Promise.all([
@@ -351,52 +354,68 @@ export async function sendNotice(action: number, task: NoticeTask, result: Check
     configGet('notice_webhook'),
     configGet('notice_custom_webhook'),
   ]);
-  const jobs: Promise<void>[] = [];
-  const settle = (task: Promise<any>) =>
-    task.then((ok) => { if (ok === true) delivered += 1; }).catch(() => undefined);
+  const results: { channel: string; ok: boolean; ms: number; error: string }[] = [];
+  const run = async (channel: string, fn: () => Promise<any>) => {
+    const t0 = Date.now();
+    let ok = false;
+    let error = '';
+    try {
+      const r = await fn();
+      ok = r === true;
+      if (!ok) error = String(r || '发送失败');
+    } catch (e: any) {
+      ok = false;
+      error = String(e?.message || e);
+    }
+    results.push({ channel, ok, ms: Date.now() - t0, error });
+    if (ok) delivered += 1;
+    return ok;
+  };
+  const jobs: Promise<any>[] = [];
   const plain = () => stripTags(mailContent.replace(/<br\/>/g, '\n'));
-  if (mailOn === '1') {
+  if (mailOn === '1' && allowed.has('email')) {
     const to = (await configGet('mail_recv')) || (await configGet('mail_name')) || '';
     if (to) {
       attempted += 1;
-      jobs.push(settle(sendMail(to, mailTitle, mailContent)));
+      jobs.push(run('email', () => sendMail(to, mailTitle, mailContent)));
     }
   }
-  if (wxOn === '1') {
+  if (wxOn === '1' && allowed.has('wechat')) {
     attempted += 1;
     const content = stripTags(mailContent.replace(/<br\/>/g, '\n\n').replace(/<b>/g, '**').replace(/<\/b>/g, '**'));
-    jobs.push(settle(sendWechat(mailTitle, content)));
+    jobs.push(run('wechat', () => sendWechat(mailTitle, content)));
   }
-  if (tgOn === '1') {
+  if (tgOn === '1' && allowed.has('telegram')) {
     attempted += 1;
-    jobs.push(settle(sendTelegram(`<strong>${mailTitle}</strong>\n${plain()}`)));
+    jobs.push(run('telegram', () => sendTelegram(`<strong>${mailTitle}</strong>\n${plain()}`)));
   }
-  if (qqOn === '1') {
+  if (qqOn === '1' && allowed.has('qqbot')) {
     attempted += 1;
-    jobs.push(settle(sendQqbot(mailTitle, mailContent)));
+    jobs.push(run('qqbot', () => sendQqbot(mailTitle, mailContent)));
   }
-  if (webOn === '1') {
+  if (webOn === '1' && allowed.has('webhook')) {
     attempted += 1;
     const content = mailContent.replace(/<br\/>/g, '\n').replace(/<b>/g, '**').replace(/<\/b>/g, '**');
-    jobs.push(settle(sendWebhook(mailTitle, content)));
+    jobs.push(run('webhook', () => sendWebhook(mailTitle, content)));
   }
-  if (customOn === '1') {
+  if (customOn === '1' && allowed.has('custom')) {
     attempted += 1;
-    jobs.push(settle(sendCustomWebhook(mailTitle, mailContent)));
+    jobs.push(run('custom', () => sendCustomWebhook(mailTitle, mailContent)));
   }
   // 渠道并行发送：单渠道超时不再串行叠加，最坏耗时从 6×15 秒降到单渠道量级。
   await Promise.all(jobs);
-  // 没有任何渠道启用时不写通知日志，避免每次探测都插入一条假的“已发送”。
-  // 有渠道但全部失败时记录失败，便于 observability 页面排查。
-  if (attempted > 0) {
-    logNotify('monitor', action === 1 ? 'monitor.alert' : 'monitor.recover', delivered > 0, mailTitle, {
+  // 没有任何渠道实际尝试时不写通知日志，避免每次探测都插入一条假的“已发送”。
+  for (const r of results) {
+    logNotifyChannel('monitor', eventKey, r.channel, r.ok, mailTitle, {
       domain: task.domain,
       action,
       attempted,
-      delivered,
+      ms: r.ms,
+      error: r.error || undefined,
     });
   }
 }
+
 
 const NOTICE_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.DNSMGR_NOTICE_CONCURRENCY || 2) || 2));
 const NOTICE_QUEUE_MAX = Math.max(10, Math.min(5000, Number(process.env.DNSMGR_NOTICE_QUEUE_MAX || 500) || 500));
@@ -509,93 +528,124 @@ export async function sendExpireNotice(day: number, list: { name: string; expire
     const v = await configGet(key, '0');
     return v === '1' || v === '2';
   };
+  const allowed = await allowedNotifyChannels('domain.expiring');
 
   // 每个渠道独立 try/catch：某一个渠道抛错不能阻断后续渠道，
   // 也不能让已成功的渠道在下一轮被重复投递。
   let ok = 0;
   const failed: string[] = [];
-  const attempt = async (name: string, p: Promise<boolean | string>) => {
+  const results: { channel: string; ok: boolean; ms: number; error: string }[] = [];
+  const attempt = async (channel: string, p: Promise<boolean | string>) => {
+    const t0 = Date.now();
+    let good = false;
+    let error = '';
     try {
       const r = await p;
-      if (r === true) ok++;
-      else failed.push(`${name}:${String(r || '发送失败')}`);
+      good = r === true;
+      if (!good) error = String(r || '发送失败');
     } catch (e: any) {
-      failed.push(`${name}:${String(e?.message || e)}`);
+      error = String(e?.message || e);
     }
+    results.push({ channel, ok: good, ms: Date.now() - t0, error });
+    if (good) ok++;
+    else failed.push(`${channel}:${error}`);
   };
 
-  if (await on('expire_notice_mail')) {
+  if ((await on('expire_notice_mail')) && allowed.has('email')) {
     const to = (await configGet('mail_recv')) || (await configGet('mail_name')) || '';
-    if (to) await attempt('mail', sendMail(to, title, content));
-    else failed.push('mail:未配置收件人');
+    if (to) await attempt('email', sendMail(to, title, content));
+    else failed.push('email:未配置收件人');
   }
-  if (await on('expire_notice_wxtpl')) {
+  if ((await on('expire_notice_wxtpl')) && allowed.has('wechat')) {
     const c = stripTags(content.replace(/<br\/>/g, '\n\n').replace(/<b>/g, '**').replace(/<\/b>/g, '**'));
     await attempt('wechat', sendWechat(title, c));
   }
-  if (await on('expire_notice_tgbot')) {
+  if ((await on('expire_notice_tgbot')) && allowed.has('telegram')) {
     const c = stripTags(content.replace(/<br\/>/g, '\n'));
     await attempt('telegram', sendTelegram(`<strong>${title}</strong>\n${c}`));
   }
-  if (await on('expire_notice_qqbot')) {
+  if ((await on('expire_notice_qqbot')) && allowed.has('qqbot')) {
     await attempt('qqbot', sendQqbot(title, content));
   }
-  if (await on('expire_notice_webhook')) {
+  if ((await on('expire_notice_webhook')) && allowed.has('webhook')) {
     const c = content.replace(/<br\/>/g, '\n').replace(/<b>/g, '**').replace(/<\/b>/g, '**');
     await attempt('webhook', sendWebhook(title, c));
   }
-  if (await on('expire_notice_custom_webhook')) {
-    await attempt('custom_webhook', sendCustomWebhook(title, content));
+  if ((await on('expire_notice_custom_webhook')) && allowed.has('custom')) {
+    await attempt('custom', sendCustomWebhook(title, content));
   }
   if (failed.length) console.warn('[notice] 到期提醒部分渠道发送失败：' + failed.join('；'));
-  logNotify('expire', 'domain.expiring', ok > 0, title, { day, count: list.length, ok, failed });
+  for (const r of results) {
+    logNotifyChannel('expire', 'domain.expiring', r.channel, r.ok, title, {
+      day,
+      count: list.length,
+      ms: r.ms,
+      error: r.error || undefined,
+    });
+  }
   return ok;
 }
 
-async function certSend(title: string, content: string, result: boolean): Promise<boolean> {
+async function certSend(
+  title: string,
+  content: string,
+  result: boolean,
+  eventKey: 'cert.order.issued' | 'cert.order.failed' | 'cert.deploy.success' | 'cert.deploy.failed',
+  extra: Record<string, any>,
+): Promise<{ allOk: boolean; sent: boolean }> {
   const on = async (key: string) => {
     const v = await configGet(key, '0');
     return v === '1' || (v === '2' && !result);
   };
+  const allowed = await allowedNotifyChannels(eventKey);
   // 逐渠道记录结果：任一渠道抛错/返回错误不能让「已发送」被无条件置位，
   // 否则证书签发/部署告警会永久丢失。
   const failed: string[] = [];
-  const attempt = async (name: string, p: Promise<boolean | string>) => {
+  const results: { channel: string; ok: boolean; ms: number; error: string }[] = [];
+  let attempted = 0;
+  const attempt = async (channel: string, p: Promise<boolean | string>) => {
+    attempted += 1;
+    const t0 = Date.now();
+    let good = false;
+    let error = '';
     try {
       const r = await p;
-      if (r !== true) failed.push(`${name}:${String(r || '未配置或发送失败')}`);
+      good = r === true;
+      if (!good) error = String(r || '未配置或发送失败');
     } catch (e: any) {
-      failed.push(`${name}:${String(e?.message || e)}`);
+      error = String(e?.message || e);
     }
+    results.push({ channel, ok: good, ms: Date.now() - t0, error });
+    if (!good) failed.push(`${channel}:${error}`);
   };
-  if (await on('cert_notice_mail')) {
+  if ((await on('cert_notice_mail')) && allowed.has('email')) {
     const to = (await configGet('mail_recv')) || (await configGet('mail_name')) || '';
-    if (to) await attempt('mail', sendMail(to, title, content));
-    else failed.push('mail:未配置收件人');
+    if (to) await attempt('email', sendMail(to, title, content));
+    else failed.push('email:未配置收件人');
   }
-  if (await on('cert_notice_wxtpl')) {
+  if ((await on('cert_notice_wxtpl')) && allowed.has('wechat')) {
     const c = stripTags(content.replace(/<br\/>/g, '\n\n').replace(/<b>/g, '**').replace(/<\/b>/g, '**'));
     await attempt('wechat', sendWechat(title, c));
   }
-  if (await on('cert_notice_tgbot')) {
+  if ((await on('cert_notice_tgbot')) && allowed.has('telegram')) {
     const c = stripTags(content.replace(/<br\/>/g, '\n'));
     await attempt('telegram', sendTelegram(`<strong>${title}</strong>\n${c}`));
   }
-  if (await on('cert_notice_qqbot')) {
+  if ((await on('cert_notice_qqbot')) && allowed.has('qqbot')) {
     await attempt('qqbot', sendQqbot(title, content));
   }
-  if (await on('cert_notice_webhook')) {
+  if ((await on('cert_notice_webhook')) && allowed.has('webhook')) {
     const c = content.replace(/<br\/>/g, '\n').replace(/<b>/g, '**').replace(/<\/b>/g, '**');
     await attempt('webhook', sendWebhook(title, c));
   }
-  if (await on('cert_notice_custom_webhook')) {
-    await attempt('custom_webhook', sendCustomWebhook(title, content));
+  if ((await on('cert_notice_custom_webhook')) && allowed.has('custom')) {
+    await attempt('custom', sendCustomWebhook(title, content));
   }
-  if (failed.length) {
-    console.warn('[notice] 证书通知部分渠道发送失败：' + failed.join('；'));
-    return false;
+  for (const r of results) {
+    logNotifyChannel('cert', eventKey, r.channel, r.ok, title, { ...extra, ms: r.ms, error: r.error || undefined });
   }
-  return true;
+  if (failed.length) console.warn('[notice] 证书通知部分渠道发送失败：' + failed.join('；'));
+  return { allOk: failed.length === 0, sent: attempted > 0 && failed.length === 0 };
 }
 
 export async function certOrderSend(orderId: number, result: boolean): Promise<boolean> {
@@ -624,12 +674,17 @@ export async function certOrderSend(orderId: number, result: boolean): Promise<b
   }
   content += `<br/><font color="grey">${SITENAME}</font><br/><font color="grey">${fmtDateTime()}</font>`;
 
-  const sent = await certSend(title, content, result);
-  logNotify('cert', result ? 'cert.order.issued' : 'cert.order.failed', sent, title, { order_id: orderId, domains });
-  // 全部渠道成功才标记已发送，否则保留 issend=0 供下一轮重试
-  if (sent) await query(`UPDATE ${table('cert_order')} SET issend = 1 WHERE id = ?`, [orderId]);
-  else console.warn(`[notice] 证书订单 ${orderId} 通知未全部发送成功，保留待重试`);
-  return sent;
+  const r = await certSend(
+    title,
+    content,
+    result,
+    result ? 'cert.order.issued' : 'cert.order.failed',
+    { order_id: orderId, domains },
+  );
+  // 全部渠道成功才标记已发送，否则保留 issend=0 供下一轮重试；没有渠道尝试也不算成功（避免空跑标已发）
+  if (r.allOk && r.sent) await query(`UPDATE ${table('cert_order')} SET issend = 1 WHERE id = ?`, [orderId]);
+  else if (!r.allOk) console.warn(`[notice] 证书订单 ${orderId} 通知未全部发送成功，保留待重试`);
+  return r.allOk;
 }
 
 export async function certDeploySend(deployId: number, result: boolean): Promise<boolean> {
@@ -652,11 +707,16 @@ export async function certDeploySend(deployId: number, result: boolean): Promise
   }
   content += `<br/><font color="grey">${SITENAME}</font><br/><font color="grey">${fmtDateTime()}</font>`;
 
-  const sent = await certSend(title, content, result);
-  logNotify('cert', result ? 'cert.deploy.success' : 'cert.deploy.failed', sent, title, { task_id: deployId, domains });
-  if (sent) await query(`UPDATE ${table('cert_deploy')} SET issend = 1 WHERE id = ?`, [deployId]);
-  else console.warn(`[notice] 证书部署 ${deployId} 通知未全部发送成功，保留待重试`);
-  return sent;
+  const r = await certSend(
+    title,
+    content,
+    result,
+    result ? 'cert.deploy.success' : 'cert.deploy.failed',
+    { task_id: deployId, domains },
+  );
+  if (r.allOk && r.sent) await query(`UPDATE ${table('cert_deploy')} SET issend = 1 WHERE id = ?`, [deployId]);
+  else if (!r.allOk) console.warn(`[notice] 证书部署 ${deployId} 通知未全部发送成功，保留待重试`);
+  return r.allOk;
 }
 
 type CheckResultLike = { status: boolean; errmsg: string | null };

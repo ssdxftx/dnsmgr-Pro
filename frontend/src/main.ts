@@ -3,12 +3,14 @@ import { createPinia } from 'pinia';
 import App from './App.vue';
 import router from './router';
 import i18n, { ensureLocale, getInitialLocale } from './i18n';
-import { vReveal } from './directives/reveal';
-import { isAdminUser, requiresAdmin } from './lib/admin';
-import { getUser } from './api';
-import './styles/tokens.css';
-import './styles/responsive.css';
-import './styles/ui-consistency.css';
+import { applyMode, readMode } from './theme-mode';
+import { vRow } from './aurora/a11y';
+/* 只引一层文档级样式。旧 UI 的三份（tokens / responsive / ui-consistency）
+   已在第 75 阶段删除：它们的组件选择器在 v2 里 0 命中，留着只会被打包。 */
+import './styles/base.css';
+
+/* 主题属性必须在挂载前写：首帧就要是对的底色，否则深色用户会看到一闪的浅色 */
+applyMode(readMode());
 
 async function bootstrap() {
   // Mock 数据仅在显式开启时动态加载，避免生产入口携带整份演示数据；
@@ -25,7 +27,11 @@ async function bootstrap() {
   });
 
   const app = createApp(App);
-  app.directive('reveal', vReveal);
+  /* v-row 全局注册，而不是每个页面各自 import。
+     它是「让列表行能被 Tab 到」这种基础能力，25 个文件用到、11 个记得 import——
+     漏掉的页面不报错，只在控制台留一句 Failed to resolve directive: row，
+     然后那一页的列表就静默地只能鼠标点。基础能力不该靠人记得。 */
+  app.directive('row', vRow);
   app.use(createPinia());
   app.use(router);
   app.use(i18n);
@@ -48,13 +54,13 @@ function prefetchRoutes() {
   ) return;
   const run = () => {
     if (document.hidden) return;
-    const admin = isAdminUser(getUser());
-    const prefetchPaths = ['/dashboard', '/domains', '/cdn-domains'];
+    // 只预热 v2 首屏三页（总览 / 风险与待办 / 域名）。
+    // 旧壳层下线后地址全在 /v2 下，这里必须写新路径，否则预取永远命中不到任何路由。
+    const prefetchPaths = ['/v2/overview', '/v2/inbox', '/v2/domains'];
     const candidates = router
       .getRoutes()
       .filter((r) => {
         if (!prefetchPaths.includes(r.path)) return false;
-        if (requiresAdmin(r.path) && !admin) return false;
         const comp: any = (r.components as any)?.default;
         return typeof comp === 'function';
       });

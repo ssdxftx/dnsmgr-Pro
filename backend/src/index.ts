@@ -15,6 +15,16 @@ import { ConfigDecryptError, setSecretKey } from './lib/secret.js';
 import { migrate } from './migrate.js';
 import authRoutes from './routes/auth.js';
 import accountRoutes from './routes/account.js';
+import credentialRoutes from './routes/credentials.js';
+import deployAccountRoutes from './routes/deployAccounts.js';
+import graphRoutes from './routes/graph.js';
+import inboxRoutes from './routes/inbox.js';
+import edgeRoutes from './routes/edge.js';
+import mcpAdminRoutes from './routes/mcpAdmin.js';
+import notifyRoutes from './routes/notify.js';
+import siteSecurityRoutes from './routes/siteSecurity.js';
+import alertRoutes from './routes/alerts.js';
+import taskHealthRoutes from './routes/taskHealth.js';
 import domainRoutes from './routes/domain.js';
 import dashboardRoutes from './routes/dashboard.js';
 import cdnRoutes from './routes/cdn.js';
@@ -25,6 +35,7 @@ import scheduleRoutes from './routes/schedule.js';
 import systemRoutes from './routes/system.js';
 import announcementRoutes from './routes/announcement.js';
 import userRoutes from './routes/user.js';
+import personalRoutes from './routes/personal.js';
 import cloudflareRoutes from './routes/cloudflare.js';
 import cfRulesRoutes from './routes/cfrules.js';
 import expireRoutes from './routes/expire.js';
@@ -35,12 +46,15 @@ import preheatRoutes from './routes/preheat.js';
 import dnsCheckRoutes from './routes/dnscheck.js';
 import qqbotRoutes from './routes/qqbot.js';
 import { startMonitorScheduler } from './lib/monitor/scheduler.js';
+import { archiveToday, pruneOld } from './lib/tasks/dayLog.js';
+import { pruneProbeResults } from './lib/dns/probe.js';
 import { executeAll as runOptimizeAll } from './lib/optimize/optimizeService.js';
 import { executeAll as runScheduleAll } from './lib/schedule/scheduleService.js';
 import { expireNoticeTask } from './lib/expire/expireNoticeService.js';
 import { executePreheatTasks } from './lib/cdn/preheatService.js';
 import { executeCheckTasks } from './lib/dns/checkService.js';
 import { certTaskRun } from './lib/cert/certTaskService.js';
+import { probeDueCredentials, cleanExpiredRollbacks } from './lib/credentials/probeTask.js';
 import { withDistributedLock } from './lib/scheduler/distLock.js';
 import { refreshAllStatCache, getStatCacheIntervalMs, isStatCacheEnabled } from './lib/cdn/statistics/cacheService.js';
 import { applySecurityHeaders, createRateLimit } from './security.js';
@@ -55,6 +69,7 @@ import { ensureDataDirs } from './lib/backup/archive.js';
 import { initMaintenance, isMaintenance, refreshMaintenance } from './lib/backup/maintenance.js';
 import { bindRequestContext, runInRequestContext } from './lib/requestContext.js';
 import { isTokenRevoked } from './lib/auth/revocation.js';
+import { touchSession } from './lib/auth/sessions.js';
 import { refreshGlobalProxyDispatcher } from './lib/proxy.js';
 import { hashApiKey, ipAllowed, parseScopes, scopeAllows } from './lib/apiKeys.js';
 import { beginIdempotent, completeIdempotent } from './lib/idempotency.js';
@@ -63,6 +78,15 @@ import { registerOpenApi } from './lib/openapi.js';
 import apiKeyRoutes from './routes/apiKeys.js';
 import mcpRoutes from './routes/mcp.js';
 import jobRoutes from './routes/jobs.js';
+import retryRoutes from './routes/retries.js';
+import incidentRoutes from './routes/incidents.js';
+import oncallRoutes from './routes/oncall.js';
+import { startRetryScheduler } from './lib/retry/engine.js';
+import { startOncallScheduler } from './lib/oncall/notify.js';
+import siteRuleRoutes from './routes/siteRules.js';
+import approvalRoutes from './routes/approvals.js';
+import ssoRoutes from './routes/sso.js';
+import directoryRoutes from './routes/directory.js';
 import { resetStaleJobs } from './lib/jobs.js';
 import { replayNoticeQueue } from './lib/monitor/msgNotice.js';
 import { yieldToEventLoop } from './lib/util.js';
@@ -516,6 +540,9 @@ function touchApiKey(id: number, now: number): void {
   if (await isTokenRevoked(jti)) {
     return reply.code(401).send({ code: -1, msg: '登录状态已失效，请重新登录' });
   }
+  // 会话的「最后活跃」按 jti 更新（内部 60 秒节流）。不 await：这是一条附带写入，
+  // 失败也只影响安全页上那句「多久没动静」，不该让业务请求多等一次 UPDATE。
+  void touchSession(jti, uid);
   // 保险库会话绑定 jti：下游私有凭证解密通过请求上下文取当前会话密钥
   bindRequestContext({ uid, jti });
   return beginIdempotent(req, reply);
@@ -554,6 +581,16 @@ if (installed) {
   );
   await app.register(authRoutes);
   await app.register(accountRoutes);
+  await app.register(credentialRoutes);
+  await app.register(deployAccountRoutes);
+  await app.register(graphRoutes);
+  await app.register(inboxRoutes);
+  await app.register(edgeRoutes);
+  await app.register(mcpAdminRoutes);
+  await app.register(notifyRoutes);
+  await app.register(siteSecurityRoutes);
+  await app.register(alertRoutes);
+  await app.register(taskHealthRoutes);
   await app.register(domainRoutes);
   await app.register(dashboardRoutes);
   await app.register(cdnRoutes);
@@ -564,6 +601,7 @@ if (installed) {
   await app.register(systemRoutes);
   await app.register(announcementRoutes);
   await app.register(userRoutes);
+  await app.register(personalRoutes);
   await app.register(cloudflareRoutes);
   await app.register(cfRulesRoutes);
   await app.register(expireRoutes);
@@ -579,6 +617,13 @@ if (installed) {
   await app.register(jobRoutes);
   await app.register(eventRoutes);
   await app.register(mcpRoutes);
+  await app.register(retryRoutes);
+  await app.register(incidentRoutes);
+  await app.register(oncallRoutes);
+  await app.register(siteRuleRoutes);
+  await app.register(approvalRoutes);
+  await app.register(ssoRoutes);
+  await app.register(directoryRoutes);
 }
 
 // 静态资源与 SPA 回退（容器内 serve 前端构建产物；本地未构建则不注册）
@@ -726,6 +771,8 @@ try {
     };
 
     startMonitorScheduler();
+    startRetryScheduler();
+    startOncallScheduler();
     console.log('[dnsmgr-backend] 容灾监控调度器已启动');
     setInterval(distributed('optimize', runOptimizeAll, '[optimize] 优选IP调度异常:'), 60 * 1000);
     setInterval(distributed('schedule', runScheduleAll, '[schedule] 定时切换解析异常:'), 60 * 1000);
@@ -743,6 +790,45 @@ try {
     console.log('[dnsmgr-backend] DNS 劫持检测调度器已启动');
     setInterval(distributed('cert', certTaskRun, '[cert] SSL证书续签调度异常:'), 5 * 60 * 1000);
     console.log('[dnsmgr-backend] SSL证书续签调度器已启动');
+
+    // 任务逐日记录：执行器自己会打点，这里做两件补漏的事。
+    // 每 10 分钟补齐一次（部署在子进程里跑、进程重启都会丢打点），
+    // 每天凌晨清掉 120 天前的行——这张表只服务心跳那一栏，历史价值随天数衰减。
+    const runTaskDayArchive = distributed(
+      'taskday',
+      async () => {
+        const added = await archiveToday();
+        if (added) console.log(`[taskday] 从主表补齐 ${added} 条当日执行记录`);
+        const hour = new Date().getHours();
+        if (hour === 4) {
+          const removed = await pruneOld(120);
+          if (removed) console.log(`[taskday] 清理 120 天前记录 ${removed} 条`);
+          // 拨测结果只留 7 天：可用性页看 24 小时，留一周够回答「昨天那会儿好不好」。
+          await pruneProbeResults().catch((e: any) => console.error('[dnsprobe] 清理失败:', e?.message || e));
+        }
+      },
+      '[taskday] 逐日任务记录异常:',
+    );
+    setInterval(runTaskDayArchive, 10 * 60 * 1000);
+    setTimeout(runTaskDayArchive, 60_000);
+    console.log('[dnsmgr-backend] 任务逐日记录已启用');
+
+    // 凭据探测：每 15 分钟挑最多 6 把到期的钥匙探一次（正常 6 小时一轮、失败后退避）。
+    // 「连续失败」这个判断必须由后台产生，不能指望有人在半夜手点。
+    const runCredProbe = distributed(
+      'credprobe',
+      async () => {
+        const r = await probeDueCredentials(6);
+        if (r.checked) {
+          console.log(`[credprobe] 探测 ${r.checked} 把钥匙，失败 ${r.failed}，跳过 ${r.skipped}`);
+        }
+        await cleanExpiredRollbacks();
+      },
+      '[credprobe] 凭据探测异常:',
+    );
+    setInterval(runCredProbe, 15 * 60 * 1000);
+    setTimeout(runCredProbe, 120_000);
+    console.log('[dnsmgr-backend] 凭据探测调度器已启动');
 
     // CDN 数据统计缓存：按服务商数据粒度（近 30 天按天、近 48 小时按小时）定时拉取落库
     const runStatCache = distributed('statcache', async () => {

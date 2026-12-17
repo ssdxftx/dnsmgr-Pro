@@ -2,6 +2,7 @@ import { query, queryOne, table } from '../../db.js';
 import { configGet, configSet } from '../../config.js';
 import { getDnsProvider } from '../dns/factory.js';
 import { fmtDateTime, mapPool } from '../util.js';
+import { recordRun } from '../tasks/dayLog.js';
 
 // 通用线路代码 -> 各 DNS 服务商线路值
 import { fetchWithProxy } from '../http.js';
@@ -189,9 +190,11 @@ export async function executeAll(): Promise<boolean> {
       const result = await executeOne(row);
       await query(`UPDATE ${table('optimizeip')} SET status = 1, errmsg = NULL, updatetime = ? WHERE id = ?`, [fmtDateTime(), row.id]);
       console.log('优选任务' + row.id + '执行成功：' + result);
+      await recordRun('optimize', Number(row.id), 's');
     } catch (e: any) {
       await query(`UPDATE ${table('optimizeip')} SET status = 2, errmsg = ?, updatetime = ? WHERE id = ?`, [e.message || String(e), fmtDateTime(), row.id]);
       console.log('优选任务' + row.id + '执行失败：' + e.message);
+      await recordRun('optimize', Number(row.id), 'f', e.message || String(e));
     }
   });
   // 触发批量上限时保留上次时间，让下一分钟继续处理剩余任务，避免大批量任务等到下个周期。

@@ -1,7 +1,5 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
-import Components from 'unplugin-vue-components/vite';
-import { NaiveUiResolver } from 'unplugin-vue-components/resolvers';
 import pkg from './package.json' with { type: 'json' };
 
 // 开发/预览隧道域名改为显式放行：通配整个 trycloudflare.com 会把任意临时隧道
@@ -15,9 +13,8 @@ const allowedHosts = ['.monkeycode-ai.online', ...extraAllowedHosts];
 export default defineConfig({
   plugins: [
     vue(),
-    // naive-ui 组件按模板实际使用情况自动导入，避免全量 app.component() 注册
-    // 把整套组件库静态拉进入口 chunk。
-    Components({ resolvers: [NaiveUiResolver()], dts: false, dirs: [] }),
+    // 第 77 阶段删掉了 unplugin-vue-components + NaiveUiResolver：
+    // 模板里已经没有任何 naive 组件，自动导入找不到东西可导，只剩构建期开销。
   ],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
@@ -37,8 +34,7 @@ export default defineConfig({
         manualChunks(id: string) {
           // ECharts 已按需注册并独立成懒加载 chunk，首屏不加载；体积阈值见 chunkSizeWarningLimit
           if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/zrender/')) return 'vendor-charts';
-          // naive-ui / vueuc / seemly / css-render 不再强制并入单一 vendor-ui：
-          // 交给 rollup 按引用图自然分块，避免整块组件库被入口静态拉成首屏强依赖。
+          // 只剩 vue 生态要单独成块；UI 组件库已在第 77 阶段整体移除。
           if (
             id.includes('/node_modules/vue/') ||
             id.includes('/node_modules/@vue/') ||

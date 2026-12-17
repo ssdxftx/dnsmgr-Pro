@@ -6,6 +6,20 @@ import { decryptText, encryptText, isSecretKey } from './lib/secret.js';
 
 // 启动时幂等迁移：为多用户注册系统补齐表结构与字段，已存在则跳过。
 export async function migrate(): Promise<void> {
+  // 凭据中心：四张表在旧实例上也要能自动出现（新装实例由 schema-init.sql 建）
+  await ensureCredTables();
+  await ensureDeployAccountTables();
+  await ensureP0Tables();
+  await ensureP1Tables();
+  await ensureP2Tables();
+  await ensureP3Tables();
+  await ensureAlertTables();
+  await ensureTaskDayTable();
+  await ensurePrefTable();
+  await ensureSessionTable();
+  await ensureRecoveryTable();
+  await ensureTrustedDeviceTable();
+  await ensureProbeResultTable();
   await ensureColumn('user', 'email', 'varchar(128) DEFAULT NULL');
   await ensureColumn('user', 'remark', 'varchar(255) DEFAULT NULL');
   await ensureColumn('user', 'lang', "varchar(10) NOT NULL DEFAULT ''");
@@ -144,6 +158,7 @@ export async function migrate(): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
   );
   await ensureColumn('cdn_cache_task', 'owner_uid', "int(11) NOT NULL DEFAULT '0'");
+  await ensureColumn('cdn_cache_task', 'duration_ms', "int(11) NOT NULL DEFAULT '0'");
 
   await query(
     `CREATE TABLE IF NOT EXISTS ${table('cdn_preheat_task')} (
@@ -162,6 +177,7 @@ export async function migrate(): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
   );
   await ensureColumn('cdn_preheat_task', 'op', "varchar(20) NOT NULL DEFAULT 'preheat'");
+  await ensureColumn('cdn_preheat_task', 'last_status', "varchar(12) NOT NULL DEFAULT ''");
 
   await query(
     `CREATE TABLE IF NOT EXISTS ${table('dns_check_task')} (
@@ -975,4 +991,837 @@ async function migrateLegacyEncV1(): Promise<void> {
     console.warn('[migrate] 迁移 config 的 enc:v1 失败（跳过）：' + (e?.message || e));
   }
   if (migrated > 0) console.log(`[migrate] 已将 ${migrated} 条历史 enc:v1 密文迁移为 enc:v2`);
+}
+
+
+/**
+ * 个人偏好表：一个用户一行，存一份 JSON。
+ *
+ * 不拆成 16 个列，是因为偏好一直在增删字段（这半年加过 quietFrom/quietTo），
+ * 每加一个改一次表结构不划算。代价是校验必须自己做——见 lib/prefs/store.ts。
+ */
+async function ensurePrefTable(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('user_pref')} (
+      uid int(11) unsigned NOT NULL,
+      prefs text NOT NULL,
+      updatetime datetime DEFAULT NULL,
+      PRIMARY KEY (uid)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+/**
+ * 多出口拨测结果表。
+ *
+ * 一轮拨测写三行（三个递归解析器各一行）。按 created_at 分组还原「轮」，
+ * 所以同一轮必须共用同一个时间戳——写入时在 recordProbe() 里取一次。
+ * 不存期望值以外的配置：期望值会随记录修改而变，历史行要保留当时的判断依据。
+ */
+async function ensureProbeResultTable(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('dns_probe_result')} (
+      id int(11) unsigned NOT NULL AUTO_INCREMENT,
+      task_id int(11) unsigned NOT NULL,
+      line varchar(16) NOT NULL,
+      rtype varchar(12) NOT NULL DEFAULT '',
+      expect varchar(255) NOT NULL DEFAULT '',
+      status varchar(12) NOT NULL,
+      value varchar(255) NOT NULL DEFAULT '',
+      ms int(11) NOT NULL DEFAULT 0,
+      created_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_task (task_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+/**
+ * 可信设备表。
+ *
+ * 一行 = 一张「30 天内免动态码」的信任票。存 sha256，不存令牌本体：
+ * 这行记录本身就是一张能绕过二次验证的长期门票。
+ * 与 UA 的「族」弱绑定在应用层判断（换系统/浏览器即失效，版本升级不算换设备）。
+ */
+async function ensureTrustedDeviceTable(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('trusted_device')} (
+      id int(11) unsigned NOT NULL AUTO_INCREMENT,
+      uid int(11) unsigned NOT NULL,
+      token_hash char(64) NOT NULL,
+      ua varchar(255) NOT NULL DEFAULT '',
+      ip varchar(64) NOT NULL DEFAULT '',
+      created_at datetime DEFAULT NULL,
+      last_used_at datetime DEFAULT NULL,
+      expires_at datetime DEFAULT NULL,
+      revoked_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uk_token (token_hash),
+      KEY idx_uid (uid)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+/**
+ * 恢复码表。
+ *
+ * 只存 sha256（掺 uid），不存明文——这 10 行是要发给用户的凭据，
+ * 库里的那份不该是能直接抄走登录的东西。
+ * 重新生成时先删后插，中途失败的结果是「没有码」而不是「旧码还在，用户以为换了新的」。
+ */
+async function ensureRecoveryTable(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('recovery_code')} (
+      id int(11) unsigned NOT NULL AUTO_INCREMENT,
+      uid int(11) unsigned NOT NULL,
+      code_hash char(64) NOT NULL,
+      used_at datetime DEFAULT NULL,
+      created_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_uid (uid),
+      KEY idx_hash (code_hash)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+/**
+ * 登录会话表。
+ *
+ * 存的是「签发过哪些会话」，不是「谁现在在线」——退出登录、改密、被管理员
+ * 撤销都会在这里留一行带原因的记录，所以它同时是一份可追溯的登录设备清单。
+ * 只存 jti，不存令牌本体：库被拖走也无法据此伪造会话。
+ *
+ * 注意 translateSql 要求语句以 CREATE TABLE 开头，这里不能夹注释行。
+ */
+async function ensureSessionTable(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('user_session')} (
+      id int(11) unsigned NOT NULL AUTO_INCREMENT,
+      sid varchar(64) NOT NULL,
+      uid int(11) unsigned NOT NULL,
+      ip varchar(64) NOT NULL DEFAULT '',
+      ua varchar(255) NOT NULL DEFAULT '',
+      created_at datetime DEFAULT NULL,
+      last_at datetime DEFAULT NULL,
+      expire_at datetime DEFAULT NULL,
+      revoked_at datetime DEFAULT NULL,
+      revoke_by varchar(16) NOT NULL DEFAULT '',
+      PRIMARY KEY (id),
+      UNIQUE KEY uk_sid (sid),
+      KEY idx_uid (uid),
+      KEY idx_expire (expire_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+/**
+ * 任务逐日执行记录表。
+ *
+ * 五类任务在主表里只留「最后一次执行时间」，心跳的 7 格因此只有今天是真的。
+ * 这张表按 (kind, task_id, day) 记当天跑成什么样，心跳才有历史可读。
+ *
+ * 复合主键而不是自增 id：upsert 靠它，两套引擎都不用额外索引。
+ * 注意 translateSql 要求语句以 CREATE TABLE 开头，这里不能夹注释行。
+ */
+async function ensureTaskDayTable(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('task_day')} (
+      kind varchar(16) NOT NULL,
+      task_id int(11) unsigned NOT NULL,
+      day char(10) NOT NULL,
+      state char(1) NOT NULL DEFAULT 's',
+      runs int(11) NOT NULL DEFAULT 1,
+      last_at datetime DEFAULT NULL,
+      note varchar(255) NOT NULL DEFAULT '',
+      updatetime datetime DEFAULT NULL,
+      PRIMARY KEY (kind, task_id, day),
+      KEY idx_day (day)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+/**
+ * 告警状态表：**只存人对告警做过什么**（认领 / 静默 / 关闭 / 误报），不存告警本身。
+ * 告警是从监控任务、到期时间、探测结果现算的——存一份副本，第二天必然与源头走偏，
+ * 出现「库里有一条、页面上没有」这种最难查的不一致。
+ */
+async function ensureAlertTables(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('alert_state')} (
+      alert_id int(11) unsigned NOT NULL,
+      fp varchar(120) NOT NULL DEFAULT '',
+      state varchar(16) NOT NULL DEFAULT 'acked',
+      ack_by varchar(64) DEFAULT NULL,
+      ack_at datetime DEFAULT NULL,
+      silence_until datetime DEFAULT NULL,
+      silence_min int(11) NOT NULL DEFAULT 0,
+      reason varchar(255) DEFAULT NULL,
+      note varchar(500) DEFAULT NULL,
+      title varchar(255) NOT NULL DEFAULT '',
+      sev varchar(8) NOT NULL DEFAULT 'minor',
+      target_kind varchar(16) NOT NULL DEFAULT '',
+      target_name varchar(128) NOT NULL DEFAULT '',
+      by_uid int(11) unsigned NOT NULL DEFAULT 0,
+      updatetime datetime DEFAULT NULL,
+      PRIMARY KEY (alert_id),
+      KEY idx_state (state),
+      KEY idx_fp (fp)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+/**
+ * 凭据中心四张表。用 CREATE TABLE IF NOT EXISTS，重复执行无副作用；
+ * SQLite 由 translateSql 负责把 MySQL 语法转过去。
+ */
+async function ensureP0Tables(): Promise<void> {
+  // 用户邀请：链接里只放一次性 token，库里只存 sha256 哈希；过期或已用即失效
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('user_invite')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      email varchar(128) NOT NULL,
+      role varchar(16) NOT NULL DEFAULT 'viewer',
+      token_hash varchar(64) NOT NULL,
+      status tinyint(1) NOT NULL DEFAULT 0,
+      expires_at datetime DEFAULT NULL,
+      invited_by int(11) unsigned NOT NULL DEFAULT 0,
+      accepted_uid int(11) unsigned NOT NULL DEFAULT 0,
+      created_at datetime DEFAULT NULL,
+      accepted_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_token (token_hash),
+      KEY idx_email (email)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  // 风险与待办：忽略/延后只记个人视图状态，不改底层告警与证书
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('inbox_state')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      uid int(11) unsigned NOT NULL,
+      signal_key varchar(160) NOT NULL,
+      state varchar(8) NOT NULL DEFAULT 'ignored',
+      snooze_until datetime DEFAULT NULL,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_uid_signal (uid, signal_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+async function ensureP1Tables(): Promise<void> {
+  // 通知路由：事件 → 渠道开关。缺省行视为允许，保持升级前「所有已启用渠道都收」的行为。
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('notify_route')} (
+      event varchar(64) NOT NULL,
+      channel varchar(24) NOT NULL,
+      enabled tinyint(1) NOT NULL DEFAULT 1,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (event, channel)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  // 夜间静默：单行配置（id=1），发送前实时读
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('notify_silence')} (
+      id int(11) NOT NULL,
+      enabled tinyint(1) NOT NULL DEFAULT 0,
+      from_time varchar(5) NOT NULL DEFAULT '23:00',
+      to_time varchar(5) NOT NULL DEFAULT '08:00',
+      only_error tinyint(1) NOT NULL DEFAULT 1,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  // 站点级安全配置：当前所有厂商均只支持账号级，表先建好但写入前必须过能力表
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('site_security')} (
+      site_key varchar(128) NOT NULL,
+      waf_mode varchar(12) NOT NULL DEFAULT 'off',
+      rules_json text,
+      updated_by int(11) unsigned NOT NULL DEFAULT '0',
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (site_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+/**
+ * P2 新表：失败重试（策略 + 重试上下文）、事故复盘（事故 + 改进项 + 人工事件）、值班（班表 + 升级链 + 静默 + 告警通知记录）。
+ * 运行时队列不另造：重试执行仍走 async_job，retry_task 只记录「这条失败重试了几次、下次何时」。
+ */
+async function ensureP2Tables(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('retry_policy')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      name varchar(80) NOT NULL DEFAULT '',
+      note varchar(255) NOT NULL DEFAULT '',
+      enabled tinyint(1) NOT NULL DEFAULT 1,
+      classes_json varchar(255) NOT NULL DEFAULT '[]',
+      kinds_json varchar(255) NOT NULL DEFAULT '[]',
+      max_attempts int(11) NOT NULL DEFAULT 0,
+      mode varchar(8) NOT NULL DEFAULT 'fixed',
+      base_sec int(11) NOT NULL DEFAULT 0,
+      factor float NOT NULL DEFAULT 1,
+      cap_sec int(11) NOT NULL DEFAULT 0,
+      jitter int(11) NOT NULL DEFAULT 0,
+      on_exhaust varchar(12) NOT NULL DEFAULT 'notify',
+      fallback varchar(120) NOT NULL DEFAULT '',
+      window_min int(11) NOT NULL DEFAULT 0,
+      updated_by int(11) unsigned NOT NULL DEFAULT 0,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('retry_task')} (
+      id bigint unsigned NOT NULL auto_increment,
+      uid int(11) unsigned NOT NULL DEFAULT 0,
+      source_job_id bigint unsigned NOT NULL DEFAULT 0,
+      job_id bigint unsigned NOT NULL DEFAULT 0,
+      task_type varchar(48) NOT NULL DEFAULT '',
+      job_detail text,
+      title varchar(160) NOT NULL DEFAULT '',
+      target varchar(255) NOT NULL DEFAULT '',
+      cls varchar(16) NOT NULL DEFAULT 'unknown',
+      error varchar(500) NOT NULL DEFAULT '',
+      policy_id int(11) NOT NULL DEFAULT 0,
+      attempt int(11) NOT NULL DEFAULT 0,
+      max_attempts int(11) NOT NULL DEFAULT 0,
+      next_at datetime DEFAULT NULL,
+      status varchar(12) NOT NULL DEFAULT 'waiting',
+      first_failed_at datetime DEFAULT NULL,
+      finished_at datetime DEFAULT NULL,
+      created_at datetime DEFAULT NULL,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_source_job (source_job_id),
+      KEY idx_status_next (status, next_at),
+      KEY idx_uid_time (uid, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('incident')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      code varchar(24) NOT NULL DEFAULT '',
+      title varchar(160) NOT NULL DEFAULT '',
+      sev varchar(8) NOT NULL DEFAULT 'sev2',
+      state varchar(12) NOT NULL DEFAULT 'ongoing',
+      summary text,
+      root_cause text,
+      good_json text,
+      bad_json text,
+      owner_uid int(11) unsigned NOT NULL DEFAULT 0,
+      owner_name varchar(64) NOT NULL DEFAULT '',
+      alert_ids_json varchar(500) NOT NULL DEFAULT '[]',
+      related_json varchar(255) NOT NULL DEFAULT '[]',
+      announced tinyint(1) NOT NULL DEFAULT 0,
+      start_at datetime DEFAULT NULL,
+      end_at datetime DEFAULT NULL,
+      created_by int(11) unsigned NOT NULL DEFAULT 0,
+      created_at datetime DEFAULT NULL,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_state (state),
+      KEY idx_start (start_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('incident_action')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      incident_id int(11) unsigned NOT NULL DEFAULT 0,
+      text varchar(255) NOT NULL DEFAULT '',
+      owner varchar(64) NOT NULL DEFAULT '',
+      due_date varchar(10) NOT NULL DEFAULT '',
+      state varchar(12) NOT NULL DEFAULT 'todo',
+      note varchar(255) NOT NULL DEFAULT '',
+      created_by int(11) unsigned NOT NULL DEFAULT 0,
+      created_at datetime DEFAULT NULL,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_incident (incident_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('incident_event')} (
+      id bigint unsigned NOT NULL auto_increment,
+      incident_id int(11) unsigned NOT NULL DEFAULT 0,
+      kind varchar(16) NOT NULL DEFAULT 'note',
+      text varchar(500) NOT NULL DEFAULT '',
+      actor varchar(64) NOT NULL DEFAULT '',
+      ref_label varchar(64) NOT NULL DEFAULT '',
+      ref_to varchar(160) NOT NULL DEFAULT '',
+      at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_incident (incident_id, at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('oncall_shift')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      shift_date varchar(10) NOT NULL,
+      role varchar(12) NOT NULL,
+      uid int(11) unsigned NOT NULL DEFAULT 0,
+      username varchar(64) NOT NULL DEFAULT '',
+      swapped tinyint(1) NOT NULL DEFAULT 0,
+      cover_for varchar(64) NOT NULL DEFAULT '',
+      note varchar(255) NOT NULL DEFAULT '',
+      updated_by int(11) unsigned NOT NULL DEFAULT 0,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_date_role (shift_date, role)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('oncall_escalation')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      level int(11) NOT NULL DEFAULT 1,
+      after_min int(11) NOT NULL DEFAULT 5,
+      who varchar(120) NOT NULL DEFAULT '',
+      how varchar(80) NOT NULL DEFAULT '',
+      note varchar(255) NOT NULL DEFAULT '',
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_level (level)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('oncall_silence')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      target varchar(160) NOT NULL DEFAULT '',
+      until_at datetime DEFAULT NULL,
+      duration_min int(11) NOT NULL DEFAULT 0,
+      reason varchar(255) NOT NULL DEFAULT '',
+      by_name varchar(64) NOT NULL DEFAULT '',
+      by_uid int(11) unsigned NOT NULL DEFAULT 0,
+      extended int(11) NOT NULL DEFAULT 0,
+      created_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_until (until_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('oncall_alert_notify')} (
+      id bigint unsigned NOT NULL auto_increment,
+      alert_id int(11) unsigned NOT NULL DEFAULT 0,
+      fp varchar(120) NOT NULL DEFAULT '',
+      title varchar(255) NOT NULL DEFAULT '',
+      uid int(11) unsigned NOT NULL DEFAULT 0,
+      username varchar(64) NOT NULL DEFAULT '',
+      status tinyint(1) NOT NULL DEFAULT 1,
+      message varchar(500) NOT NULL DEFAULT '',
+      created_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_alert (alert_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('oncall_nag')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      alert_id int(11) unsigned NOT NULL DEFAULT 0,
+      nags int(11) NOT NULL DEFAULT 0,
+      escalated_to varchar(64) NOT NULL DEFAULT '',
+      escalated_at datetime DEFAULT NULL,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_alert (alert_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+
+  // 默认策略：只在新库（策略表为空）时写入，之后由管理员在页面上改
+  const policyCount = Number((await query<any>(`SELECT COUNT(*) AS c FROM ${table('retry_policy')}`))[0]?.c || 0);
+  if (!policyCount) {
+    const seeds: Array<[string, string, string[], number, string, number, number, number, number, string, number]> = [
+      ['瞬时故障自动重试', '连接超时、5xx、连接被重置——和参数无关，重来一次往往就好。', ['transient', 'unreachable'], 3, 'exp', 5, 6, 300, 20, 'notify', 10],
+      ['限流退避', '对方说慢一点的时候要照做，没有 Retry-After 就固定 60 秒，最多 2 次。', ['rate-limit'], 2, 'fixed', 60, 1, 120, 10, 'pause', 10],
+      ['等上游就绪', 'DNS 生效、证书签发要几分钟，秒级重试没有意义。', ['not-ready'], 3, 'linear', 300, 1, 1800, 0, 'notify', 60],
+      ['认证与配置：不重试', '同样的密钥、同样的参数，跑一百次也是同一个结果。', ['auth', 'config'], 0, 'fixed', 0, 1, 0, 0, 'notify', 0],
+    ];
+    for (const [name, note, classes, max, mode, base, factor, cap, jitter, exhaust, win] of seeds) {
+      await query(
+        `INSERT INTO ${table('retry_policy')}
+          (name, note, enabled, classes_json, kinds_json, max_attempts, mode, base_sec, factor, cap_sec, jitter, on_exhaust, fallback, window_min, updated_by, updated_at)
+         VALUES (?, ?, 1, ?, '[]', ?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?)`,
+        [name, note, JSON.stringify(classes), max, mode, base, factor, cap, jitter, exhaust, win, new Date().toISOString().slice(0, 19).replace('T', ' ')],
+      );
+    }
+  }
+  // 默认升级链：同样只在空表时写入
+  const escCount = Number((await query<any>(`SELECT COUNT(*) AS c FROM ${table('oncall_escalation')}`))[0]?.c || 0);
+  if (!escCount) {
+    const rows: Array<[number, number, string, string, string]> = [
+      [1, 5, '一线 → 二线', '系统内通知', '5 分钟没认领，直接找二线'],
+      [2, 15, '二线 → 负责人', '系统内通知', '二线也没接，升级到负责人'],
+      [3, 30, '负责人 → 全员', '系统内通知', '同时记录升级事件，留待复盘'],
+    ];
+    for (const [level, after, who, how, note] of rows) {
+      await query(
+        `INSERT INTO ${table('oncall_escalation')} (level, after_min, who, how, note, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        [level, after, who, how, note, new Date().toISOString().slice(0, 19).replace('T', ' ')],
+      );
+    }
+  }
+}
+
+async function ensureP3Tables(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('site_rule')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      name varchar(80) NOT NULL DEFAULT '',
+      group_name varchar(16) NOT NULL DEFAULT 'security',
+      priority int(11) NOT NULL DEFAULT 50,
+      enabled tinyint(1) NOT NULL DEFAULT 1,
+      conditions_json text,
+      action_type varchar(24) NOT NULL DEFAULT '',
+      action_value varchar(120) NOT NULL DEFAULT '',
+      scope varchar(8) NOT NULL DEFAULT 'all',
+      site_ids_json text,
+      note varchar(255) NOT NULL DEFAULT '',
+      updated_by int(11) unsigned NOT NULL DEFAULT 0,
+      updated_by_name varchar(64) NOT NULL DEFAULT '',
+      created_at datetime DEFAULT NULL,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('site_rule_apply')} (
+      id bigint unsigned NOT NULL auto_increment,
+      rule_id int(11) NOT NULL DEFAULT 0,
+      site_id varchar(120) NOT NULL DEFAULT '',
+      provider varchar(32) NOT NULL DEFAULT '',
+      status varchar(12) NOT NULL DEFAULT 'failed',
+      remote_rule_id varchar(120) NOT NULL DEFAULT '',
+      request_json text,
+      error varchar(500) NOT NULL DEFAULT '',
+      applied_by int(11) unsigned NOT NULL DEFAULT 0,
+      applied_at datetime DEFAULT NULL,
+      duration_ms int(11) NOT NULL DEFAULT 0,
+      PRIMARY KEY (id),
+      KEY idx_rule_site (rule_id, site_id),
+      KEY idx_site (site_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('approval_rule')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      name varchar(80) NOT NULL DEFAULT '',
+      note varchar(255) NOT NULL DEFAULT '',
+      kinds_json varchar(255) NOT NULL DEFAULT '[]',
+      min_score int(11) NOT NULL DEFAULT 0,
+      priority int(11) NOT NULL DEFAULT 0,
+      need int(11) NOT NULL DEFAULT 0,
+      roles_json varchar(120) NOT NULL DEFAULT '[]',
+      exclude_requester tinyint(1) NOT NULL DEFAULT 1,
+      window_min int(11) NOT NULL DEFAULT 30,
+      ttl_hours int(11) NOT NULL DEFAULT 48,
+      enabled tinyint(1) NOT NULL DEFAULT 1,
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('approval_request')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      no varchar(32) NOT NULL DEFAULT '',
+      title varchar(160) NOT NULL DEFAULT '',
+      reason text,
+      requester_uid int(11) unsigned NOT NULL DEFAULT 0,
+      requester_name varchar(64) NOT NULL DEFAULT '',
+      kind varchar(16) NOT NULL DEFAULT '',
+      action varchar(16) NOT NULL DEFAULT '',
+      target varchar(255) NOT NULL DEFAULT '',
+      payload_json text,
+      diff_json text,
+      scope_json text,
+      risk_json text,
+      state varchar(12) NOT NULL DEFAULT 'pending',
+      need_count int(11) NOT NULL DEFAULT 0,
+      need_roles_json varchar(120) NOT NULL DEFAULT '[]',
+      exclude_requester tinyint(1) NOT NULL DEFAULT 1,
+      ttl_hours int(11) NOT NULL DEFAULT 48,
+      window_min int(11) NOT NULL DEFAULT 30,
+      rule_id int(11) NOT NULL DEFAULT 0,
+      approvers_json text,
+      created_at datetime DEFAULT NULL,
+      expire_at datetime DEFAULT NULL,
+      approved_at datetime DEFAULT NULL,
+      window_until datetime DEFAULT NULL,
+      executed_at datetime DEFAULT NULL,
+      execution_json text,
+      rejected_at datetime DEFAULT NULL,
+      withdrawn_at datetime DEFAULT NULL,
+      urgent tinyint(1) NOT NULL DEFAULT 0,
+      review_due_at datetime DEFAULT NULL,
+      review_done tinyint(1) NOT NULL DEFAULT 0,
+      review_note varchar(255) NOT NULL DEFAULT '',
+      review_by varchar(64) NOT NULL DEFAULT '',
+      updated_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_no (no),
+      KEY idx_state (state),
+      KEY idx_requester (requester_uid)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('approval_decision')} (
+      id bigint unsigned NOT NULL auto_increment,
+      request_id int(11) NOT NULL DEFAULT 0,
+      at datetime DEFAULT NULL,
+      who varchar(64) NOT NULL DEFAULT '',
+      act varchar(24) NOT NULL DEFAULT '',
+      note varchar(255) NOT NULL DEFAULT '',
+      cost_min int(11) NOT NULL DEFAULT 0,
+      PRIMARY KEY (id),
+      KEY idx_request (request_id),
+      KEY idx_at (at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('sso_provider')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      protocol varchar(12) NOT NULL DEFAULT 'oidc',
+      enabled tinyint(1) NOT NULL DEFAULT 0,
+      issuer varchar(255) NOT NULL DEFAULT '',
+      client_id varchar(160) NOT NULL DEFAULT '',
+      client_secret_enc text,
+      scopes varchar(255) NOT NULL DEFAULT 'openid profile email',
+      mapping_json text,
+      rules_json text,
+      policy_json text,
+      created_at datetime DEFAULT NULL,
+      updated_at datetime DEFAULT NULL,
+      enabled_at datetime DEFAULT NULL,
+      last_test_at datetime DEFAULT NULL,
+      last_test_ok tinyint(1) NOT NULL DEFAULT 0,
+      last_error varchar(500) NOT NULL DEFAULT '',
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('user_identity')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      uid int(11) unsigned NOT NULL DEFAULT 0,
+      provider_id int(11) NOT NULL DEFAULT 0,
+      subject varchar(255) NOT NULL DEFAULT '',
+      username varchar(64) NOT NULL DEFAULT '',
+      email varchar(128) NOT NULL DEFAULT '',
+      created_at datetime DEFAULT NULL,
+      last_login_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_provider_subject (provider_id, subject),
+      UNIQUE KEY uniq_provider_uid (provider_id, uid)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('sso_auth_state')} (
+      id bigint unsigned NOT NULL auto_increment,
+      state_hash varchar(64) NOT NULL DEFAULT '',
+      nonce varchar(120) NOT NULL DEFAULT '',
+      verifier_enc text,
+      redirect_uri varchar(255) NOT NULL DEFAULT '',
+      created_at datetime DEFAULT NULL,
+      expires_at datetime DEFAULT NULL,
+      used tinyint(1) NOT NULL DEFAULT 0,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_state (state_hash)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('sso_ticket')} (
+      id bigint unsigned NOT NULL auto_increment,
+      ticket_hash varchar(64) NOT NULL DEFAULT '',
+      uid int(11) unsigned NOT NULL DEFAULT 0,
+      created_at datetime DEFAULT NULL,
+      expires_at datetime DEFAULT NULL,
+      used tinyint(1) NOT NULL DEFAULT 0,
+      PRIMARY KEY (id),
+      UNIQUE KEY uniq_ticket (ticket_hash)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('directory_source')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      name varchar(80) NOT NULL DEFAULT '',
+      kind varchar(12) NOT NULL DEFAULT 'scim',
+      base_url varchar(255) NOT NULL DEFAULT '',
+      token_enc text,
+      enabled tinyint(1) NOT NULL DEFAULT 0,
+      group_map_json text,
+      default_role varchar(12) NOT NULL DEFAULT 'viewer',
+      created_at datetime DEFAULT NULL,
+      updated_at datetime DEFAULT NULL,
+      last_sync_at datetime DEFAULT NULL,
+      last_result varchar(12) NOT NULL DEFAULT '',
+      last_error varchar(500) NOT NULL DEFAULT '',
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('directory_run')} (
+      id bigint unsigned NOT NULL auto_increment,
+      at datetime DEFAULT NULL,
+      trigger_type varchar(12) NOT NULL DEFAULT 'manual',
+      result varchar(12) NOT NULL DEFAULT 'ok',
+      added int(11) NOT NULL DEFAULT 0,
+      disabled int(11) NOT NULL DEFAULT 0,
+      skipped int(11) NOT NULL DEFAULT 0,
+      ms int(11) NOT NULL DEFAULT 0,
+      note varchar(500) NOT NULL DEFAULT '',
+      detail_json text,
+      PRIMARY KEY (id),
+      KEY idx_at (at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+async function ensureDeployAccountTables(): Promise<void> {
+  // 部署账户的启停、到期日、验证结果与轮换历史：凭据本身仍在 cert_account 里，
+  // 这里只存「怎么管这套凭据」。没有登记行的老账户按默认启用处理。
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('deploy_account_meta')} (
+      acc_id int(11) unsigned NOT NULL,
+      status tinyint(1) NOT NULL DEFAULT 1,
+      expire_at varchar(10) NOT NULL DEFAULT '',
+      verified_at datetime DEFAULT NULL,
+      verify_ok tinyint(1) NOT NULL DEFAULT 0,
+      rotate_at datetime DEFAULT NULL,
+      steps_json text,
+      owner varchar(64) NOT NULL DEFAULT '',
+      updatetime datetime DEFAULT NULL,
+      PRIMARY KEY (acc_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('deploy_account_log')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      acc_id int(11) unsigned NOT NULL DEFAULT 0,
+      title varchar(128) NOT NULL DEFAULT '',
+      detail varchar(255) NOT NULL DEFAULT '',
+      tone varchar(16) NOT NULL DEFAULT 'neutral',
+      by_name varchar(64) NOT NULL DEFAULT '',
+      addtime datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_acc (acc_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('deploy_account_history')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      acc_id int(11) unsigned NOT NULL,
+      note varchar(255) NOT NULL DEFAULT '',
+      tail varchar(16) NOT NULL DEFAULT '',
+      by_name varchar(64) NOT NULL DEFAULT '',
+      addtime datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_acc (acc_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+}
+
+async function ensureCredTables(): Promise<void> {
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('cred_meta')} (
+      cred_key varchar(24) NOT NULL,
+      cycle_days int(11) NOT NULL DEFAULT 0,
+      owner varchar(64) NOT NULL DEFAULT '',
+      scope varchar(16) NOT NULL DEFAULT 'full',
+      rotated_at varchar(10) DEFAULT NULL,
+      exempt varchar(200) NOT NULL DEFAULT '',
+      disabled tinyint(1) NOT NULL DEFAULT 0,
+      note varchar(255) NOT NULL DEFAULT '',
+      updatetime datetime DEFAULT NULL,
+      PRIMARY KEY (cred_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('cred_probe')} (
+      cred_key varchar(24) NOT NULL,
+      ok tinyint(1) NOT NULL DEFAULT 0,
+      error_type varchar(16) NOT NULL DEFAULT '',
+      error_code varchar(64) NOT NULL DEFAULT '',
+      error_text varchar(300) NOT NULL DEFAULT '',
+      cost_ms int(11) NOT NULL DEFAULT 0,
+      fails int(11) NOT NULL DEFAULT 0,
+      checked_at datetime DEFAULT NULL,
+      PRIMARY KEY (cred_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('cred_rotation')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      cred_key varchar(24) NOT NULL,
+      old_tail varchar(16) DEFAULT NULL,
+      new_tail varchar(16) DEFAULT NULL,
+      ok tinyint(1) NOT NULL DEFAULT 1,
+      note varchar(255) NOT NULL DEFAULT '',
+      by_uid int(11) unsigned NOT NULL DEFAULT 0,
+      by_name varchar(64) NOT NULL DEFAULT '',
+      addtime datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_cred (cred_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('cred_plan')} (
+      cred_key varchar(24) NOT NULL,
+      plan_date varchar(10) DEFAULT NULL,
+      run_window varchar(12) NOT NULL DEFAULT 'low',
+      switch_mode varchar(12) NOT NULL DEFAULT 'pair',
+      review tinyint(1) NOT NULL DEFAULT 0,
+      by_uid int(11) unsigned NOT NULL DEFAULT 0,
+      updatetime datetime DEFAULT NULL,
+      PRIMARY KEY (cred_key),
+      KEY idx_date (plan_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  // 探测历史：工作台要看到「最近几次是不是都失败」，只有最新一行看不出趋势
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('cred_probe_log')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      cred_key varchar(24) NOT NULL,
+      ok tinyint(1) NOT NULL DEFAULT 0,
+      error_type varchar(16) NOT NULL DEFAULT '',
+      cost_ms int(11) NOT NULL DEFAULT 0,
+      checked_at datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_cred_time (cred_key, id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  // 回滚备份：旧密钥密文原样留 7 天。过了窗口就删——
+  // 留一把已经不该用的钥匙，本身就是风险。
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('cred_rollback')} (
+      cred_key varchar(24) NOT NULL,
+      config_enc mediumtext,
+      old_tail varchar(16) DEFAULT NULL,
+      new_tail varchar(16) DEFAULT NULL,
+      expire_at datetime DEFAULT NULL,
+      by_uid int(11) unsigned NOT NULL DEFAULT 0,
+      addtime datetime DEFAULT NULL,
+      PRIMARY KEY (cred_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
+  // 应急吊销：本机凭据清除 + 账户停用后落一条记录，确认厂商侧禁用后归档
+  await query(
+    `CREATE TABLE IF NOT EXISTS ${table('cred_revoke')} (
+      id int(11) unsigned NOT NULL auto_increment,
+      cred_key varchar(32) NOT NULL,
+      key_name varchar(255) NOT NULL DEFAULT '',
+      method varchar(16) NOT NULL DEFAULT 'audit',
+      state varchar(8) NOT NULL DEFAULT 'open',
+      latency_sec int(11) NOT NULL DEFAULT 0,
+      impact int(11) NOT NULL DEFAULT 0,
+      ok tinyint(1) NOT NULL DEFAULT 0,
+      confirmed tinyint(1) NOT NULL DEFAULT 0,
+      note varchar(255) NOT NULL DEFAULT '',
+      verify_json text,
+      after_json text,
+      by_uid int(11) unsigned NOT NULL DEFAULT 0,
+      by_name varchar(64) NOT NULL DEFAULT '',
+      addtime datetime DEFAULT NULL,
+      closetime datetime DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_state (state),
+      KEY idx_key (cred_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  );
 }

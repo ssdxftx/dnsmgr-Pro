@@ -3,6 +3,7 @@ import { getCdnProvider } from './factory.js';
 import { calcDailyNextRun, fmtDateTime, mapPool } from '../util.js';
 
 import { loadAccountConfig } from '../accounts/taskConfig.js';
+import { recordRun } from '../tasks/dayLog.js';
 
 function domainFromUrl(url: string): string {
   try {
@@ -184,11 +185,22 @@ export async function executePreheatTasks(): Promise<number> {
     const urls = loadUrls(t.urls);
     if (urls.length) {
       try {
-        if (t.op === 'purge') await purgeUrls(urls, Number(t.owner_uid) || 0);
-        else await preheatUrls(urls, Number(t.owner_uid) || 0);
+        const r =
+          t.op === 'purge'
+            ? await purgeUrls(urls, Number(t.owner_uid) || 0)
+            : await preheatUrls(urls, Number(t.owner_uid) || 0);
+        const lastStatus = r.success > 0 && r.failed > 0 ? 'partial' : r.success > 0 ? 'done' : 'failed';
+        await query(`UPDATE ${table('cdn_preheat_task')} SET last_status = ? WHERE id = ?`, [lastStatus, Number(t.id)]);
+        await recordRun('preheat', Number(t.id), r.success > 0 ? 's' : 'f');
       } catch (e: any) {
         console.error('[preheat] 自动任务执行异常:', e?.message);
+        await query(`UPDATE ${table('cdn_preheat_task')} SET last_status = 'failed' WHERE id = ?`, [Number(t.id)]);
+        await recordRun('preheat', Number(t.id), 'f', e?.message || String(e));
       }
+    } else {
+      /* 没填 URL 的任务照样算跑过：它确实被调度了，只是没活干。
+         记成失败会让「今天失败 3 个」变成噪音，运维得逐个点开才发现是空表单。 */
+      await recordRun('preheat', Number(t.id), 's', '0 个 URL');
     }
     run++;
   });

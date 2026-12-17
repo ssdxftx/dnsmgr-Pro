@@ -25,3 +25,8 @@ export function setAuthUserCache(uid: number, user: any): void {
 export function invalidateAuthUser(uid: number): void {
   cache.delete(Number(uid));
 }
+
+/** 整站恢复会自增所有用户的 token_version：必须一次清空缓存，避免旧令牌在缓存窗口内继续可用 */
+export function invalidateAllAuthUsers(): void {
+  cache.clear();
+}

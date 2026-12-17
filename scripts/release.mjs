@@ -74,8 +74,16 @@ runCheck('后端类型检查', 'npx', ['tsc', '--noEmit'], 'backend');
 runCheck('MCP 自检', 'npm', ['run', 'check:mcp', '--silent'], 'backend');
 runCheck('审计覆盖检查', 'npm', ['run', 'check:audit', '--silent'], 'backend');
 runCheck('备份自检', 'npm', ['run', 'check:backup', '--silent'], 'backend');
+runCheck('P0 接口自检', 'npm', ['run', 'check:p0-api', '--silent'], 'backend');
+runCheck('P1 接口自检', 'npm', ['run', 'check:p1-api', '--silent'], 'backend');
+runCheck('P2 接口自检', 'npm', ['run', 'check:p2-api', '--silent'], 'backend');
+runCheck('P3 接口自检', 'npm', ['run', 'check:p3-api', '--silent'], 'backend');
+runCheck('前端类型检查', 'npx', ['vue-tsc', '--noEmit'], 'frontend');
 runCheck('前端 i18n 检查', 'npm', ['run', 'check:i18n', '--silent'], 'frontend');
-runCheck('前端格式检查', 'npm', ['run', 'check:format', '--silent'], 'frontend');
+runCheck('前端静态 UI 检查', 'npm', ['run', 'check:ui', '--silent'], 'frontend');
+runCheck('前端外壳一致性检查', 'npm', ['run', 'check:shell', '--silent'], 'frontend');
+runCheck('前端接口契约检查', 'npm', ['run', 'check:api', '--silent'], 'frontend');
+runCheck('前端逻辑断言', 'npm', ['run', 'test:logic', '--silent'], 'frontend');
 runCheck('前端构建', 'npm', ['run', 'build', '--silent'], 'frontend');
 
 for (const rel of VERSION_FILES) {

@@ -28,6 +28,8 @@ export interface McpContext {
   level: number;
   mode: 'api_key' | 'legacy';
   scopes: string[];
+  /** 只读模式（系统设置 mcp_readonly）：写动作不暴露、调用被拒 */
+  readonly?: boolean;
   apiKey?: string;
   apiKeyId: number;
   apiKeyName: string;

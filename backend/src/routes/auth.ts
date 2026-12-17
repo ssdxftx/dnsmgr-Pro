@@ -1,18 +1,52 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import type { FastifyInstance } from 'fastify';
 import { findUserByUsername, verifyPassword, findUserById, DUMMY_PASSWORD_HASH, md5 } from '../auth.js';
-import { query, queryOne, table } from '../db.js';
+import { query, queryOne, table, withTransaction, isDuplicateError } from '../db.js';
+import { fmtDateTime } from '../lib/util.js';
 import { generateSecret, provisioningUri, verifyTOTP } from '../lib/totp.js';
 import { decryptText, encryptText } from '../lib/secret.js';
 import { audit } from '../lib/audit/context.js';
 import { autoUnlockConvenient } from '../lib/vault/service.js';
 import { hitRateLimitDistributed } from '../lib/rateLimit.js';
 import { revokeToken } from '../lib/auth/revocation.js';
+import {
+  openSession,
+  closeSession,
+  closeUserSessions,
+  pruneSessions,
+  touchSession,
+} from '../lib/auth/sessions.js';
 import { clearVaultSession } from '../lib/vault/session.js';
+import { consume as consumeRecovery, isRecoveryCode } from '../lib/auth/recovery.js';
+import {
+  issue as issueDevice,
+  verify as verifyDevice,
+  touch as touchDevice,
+  readDeviceCookie,
+  setDeviceCookie,
+  clearDeviceCookie,
+  revokeAll as revokeAllDevices,
+} from '../lib/auth/devices.js';
+import { revokeAll as revokeAllRecoveryCodes } from '../lib/auth/recovery.js';
 import { requireLoginPassword } from '../lib/reauth.js';
 import { invalidateAuthUser } from '../lib/auth/userCache.js';
 import { getSysKey } from '../config.js';
 import { legacyApiEnabled, consumeOneTimeTicket } from '../lib/legacyApi.js';
+
+/**
+ * 令牌的实际过期时间从签出来的令牌里读，不在别处再算一遍 TTL。
+ * 会话表要存 expire_at，用来判断「这条还算不算活跃」以及过期清理；
+ * 自己按 jwtTtl 推一遍，环境变量一改就会与令牌真实 exp 分叉。
+ */
+function expOfToken(app: any, token: string): Date | undefined {
+  try {
+    const exp = Number(app?.jwt?.decode?.(token)?.exp || 0);
+    return exp > 0 ? new Date(exp * 1000) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const SUPPORTED_LANGS = new Set(['zh-CN', 'en-US']);
 const MAX_AUTH_FAILURES = 5;
@@ -102,7 +136,7 @@ function publicUser(user: any) {
 }
 
 export default async function authRoutes(app: FastifyInstance) {
-  app.post('/api/auth/login', async (req: any) => {
+  app.post('/api/auth/login', async (req: any, reply: any) => {
     // 强制字符串化：mysql2 会把对象参数展开成 key = value 表达式，
     // 直接透传 req.body 里的对象会改变查询语义并产生 500。
     const b = req.body || {};
@@ -179,6 +213,33 @@ export default async function authRoutes(app: FastifyInstance) {
       return { code: -1, msg: '此用户已被封禁' };
     }
     await clearLoginFailure(user.id);
+    // 强制单点登录：普通账号不能再走本地密码入口；本地超级管理员保留应急通道。
+    {
+      const ssoRow: any = await queryOne(`SELECT enabled, policy_json FROM ${table('sso_provider')} ORDER BY id ASC LIMIT 1`);
+      if (ssoRow && Number(ssoRow.enabled) === 1) {
+        let pol: any = {};
+        try {
+          pol = JSON.parse(String(ssoRow.policy_json || '{}'));
+        } catch {
+          pol = {};
+        }
+        if (pol.forceSso && Number(user.is_super || 0) !== 1) {
+          audit(req, {
+            module: 'auth',
+            action: 'auth.login',
+            targetType: 'user',
+            targetId: user.id,
+            targetName: String(user.username),
+            summary: `登录失败：${username}（已启用强制单点登录）`,
+            detail: { reason: 'force_sso' },
+          });
+          return { code: -1, msg: '已启用强制单点登录，请使用企业账号登录（本地超级管理员可应急登录）' };
+        }
+      }
+    }
+    // 可信设备跳过动态码时置位；下面签发处的审计要据此区分「怎么进来的」
+    let trustedSkip = false;
+    let trustedLeft = 0;
     if (Number(user.totp_open) !== 0) {
       // 已开启二次验证但密钥缺失/损坏时必须 fail-closed，绝不能降级为仅密码登录
       if (!user.totp_secret) {
@@ -193,23 +254,59 @@ export default async function authRoutes(app: FastifyInstance) {
         });
         return { code: -1, msg: '二次验证配置异常，请联系管理员重置' };
       }
-      const preToken = (app as any).jwt.sign({ uid: user.id, type: 'totp_pre', token_version: Number(user.token_version || 0) }, { expiresIn: '5m' });
-      audit(req, {
-        module: 'auth',
-        action: 'auth.login',
-        targetType: 'user',
-        targetId: user.id,
-        targetName: String(user.username),
-        summary: `登录待二次验证：${username}`,
-        detail: { reason: 'totp_required' },
-      });
-      return { code: -1, msg: '需要验证动态口令', vcode: 2, data: { pre_token: preToken } };
+      /* 这台设备 30 天内已经被信任过：跳过动态码。
+         注意它排在「密钥缺失」之后——密钥损坏是配置异常，那种情况下
+         不该因为一张 cookie 就放行，恢复码才是那时的正路。 */
+      const cookieToken = readDeviceCookie(req);
+      if (cookieToken) {
+        const tv = await verifyDevice(Number(user.id), cookieToken, String(req.headers?.['user-agent'] || ''));
+        if (tv.ok) {
+          trustedSkip = true;
+          trustedLeft = tv.leftDays;
+          void touchDevice(tv.id);
+        } else {
+          // 票已经没用了（过期/撤销/换了机器）就顺手清掉，免得每次登录都白查一趟
+          clearDeviceCookie(reply);
+          if (tv.reason === 'ua_changed') {
+            audit(req, {
+              module: 'auth',
+              action: 'auth.login',
+              targetType: 'user',
+              targetId: user.id,
+              targetName: String(user.username),
+              summary: `可信设备失效：${username}（浏览器或系统变了）`,
+              detail: { reason: 'trusted_ua_changed' },
+            });
+          }
+        }
+      }
+      if (!trustedSkip) {
+        const preToken = (app as any).jwt.sign({ uid: user.id, type: 'totp_pre', token_version: Number(user.token_version || 0) }, { expiresIn: '5m' });
+        audit(req, {
+          module: 'auth',
+          action: 'auth.login',
+          targetType: 'user',
+          targetId: user.id,
+          targetName: String(user.username),
+          summary: `登录待二次验证：${username}`,
+          detail: { reason: 'totp_required' },
+        });
+        return { code: -1, msg: '需要验证动态口令', vcode: 2, data: { pre_token: preToken } };
+      }
     }
     if (user.totp_open != 1) await clearTotpFailure(user.id);
     const jti = randomUUID();
     const payload = { uid: user.id, username: user.username, level: user.level, totp_open: user.totp_open, token_version: Number(user.token_version || 0), type: 'session', jti };
     const token = (app as any).jwt.sign(payload);
     await autoUnlockConvenient(user.id, jti);
+    await openSession({
+      sid: jti,
+      uid: Number(user.id),
+      ip: String(req.ip || ''),
+      ua: String(req.headers?.['user-agent'] || ''),
+      expireAt: expOfToken(app, token),
+    });
+    await pruneSessions();
     await query(`UPDATE ${table('user')} SET lasttime = NOW() WHERE id = ?`, [user.id]);
     await query(`INSERT INTO ${table('log')} (uid, action, data, addtime) VALUES (?, ?, ?, NOW())`, [
       user.id,
@@ -224,17 +321,20 @@ export default async function authRoutes(app: FastifyInstance) {
       targetType: 'user',
       targetId: user.id,
       targetName: String(user.username),
-      summary: `登录成功（IP ${req.ip || '-'}）`,
+      summary: trustedSkip
+        ? `登录成功（可信设备免动态码，还剩 ${trustedLeft} 天，IP ${req.ip || '-'}）`
+        : `登录成功（IP ${req.ip || '-'}）`,
+      detail: trustedSkip ? { trusted_device: true, days_left: trustedLeft } : undefined,
     });
     return {
       code: 0,
       msg: '登录成功',
-      data: { token, user: publicUser(user) },
+      data: { token, user: publicUser(user), ...(trustedSkip ? { trusted_skip: true, trusted_days_left: trustedLeft } : {}) },
     };
   });
 
-  app.post('/api/auth/totp', async (req: any) => {
-    const { pre_token, code } = req.body || {};
+  app.post('/api/auth/totp', async (req: any, reply: any) => {
+    const { pre_token, code, remember } = req.body || {};
     const totpFail = (reason: string, msg: string, user?: any) => {
       audit(req, {
         module: 'auth',
@@ -271,33 +371,71 @@ export default async function authRoutes(app: FastifyInstance) {
     // 2FA 失败锁定必须真正拒绝：动态口令只有 6 位，若锁定期内继续比对，
     // 分布式限流之外的窗口仍可被慢慢试出。锁定 15 分钟且不随失败续期。
     // 与登录一致，先原子占用尝试名额，再解密/比对，避免并发绕过锁定。
-    if (user.totp_open != 1 || !user.totp_secret) return totpFail('totp_not_enabled', '未开启TOTP二次验证', user);
+    // 只要求「开过 2FA」，不要求密钥还在：密钥损坏时恢复码是唯一的门，
+    // 把它一起挡掉等于让这个账号永久锁死。
+    if (user.totp_open != 1) return totpFail('totp_not_enabled', '未开启TOTP二次验证', user);
     if (!(await reserveTotpAttempt(Number(user.id)))) {
       return totpFail('totp_locked', '验证失败次数过多，请稍后再试', user);
     }
-    // 解密失败必须 fail-closed：旧实现 decryptText(user.totp_secret) || '' 会退化为空 HMAC 密钥，
-    // 攻击者只需密码即可离线算出确定性的 6 位码完成登录。
-    let totpSecret = '';
-    try {
-      totpSecret = String(decryptText(user.totp_secret) || '');
-    } catch {
-      totpSecret = '';
+    // 恢复码与 6 位动态码共用一个输入框，按形状分流：10 位 Base32 是恢复码
+    const viaRecovery = isRecoveryCode(code);
+    let recoveryLeft = -1;
+    if (viaRecovery) {
+      const r = await consumeRecovery(Number(user.id), code);
+      if (!r.ok) {
+        // 失败同样计入 2FA 失败锁定：形状不对也算一次尝试，否则可以拿它探格式
+        await markTotpFailureLock(Number(user.id));
+        return totpFail(r.reason, r.msg, user);
+      }
+      recoveryLeft = r.remaining;
+    } else {
+      // 解密失败必须 fail-closed：旧实现 decryptText(user.totp_secret) || '' 会退化为空 HMAC 密钥，
+      // 攻击者只需密码即可离线算出确定性的 6 位码完成登录。
+      let totpSecret = '';
+      try {
+        totpSecret = String(decryptText(user.totp_secret) || '');
+      } catch {
+        totpSecret = '';
+      }
+      if (!totpSecret) {
+        return totpFail('totp_secret_corrupt', '二次验证配置异常，请联系管理员重置，或使用恢复码登录', user);
+      }
+      if (!verifyTOTP(totpSecret, code)) {
+        await markTotpFailureLock(Number(user.id));
+        return totpFail('bad_code', '动态口令错误', user);
+      }
+      if (!(await markTotpUsed(user.id, String(code).trim()))) return totpFail('code_reused', '动态口令已被使用，请稍后再试', user);
     }
-    if (!totpSecret) {
-      return totpFail('totp_secret_corrupt', '二次验证配置异常，请联系管理员重置', user);
-    }
-    if (!verifyTOTP(totpSecret, code)) {
-      await markTotpFailureLock(Number(user.id));
-      return totpFail('bad_code', '动态口令错误', user);
-    }
-    if (!(await markTotpUsed(user.id, String(code).trim()))) return totpFail('code_reused', '动态口令已被使用，请稍后再试', user);
     await clearLoginFailure(user.id);
     await clearTotpFailure(user.id);
+
+    /* 勾了「记住这台设备」就发一张信任票。
+       用恢复码进来的那一次不发：那种场景通常是「我在别人的机器上救急」，
+       把别人的电脑记住 30 天，正是这个功能最不该做的事。 */
+    let trustedUntil = '';
+    if (remember === true && !viaRecovery) {
+      try {
+        const d = await issueDevice(Number(user.id), String(req.headers?.['user-agent'] || ''), String(req.ip || ''));
+        // 令牌只走 httpOnly cookie，响应体里不出现——前端读不到，XSS 也偷不走
+        setDeviceCookie(req, reply, d.token);
+        trustedUntil = d.expiresAt;
+      } catch (e: any) {
+        console.error('[auth] 可信设备签发失败:', e?.message || e);
+      }
+    }
 
     const jti = randomUUID();
     const payload = { uid: user.id, username: user.username, level: user.level, totp_open: user.totp_open, token_version: Number(user.token_version || 0), type: 'session', jti };
     const token = (app as any).jwt.sign(payload);
     await autoUnlockConvenient(user.id, jti);
+    await openSession({
+      sid: jti,
+      uid: Number(user.id),
+      ip: String(req.ip || ''),
+      ua: String(req.headers?.['user-agent'] || ''),
+      expireAt: expOfToken(app, token),
+    });
+    await pruneSessions();
     await query(`UPDATE ${table('user')} SET lasttime = NOW() WHERE id = ?`, [user.id]);
     await query(`INSERT INTO ${table('log')} (uid, action, data, addtime) VALUES (?, ?, ?, NOW())`, [
       user.id,
@@ -312,9 +450,25 @@ export default async function authRoutes(app: FastifyInstance) {
       targetType: 'user',
       targetId: user.id,
       targetName: String(user.username),
-      summary: `登录成功（TOTP，IP ${req.ip || '-'}）`,
+      // 审计里必须能分清「用验证器进的」和「用恢复码进的」：
+      // 后者意味着有一台设备丢了，需要有人去问一句。
+      summary: viaRecovery
+        ? `登录成功（恢复码，剩余 ${recoveryLeft} 条，IP ${req.ip || '-'}）`
+        : `登录成功（TOTP，IP ${req.ip || '-'}）`,
+      detail: viaRecovery ? { via: 'recovery_code', remaining: recoveryLeft } : undefined,
     });
-    return { code: 0, msg: '登录成功', data: { token, user: publicUser(user) } };
+    return {
+      code: 0,
+      msg: '登录成功',
+      // 剩余条数带回前端：用完最后一条就再也没有备用入口了，必须当场提醒
+      data: {
+        token,
+        user: publicUser(user),
+        ...(viaRecovery ? { recovery_remaining: recoveryLeft } : {}),
+        // 只回「记住到哪天」给页面显示，不回令牌本身
+        ...(trustedUntil ? { trusted_until: trustedUntil } : {}),
+      },
+    };
   });
 
   // 保存当前登录用户的语言偏好
@@ -393,6 +547,9 @@ export default async function authRoutes(app: FastifyInstance) {
       }
       await query(`UPDATE ${table('user')} SET totp_open = 1, totp_secret = ?, token_version = token_version + 1 WHERE id = ?`, [encryptText(bindSecret), req.user.uid]);
       invalidateAuthUser(Number(req.user.uid));
+      // 自增 token_version 会让其他设备上的令牌全部失效，会话表也要跟着标：
+      // 不标的话，安全页会显示「还有 3 个会话」，但那 3 个其实已经用不了了。
+      await closeUserSessions(Number(req.user.uid), 'version', String(req.user.jti || ''));
       // token_version 已自增：为当前会话补发新令牌，避免用户刚启用 2FA 就被下一次请求踢下线。
       const nextVersion = Number(user.token_version || 0) + 1;
       const sessionToken = (app as any).jwt.sign({
@@ -410,6 +567,13 @@ export default async function authRoutes(app: FastifyInstance) {
     if (closeErr) return { code: -1, msg: closeErr };
     await query(`UPDATE ${table('user')} SET totp_open = 0, totp_secret = NULL, token_version = token_version + 1 WHERE id = ?`, [req.user.uid]);
     invalidateAuthUser(Number(req.user.uid));
+    await closeUserSessions(Number(req.user.uid), 'version', String(req.user.jti || ''));
+    // 关掉二次验证后，「免动态码」这件事就没有意义了：信任票全部作废，
+    // 否则重新开启时这些旧票会立刻生效，跳过的是新绑定的验证器
+    await revokeAllDevices(Number(req.user.uid));
+    // 恢复码同理。前端写着「恢复码一并失效」，但库里原来一直没删：
+    // 关闭再重新开启后，当初打印出来的那 10 个码照样能绕过新验证器登录。
+    await revokeAllRecoveryCodes(Number(req.user.uid));
     const nextVersion = Number(user.token_version || 0) + 1;
     const sessionToken = (app as any).jwt.sign({
       uid: user.id,
@@ -468,6 +632,9 @@ export default async function authRoutes(app: FastifyInstance) {
     const uid = Number(req.user.uid);
     const jti = String(req.user.jti || '');
     const exp = Number(req.user.exp || 0);
+    // 会话表同步标记：吊销表答「这个令牌还能不能用」，会话表答「这台还在不在登录」。
+    // 只写吊销表的话，安全页会一直显示一台已经退出的设备。
+    if (jti) await closeSession(jti, uid, 'logout');
     if (jti) await revokeToken(jti, uid, exp ? new Date(exp * 1000) : undefined);
     clearVaultSession(uid, jti || undefined);
     return { code: 0, msg: '已退出登录' };
@@ -483,6 +650,10 @@ export default async function authRoutes(app: FastifyInstance) {
     // 当前会话立即失效（其他会话最迟在鉴权缓存 TTL 内失效）
     const jti = String(req.user.jti || '');
     const exp = Number(req.user.exp || 0);
+    // token_version 已经让所有令牌失效，会话表也要跟着清：否则安全页会列着
+    // 一堆「活跃」的会话，而实际一个都用不了。
+    await closeUserSessions(uid, 'version', jti);
+    if (jti) await closeSession(jti, uid, 'version');
     if (jti) await revokeToken(jti, uid, exp ? new Date(exp * 1000) : undefined);
     clearVaultSession(uid);
     return { code: 0, msg: '已退出全部设备，请重新登录' };
@@ -539,6 +710,75 @@ export default async function authRoutes(app: FastifyInstance) {
       `default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'nonce-${nonce}'; connect-src 'self'; worker-src 'self' blob:`,
     );
     return reply.type('text/html; charset=utf-8').send(`<!doctype html><html><head><meta charset="utf-8"><title>正在登录</title></head><body><script nonce="${nonce}">localStorage.setItem('dnsmgr_token', ${js(session)});localStorage.setItem('dnsmgr_user', ${js(user)});history.replaceState(null,'',${js(target)});location.replace(${js(target)});</script>正在登录…</body></html>`);
+  });
+
+  // 接受邀请：凭一次性链接设置用户名与密码，建号后立即可登录。
+  // 公开接口，不要求登录；但按 IP 限流，token 只存哈希、单次使用、72 小时过期。
+  app.post('/api/auth/accept-invite', async (req: any) => {
+    const b = req.body || {};
+    const token = String(b.token ?? '').trim();
+    const username = String(b.username ?? '').trim();
+    const password = String(b.password ?? '');
+    if (!token) return { code: -1, msg: '邀请链接无效或已使用' };
+    if (!hitRateLimitDistributed(`invite:accept:${req.ip || 'unknown'}`, 10, 10 * 60_000)) {
+      return { code: -1, msg: '尝试过于频繁，请稍后再试' };
+    }
+    const hash = createHash('sha256').update(token).digest('hex');
+    const inv: any = await queryOne(`SELECT * FROM ${table('user_invite')} WHERE token_hash = ? LIMIT 1`, [hash]);
+    if (!inv || Number(inv.status) !== 0) return { code: -1, msg: '邀请链接无效或已使用' };
+    if (!inv.expires_at || String(inv.expires_at) <= fmtDateTime(new Date())) {
+      return { code: -1, msg: '邀请链接已过期，请联系管理员重新邀请' };
+    }
+    if (!username || username.length > 64) return { code: -1, msg: '用户名不能为空且不超过 64 位' };
+    if (password.length < 8) return { code: -1, msg: '密码长度至少为 8 位' };
+    const role = ['owner', 'ops', 'viewer'].includes(String(inv.role)) ? String(inv.role) : 'viewer';
+    if (role === 'owner') {
+      // 邀请超级管理员时再核一次邀请人仍然有效：避免被降级/停用的管理员留下提权邀请
+      const inviter: any = await queryOne(`SELECT is_super, level, status FROM ${table('user')} WHERE id = ?`, [Number(inv.invited_by || 0)]);
+      if (!inviter || Number(inviter.is_super) !== 1 || Number(inviter.status) !== 1) {
+        return { code: -1, msg: '邀请已失效：邀请人已无权限' };
+      }
+    }
+    const dupName = await queryOne(`SELECT id FROM ${table('user')} WHERE username = ? LIMIT 1`, [username]);
+    if (dupName) return { code: -1, msg: '用户名已存在' };
+    const dupEmail = await queryOne(`SELECT id FROM ${table('user')} WHERE LOWER(email) = ? LIMIT 1`, [String(inv.email || '').toLowerCase()]);
+    if (dupEmail) return { code: -1, msg: '该邮箱已存在账号，请直接登录' };
+    const hashPwd = await bcrypt.hash(password, 10);
+    const level = role === 'viewer' ? 1 : 2;
+    const superFlag = role === 'owner' ? 1 : 0;
+    let uid = 0;
+    try {
+      uid = await withTransaction(async (q) => {
+        const ins: any = await q(
+          `INSERT INTO ${table('user')} (username, password, is_api, apikey, level, regtime, status, email, is_super)
+           VALUES (?, ?, 0, '', ?, NOW(), 1, ?, ?)`,
+          [username, hashPwd, level, String(inv.email || ''), superFlag],
+        );
+        const newId = Number(ins?.insertId || 0);
+        const upd: any = await q(
+          `UPDATE ${table('user_invite')} SET status = 1, accepted_uid = ?, accepted_at = ? WHERE id = ? AND status = 0`,
+          [newId, fmtDateTime(new Date()), Number(inv.id)],
+        );
+        if (!Number(upd?.affectedRows)) throw new Error('INVITE_USED');
+        return newId;
+      });
+    } catch (e: any) {
+      if (isDuplicateError(e)) return { code: -1, msg: '用户名或邮箱已被使用' };
+      if (e?.message === 'INVITE_USED') return { code: -1, msg: '邀请链接已被使用' };
+      throw e;
+    }
+    audit(req, {
+      uid,
+      username,
+      module: 'auth',
+      action: 'auth.invite.accept',
+      targetType: 'user',
+      targetId: uid,
+      targetName: username,
+      summary: `接受邀请并创建账号：${username}（${role}）`,
+      detail: { invite_id: Number(inv.id), email: String(inv.email || ''), role },
+    });
+    return { code: 0, msg: '账号已创建，请登录' };
   });
 
   app.get('/api/auth/me', { preHandler: (app as any).authenticate }, async (req: any) => {

@@ -29,15 +29,15 @@ ENV NODE_ENV=production \
 # 后端依赖（含 tsx，用于运行 TypeScript 源码）
 COPY backend/package.json backend/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY --chown=node:node backend/ ./
+COPY backend/ ./
 
 # 前端构建产物
-COPY --from=web --chown=node:node /build/dist /app/web
+COPY --from=web /build/dist /app/web
 
-RUN mkdir -p /app/data && chown -R node:node /app
+RUN mkdir -p /app/data
 
-USER node
-
+# 运行阶段保持 root：既有部署的数据卷 /app/data/config.json 可能为 root 属主（0600），
+# 改为非 root 会导致升级后读取失败（1Panel 曾因此回滚），且容器内 npm/缓存写入也依赖 root 权限。
 EXPOSE 8082
 
 # 直接用 node 加载 tsx，避免 npx -> tsx CLI -> 应用 三层进程；

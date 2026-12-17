@@ -5,6 +5,7 @@ import { getDeployProvider } from './deploy/factory.js';
 import type { DeployProvider } from './deploy/types.js';
 import { genSid } from './certService.js';
 import { appendLog, logDir, safeProcessId } from './util.js';
+import { recordRun } from './tasks/dayLog.js';
 
 const LOG_DIR = logDir();
 
@@ -31,6 +32,9 @@ export class CertDeployService {
 
     const account = await queryOne(`SELECT * FROM ${table('cert_account')} WHERE id = ?`, [task.aid]);
     if (!account) throw new Error('该自动部署账户不存在');
+    // 部署账户被停用后，手动执行与调度器都必须拒绝；否则「停用」只是页面上的一个标签
+    const acctMeta: any = await queryOne(`SELECT status FROM ${table('deploy_account_meta')} WHERE acc_id = ?`, [task.aid]);
+    if (acctMeta && Number(acctMeta.status) === 0) throw new Error('该部署账户已停用，请先在部署账户页启用');
     const cfg = await loadAccountConfig(account);
     // 拒绝指向链路本地/云元数据地址的部署目标，避免凭据被诱导窃取
     await assertDeployConfigAllowed(cfg);
@@ -86,6 +90,11 @@ export class CertDeployService {
       await query(`UPDATE ${table('cert_deploy')} SET ${sets.join(', ')} WHERE id = ?`, [...params, this.tid]);
     }
     if (err) this.saveLog('[Error] ' + err);
+    /* 只在终态记账：status=1 成功、status<0 失败。
+       中间态（0/2/3…）是进度，不是一次「执行」——记进去会把当天的 runs 撑成十几次，
+       让「今天跑了 14 次」看起来像任务在反复重试。 */
+    if (status === 1) await recordRun('deploy', Number(this.tid), 's');
+    else if (status < 0) await recordRun('deploy', Number(this.tid), 'f', err || '部署失败');
   }
 
   private async takeTaskLock(): Promise<string> {
@@ -195,7 +204,7 @@ export class CertDeployService {
     try {
       const prev: any = await queryOne(`SELECT last_processid FROM ${table('cert_deploy')} WHERE id = ?`, [this.tid]);
       await query(
-        `UPDATE ${table('cert_deploy')} SET status = 0, retry = 0, retrytime = NULL, issend = 0, islock = 0, processid = NULL, last_processid = NULL WHERE id = ? AND processid = ?`,
+        `UPDATE ${table('cert_deploy')} SET status = 0, error = '', retry = 0, retrytime = NULL, issend = 0, islock = 0, processid = NULL, last_processid = NULL WHERE id = ? AND processid = ?`,
         [this.tid, token],
       );
       for (const pid of [safeProcessId(prev?.last_processid)]) {

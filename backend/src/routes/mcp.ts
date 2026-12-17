@@ -3,6 +3,7 @@ import { authenticateMcp, McpAuthError } from '../mcp/auth.js';
 import { McpServer } from '../mcp/server.js';
 import type { McpContext } from '../mcp/types.js';
 import { hitRateLimit } from '../lib/rateLimit.js';
+import { configGet } from '../config.js';
 import { enqueueAudit, nowStr } from '../lib/audit/store.js';
 import { maskBody } from '../lib/audit/mask.js';
 
@@ -170,6 +171,8 @@ export default async function mcpRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(err.status).send(err.body);
     }
 
+    // 只读模式每次请求实时读：切换后已连上的客户端下一次调用立刻受限
+    ctx.readonly = (await configGet('mcp_readonly', '0')) === '1';
     const parseError = req.mcpParseError === true;
     const body = req.body === undefined ? {} : req.body;
     let result: any;

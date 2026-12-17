@@ -116,6 +116,126 @@ export default async function backupRoutes(app: FastifyInstance) {
     return payload;
   });
 
+  // ===== 页面聚合：概览 + 归档校验（只读，不改任何数据） =====
+  app.get('/api/backup/overview', auth, async (req: any, reply: any) => {
+    if (!isAdmin(req.user)) return reply.code(403).send({ code: -1, msg: '无权限' });
+    let jobs: any[];
+    try {
+      jobs = await query<any>(
+        `SELECT id, kind, scope, status, file_name, file_size, dest, dest_id, include_logs, schedule_id, error, created_at, finished_at
+           FROM ${table('backup_job')} WHERE scope = 'site' ORDER BY created_at DESC, id DESC LIMIT 50`,
+      );
+    } catch (e: any) {
+      // 旧库缺后加列时退回 SELECT *，避免整页不可用
+      if (!isUnknownColumn(e)) throw e;
+      jobs = await query<any>(`SELECT * FROM ${table('backup_job')} WHERE scope = 'site' ORDER BY created_at DESC, id DESC LIMIT 50`);
+    }
+    const statusRows = await query<any>(
+      `SELECT status, COUNT(*) AS c FROM ${table('backup_job')} WHERE scope = 'site' GROUP BY status`,
+    );
+    const summary: Record<string, number> = {};
+    let total = 0;
+    for (const r of statusRows) {
+      const count = Number(r.c || 0);
+      total += count;
+      summary[String(r.status || '')] = count;
+    }
+    // 最近一次成功跨分页取：列表只有 50 条，不能拿当前页第一条成功当「最近成功」
+    const lastSuccess: any = await queryOne(
+      `SELECT id, file_name, file_size, created_at, finished_at FROM ${table('backup_job')}
+        WHERE scope = 'site' AND status = 'success' ORDER BY created_at DESC, id DESC LIMIT 1`,
+    );
+    const earliest: any = await queryOne(
+      `SELECT MIN(created_at) AS at FROM ${table('backup_job')} WHERE scope = 'site' AND status = 'success'`,
+    );
+    let destRows: any[];
+    try {
+      destRows = await query<any>(
+        `SELECT id, name, type, config, enabled, last_test_at, last_test_ok, last_test_msg, addtime
+           FROM ${table('backup_destination')} ORDER BY id DESC`,
+      );
+    } catch (e: any) {
+      if (!isUnknownColumn(e)) throw e;
+      destRows = await query<any>(`SELECT * FROM ${table('backup_destination')} ORDER BY id DESC`);
+    }
+    const dests = destRows.map((r) => ({ ...r, config: maskConfig(decryptConfig(r.config) || {}) }));
+    const schedules = await query<any>(`SELECT * FROM ${table('backup_schedule')} ORDER BY id DESC`);
+    return {
+      code: 0,
+      data: {
+        jobs,
+        total,
+        summary,
+        last_success_at: lastSuccess?.created_at || '',
+        last_success: lastSuccess || null,
+        earliest_success_at: earliest?.at || '',
+        dests,
+        schedules,
+        // 只返回后端真有的信息：是否配置、是否由环境变量托管；不编指纹与轮换时间
+        key: {
+          configured: await hasBackupKey(),
+          managedByEnv: !!String(process.env.DNSMGR_BACKUP_KEY || '').trim(),
+        },
+        restore: { ...getRestoreStatus(), maintenance: isMaintenance() },
+      },
+    };
+  });
+
+  // 恢复前校验：解密钥 → 读归档 → 逐表 dryRun，只返回清单与警告，不写库
+  app.post('/api/backup/restore/verify', auth, async (req: any, reply: any) => {
+    if (!isAdmin(req.user)) return reply.code(403).send({ code: -1, msg: '无权限' });
+    const b = req.body || {};
+    const jobId = Number(b.jobId || 0);
+    let job: any = null;
+    if (jobId > 0) {
+      job = await queryOne(`SELECT * FROM ${table('backup_job')} WHERE id = ?`, [jobId]);
+    } else if (b.fileName) {
+      job = await queryOne(`SELECT * FROM ${table('backup_job')} WHERE file_name = ? LIMIT 1`, [String(b.fileName)]);
+    }
+    if (!job?.file_name) return { code: -1, msg: '请选择要校验的备份' };
+    if (String(job.scope) !== 'site') return { code: -1, msg: '仅支持校验整站备份' };
+    let file: string;
+    try {
+      file = resolveArchivePath(String(job.file_name));
+      await stat(file);
+    } catch {
+      return { code: -1, msg: '备份文件不存在或已被清理' };
+    }
+    try {
+      const { header, fileSize } = await readArchiveHeader(file);
+      if (String(header.scope || '') !== 'site') return { code: -1, msg: '仅支持校验整站备份' };
+      const key = await keyForArchive(file);
+      const report = await importArchive(file, {
+        key,
+        mode: 'merge',
+        dryRun: true,
+        actor: { uid: Number(req.user.uid), username: String(req.user.username || '') },
+        actorIsAdmin: true,
+        trusted: true,
+      });
+      let totalRows = 0;
+      for (const t of Object.values(report.tables)) totalRows += Number(t.inserted || 0);
+      return {
+        code: 0,
+        data: {
+          jobId: Number(job.id || 0),
+          fileName: String(job.file_name),
+          size: Number(job.file_size || fileSize || 0),
+          createdAt: String(job.created_at || ''),
+          archiveCreatedAt: String(header.createdAt || ''),
+          appVersion: String(header.appVersion || ''),
+          scope: report.scope,
+          tables: report.tables,
+          warnings: report.warnings,
+          totalRows,
+          tableCount: Object.keys(report.tables).length,
+        },
+      };
+    } catch (e: any) {
+      return { code: -1, msg: publicError(e, '校验失败') };
+    }
+  });
+
   // ===== 导出 / 历史 =====
   app.post('/api/backup/export', auth, async (req: any, reply: any) => {
     const b = req.body || {};

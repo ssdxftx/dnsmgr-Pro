@@ -1,3 +1,5 @@
+import { UNBACKED } from './aurora/unbacked';
+
 const TOKEN_KEY = 'dnsmgr_token';
 const USER_KEY = 'dnsmgr_user';
 
@@ -140,6 +142,26 @@ function invalidateAfterWrite(url: string): void {
   for (const prefix of prefixes) invalidateApiCache(prefix);
 }
 
+/**
+ * 哪些 404 算「已知缺口」。
+ *
+ * 这份名单的唯一来源是 aurora/unbacked.ts —— 那里按前缀登记，
+ * 每条都写清楚是「后端有等价功能、只是名字不同」还是「后端确实没有」。
+ *
+ * 第 80 阶段之前这里有一条「以 overview 结尾就放过」的通配，把所有 xxx/overview
+ * 的 404 全吞了。二十多个页面各调一个，于是「后端没接」和「接了但挂了」
+ * 在控制台里长得一模一样，谁也分不出来。
+ * 现在没有通配：命中前缀才算已知缺口，其余一律按真错误报出去。
+ */
+function isPlanned404(fullUrl: string): boolean {
+  const path = fullUrl.split('?')[0];
+  /* 这三个已经接了后端：它们再 404 就是真出了问题。
+     站点聚合尤其不能静默——一旦挂了，前端会退回 zones，没人会发现聚合废了。 */
+  if (path === '/api/alerts/overview') return false;
+  if (path === '/api/cdn/sites' || path.startsWith('/api/cdn/sites/')) return false;
+  return UNBACKED.some((g) => path === g.prefix || path.startsWith(g.prefix + '/'));
+}
+
 export async function api<T = any>(method: string, url: string, body?: any, opts: ApiOptions = {}): Promise<T> {
   const upper = String(method || 'GET').toUpperCase();
   const isGet = upper === 'GET';
@@ -219,6 +241,11 @@ export async function api<T = any>(method: string, url: string, body?: any, opts
       clearToken();
       if (!location.pathname.startsWith('/login')) location.href = '/login';
       throw new Error('未登录');
+    }
+    // 404 要分两种：资源不存在（页面得显示「找不到」），和「这个页面还没接后端」。
+    // 只静默后者，码 -2 与真正的失败区分开。
+    if (res.status === 404 && isPlanned404(fullUrl)) {
+      return { code: -2, msg: '该页面尚未接入后端', data: null } as T;
     }
     const text = await res.text();
     if (!text) return {} as T;

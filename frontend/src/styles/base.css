@@ -1,0 +1,118 @@
+/* ===========================================================================
+   全局基础层
+   ===========================================================================
+   这里只放文档级样式：盒模型、文档边距、正文底色与字体、链接、焦点环、
+   选区、滚动条、数字等宽。
+
+   原来这一层放在 styles/tokens.css，但那份文件同时装着旧 UI 的一整套东西：
+   --app-* 设计令牌（100 行）、.app-page / .app-panel / .app-toolbar、
+   .n-card / .n-data-table 覆盖、.stat-card、.m-table-cards，以及旧壳层的
+   渐变网格与噪点氛围层。这些在 v2 页面里实测 0 命中（选择器匹配不到任何
+   元素），但每次构建都会被打进入口 CSS。
+
+   所以按边界切开：文档级样式留在这里，旧 UI 的组件类与令牌全部删除。
+   v2 自己的令牌在 aurora/aurora.css 的 .aurora-root 上，不在这里——
+   这也是为什么这里不再有 --app-* 变量，颜色直接写字面值。
+   =========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+#app {
+  min-height: 100dvh;
+}
+
+body {
+  /* 浅色是默认值；深色由 useThemeMode 写在 html[data-theme] 上 */
+  background: #eef2f8;
+  color: #0f1b2d;
+  font-family: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  transition: background 320ms cubic-bezier(0.16, 1, 0.3, 1), color 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-theme='dark'] body {
+  background: #0a0e16;
+  color: #e8edf5;
+}
+
+a {
+  color: #0a7a5c;
+  text-decoration: none;
+}
+
+html[data-theme='dark'] a {
+  color: #2ee6b6;
+}
+
+:focus-visible {
+  outline: 2px solid #0a7a5c;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+html[data-theme='dark'] :focus-visible {
+  outline-color: #2ee6b6;
+}
+
+::selection {
+  background: color-mix(in srgb, #0a7a5c 24%, transparent);
+}
+
+html[data-theme='dark'] ::selection {
+  background: color-mix(in srgb, #2ee6b6 24%, transparent);
+}
+
+/* 滚动条：细、无轨道底色，滑块用半透明灰 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, #63718a 45%, transparent) transparent;
+}
+html[data-theme='dark'] * {
+  scrollbar-color: color-mix(in srgb, #7a8aa2 45%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, #63718a 38%, transparent);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, #63718a 62%, transparent);
+  background-clip: padding-box;
+}
+html[data-theme='dark'] *::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, #7a8aa2 38%, transparent);
+  background-clip: padding-box;
+}
+html[data-theme='dark'] *::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, #7a8aa2 62%, transparent);
+  background-clip: padding-box;
+}
+
+/* 数字使用等宽字形，避免列表跳动。v2 的 aurora.css 也有一条，
+   这里保留是为了认证页与任何不在 .aurora-root 内的表格。 */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}

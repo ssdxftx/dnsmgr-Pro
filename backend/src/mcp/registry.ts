@@ -16,11 +16,35 @@ export class ToolRegistry {
   listTools(ctx: McpContext): any[] {
     const list: any[] = [];
     for (const tool of this.tools.values()) {
-      const actions = this.availableActions(tool, ctx.level);
+      const actions = this.availableActions(tool, ctx.level, !!ctx.readonly);
       if (!Object.keys(actions).length) continue;
       list.push(this.buildSchema(tool, actions));
     }
     return list;
+  }
+
+  /** 管理页用的工具元数据：动作级 scope / 是否写操作，不暴露 handler */
+  describe(): any[] {
+    const out: any[] = [];
+    for (const tool of this.tools.values()) {
+      out.push({
+        name: tool.name,
+        title: tool.title,
+        description: tool.description,
+        readOnly: !!tool.readOnly,
+        destructive: !!tool.destructive,
+        properties: tool.properties || {},
+        required: tool.required || [],
+        actions: Object.entries(tool.actions).map(([name, action]) => ({
+          name,
+          desc: action.desc,
+          level: Number(action.level ?? 2),
+          write: !!action.scope?.write,
+          module: String(action.scope?.module || 'general'),
+        })),
+      });
+    }
+    return out;
   }
 
   async call(ctx: McpContext, name: string, args: ToolArgs): Promise<any> {
@@ -37,6 +61,9 @@ export class ToolRegistry {
     const action = actions[actionName];
     if (ctx.level < Number(action.level ?? 2)) {
       return resultPayload({ code: -1, msg: '无权限' }, true);
+    }
+    if (ctx.readonly && action.scope?.write) {
+      return resultPayload({ code: -1, msg: 'MCP 只读模式已开启，写操作被拒绝' }, true);
     }
     for (const key of tool.required || []) {
       const value = args[key];
@@ -85,10 +112,12 @@ export class ToolRegistry {
     }
   }
 
-  private availableActions(tool: ToolDef, level: number): Record<string, ActionDef> {
+  private availableActions(tool: ToolDef, level: number, readonly = false): Record<string, ActionDef> {
     const out: Record<string, ActionDef> = {};
     for (const [name, action] of Object.entries(tool.actions)) {
-      if (level >= Number(action.level ?? 2)) out[name] = action;
+      if (level < Number(action.level ?? 2)) continue;
+      if (readonly && action.scope?.write) continue;
+      out[name] = action;
     }
     return out;
   }

@@ -1,6 +1,6 @@
 {
   "name": "dnsmgr-frontend",
-  "version": "1.37.10",
+  "version": "1.38.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,14 +8,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "check:i18n": "node scripts/check-i18n.mjs --strict",
-    "check:mobile": "node scripts/check-mobile-static.mjs",
-    "check:format": "node scripts/check-format.mjs"
+    "check:v2": "node scripts/check-v2.mjs",
+    "check:ui": "node scripts/check-v2-static.mjs",
+    "check:shell": "node scripts/check-shell.mjs",
+    "test:logic": "node scripts/test-logic.mjs",
+    "check:api": "node scripts/check-api-contract.mjs --strict"
   },
   "dependencies": {
     "@vicons/ionicons5": "^0.13.0",
     "echarts": "^6.1.0",
-    "naive-ui": "^2.39.0",
-    "node-forge": "^1.3.1",
     "pinia": "^2.1.7",
     "qrcode": "^1.5.4",
     "vue": "^3.4.0",
@@ -23,10 +24,8 @@
     "vue-router": "^4.3.0"
   },
   "devDependencies": {
-    "@types/node-forge": "^1.3.11",
     "@vitejs/plugin-vue": "^6.0.9",
     "typescript": "^5.5.0",
-    "unplugin-vue-components": "^32.1.0",
     "vite": "^8.3.1",
     "vue-tsc": "^2.0.0"
   }

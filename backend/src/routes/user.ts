@@ -1,13 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import bcrypt from 'bcryptjs';
+import { createHash, randomBytes } from 'node:crypto';
 import { query, queryOne, table, withTransaction, isDuplicateError } from '../db.js';
 import { checkLevel, invalidateUserPermissions } from '../auth.js';
 import { audit } from '../lib/audit/context.js';
 import { diffFields } from '../lib/audit/mask.js';
-import { hasOwn, clampLimit, clampOffset, escapeLike } from '../lib/util.js';
+import { hasOwn, clampLimit, clampOffset, escapeLike, fmtDateTime } from '../lib/util.js';
 import { SECRET_MASK } from '../lib/secret.js';
 import { purgeUserData } from '../lib/users/purge.js';
 import { requireLoginPassword } from '../lib/reauth.js';
+import { closeUserSessions } from '../lib/auth/sessions.js';
+import { revokeAll as revokeAllDevices } from '../lib/auth/devices.js';
 import { clearVaultSession } from '../lib/vault/session.js';
 import { invalidateAuthUser } from '../lib/auth/userCache.js';
 import { invalidateCdnPermissions } from '../lib/cdn/access.js';
@@ -141,6 +144,50 @@ function isSuper(req: any): boolean {
   return Number(req.user.is_super) === 1;
 }
 
+/** level>=2 为管理员；其中 is_super=1 是超级管理员。页面沿用 owner/ops/viewer 三个角色键。 */
+function roleKeyOf(level: number, isSuperFlag: number): 'owner' | 'ops' | 'viewer' {
+  if (Number(level) <= 1) return 'viewer';
+  return Number(isSuperFlag) === 1 ? 'owner' : 'ops';
+}
+
+function hashInviteToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+const USER_ROLE_META = [
+  { key: 'owner', name: '超级管理员', desc: '全部权限，含成员、系统参数与超级管理员账号管理', tone: 'violet' },
+  { key: 'ops', name: '管理员', desc: '可管理域名、证书、部署、凭据与普通成员，不能管理超级管理员', tone: 'ok' },
+  { key: 'viewer', name: '普通用户', desc: '按域名授权范围访问；授权内可读写，只读授权只能查看', tone: 'neutral' },
+];
+
+// 权限矩阵描述的是后端真实判权口径：grant 表示按域名授权决定，而不是固定只读
+const USER_MATRIX = [
+  {
+    group: '域名与解析',
+    items: [
+      { label: '查看域名与记录', owner: 'yes', ops: 'yes', viewer: 'grant' },
+      { label: '新增 / 修改 / 删除记录', owner: 'yes', ops: 'yes', viewer: 'grant' },
+      { label: '批量导入 / 导出', owner: 'yes', ops: 'yes', viewer: 'grant' },
+    ],
+  },
+  {
+    group: '证书与部署',
+    items: [
+      { label: '查看证书与部署任务', owner: 'yes', ops: 'yes', viewer: 'grant' },
+      { label: '申请 / 续签 / 吊销证书', owner: 'yes', ops: 'yes', viewer: 'grant' },
+      { label: '执行部署与轮换凭据', owner: 'yes', ops: 'yes', viewer: 'grant' },
+    ],
+  },
+  {
+    group: '系统',
+    items: [
+      { label: '管理普通成员', owner: 'yes', ops: 'yes', viewer: 'no' },
+      { label: '管理管理员与超级管理员', owner: 'yes', ops: 'no', viewer: 'no' },
+      { label: '查看审计日志', owner: 'yes', ops: 'yes', viewer: 'read' },
+    ],
+  },
+];
+
 async function revokeTargetCredentials(uid: number): Promise<void> {
   clearVaultSession(uid);
   await query(`UPDATE ${table('api_key')} SET active = 0, revoked_at = NOW() WHERE uid = ? AND active = 1`, [uid]);
@@ -209,6 +256,129 @@ export default async function userRoutes(app: FastifyInstance) {
       [...params, limit, offset]
     );
     return { code: 0, data: { total, list } };
+  });
+
+  // 用户与权限概览：页面要的成员、角色人数、权限矩阵与 KPI 一次给全。
+  // 路径必须放在 /api/users/:id 之前（同前缀），否则 overview 会被当成 uid。
+  app.get('/api/users/overview', auth, async (req: any) => {
+    if (!checkLevel(req.user, 2)) return { code: -1, msg: '无权限' };
+    const t0 = Date.now();
+    const rows: any[] = await query(
+      `SELECT id, username, email, level, is_super, status, totp_open, lasttime, regtime, is_api
+         FROM ${table('user')} ORDER BY id ASC LIMIT 2000`,
+    );
+    const now = new Date();
+    const nowStr = fmtDateTime(now);
+    const users = rows
+      .filter((u) => Number(u.is_api || 0) !== 1)
+      .map((u) => ({
+        id: Number(u.id),
+        username: String(u.username || ''),
+        name: String(u.username || ''),
+        email: String(u.email || ''),
+        role: roleKeyOf(Number(u.level || 0), Number(u.is_super || 0)),
+        status: Number(u.status || 0) ? 1 : 0,
+        pending: false,
+        twofa: Number(u.totp_open || 0) === 1,
+        lastIp: '',
+        client: '',
+        regtime: String(u.regtime || ''),
+        lasttime: String(u.lasttime || ''),
+      }));
+    const invites: any[] = await query(
+      `SELECT id, email, role, created_at, expires_at FROM ${table('user_invite')}
+        WHERE status = 0 AND expires_at > ? ORDER BY id DESC LIMIT 200`,
+      [nowStr],
+    );
+    const pendingUsers = invites.map((inv) => {
+      const email = String(inv.email || '');
+      const local = email.split('@')[0] || email;
+      return {
+        id: -Number(inv.id),
+        username: local,
+        name: local,
+        email,
+        role: ['owner', 'ops', 'viewer'].includes(String(inv.role)) ? String(inv.role) : 'viewer',
+        status: 0,
+        pending: true,
+        twofa: false,
+        lastIp: '',
+        client: '',
+        regtime: String(inv.created_at || ''),
+        lasttime: '',
+      };
+    });
+    const members = users;
+    const roles = USER_ROLE_META.map((r) => {
+      const list = members.filter((u) => u.role === r.key);
+      return { ...r, members: list.length, avatars: list.map((u) => u.name) };
+    });
+    const weekAgo = fmtDateTime(new Date(now.getTime() - 7 * 86400000));
+    return {
+      code: 0,
+      data: {
+        users: [...users, ...pendingUsers],
+        roles,
+        matrix: USER_MATRIX,
+        me: Number(req.user.uid),
+        kpi: {
+          members: members.length,
+          admins: members.filter((u) => u.role === 'owner' || u.role === 'ops').length,
+          twofa: members.filter((u) => u.twofa).length,
+          active7d: members.filter((u) => u.lasttime && String(u.lasttime) >= weekAgo).length,
+          pending: pendingUsers.length,
+          disabled: members.filter((u) => !u.status).length,
+        },
+        meta: { tookMs: Date.now() - t0 },
+      },
+    };
+  });
+
+  // 邀请用户：只发一次性链接，库里存 token 哈希；对方在 /accept-invite 设密码后才建号
+  app.post('/api/users/invite', auth, async (req: any) => {
+    if (!checkLevel(req.user, 2)) return { code: -1, msg: '无权限' };
+    const apiBlocked = apiKeyWriteBlocked(req);
+    if (apiBlocked) return { code: -1, msg: apiBlocked };
+    const b = req.body || {};
+    const email = String(b.email ?? '').trim().toLowerCase();
+    const role = ['owner', 'ops', 'viewer'].includes(String(b.role)) ? String(b.role) : 'viewer';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 128) {
+      return { code: -1, msg: '邮箱格式不正确' };
+    }
+    if (role === 'owner' && !isSuper(req)) return { code: -1, msg: '仅超级管理员可邀请超级管理员' };
+    // 邀请链接能创建可登录账号，与「新建用户」同级：必须重输当前登录密码
+    const pwErr = await requireLoginPassword(
+      Number(req.user.uid),
+      b.confirm_password ?? b.login_password,
+      req,
+      'user.invite',
+    );
+    if (pwErr) return { code: -1, msg: pwErr };
+    const used = await queryOne(`SELECT id FROM ${table('user')} WHERE LOWER(email) = ? LIMIT 1`, [email]);
+    if (used) return { code: -1, msg: '该邮箱已在成员列表里' };
+    const now = new Date();
+    const pending: any = await queryOne(
+      `SELECT id FROM ${table('user_invite')} WHERE LOWER(email) = ? AND status = 0 AND expires_at > ? LIMIT 1`,
+      [email, fmtDateTime(now)],
+    );
+    if (pending) return { code: -1, msg: '该邮箱已有待接受的邀请' };
+    const token = randomBytes(24).toString('base64url');
+    const expires = new Date(now.getTime() + 72 * 3600 * 1000);
+    await query(
+      `INSERT INTO ${table('user_invite')} (email, role, token_hash, status, expires_at, invited_by, created_at)
+       VALUES (?, ?, ?, 0, ?, ?, ?)`,
+      [email, role, hashInviteToken(token), fmtDateTime(expires), Number(req.user.uid), fmtDateTime(now)],
+    );
+    const origin = String(req.headers.origin || '').replace(/\/+$/, '');
+    const base = origin || `http://${req.headers.host || 'localhost:8082'}`;
+    const link = `${base}/accept-invite?token=${token}`;
+    audit(req, {
+      targetType: 'user',
+      targetName: email,
+      summary: `邀请用户 ${email}（角色 ${role}）`,
+      detail: { email, role, expires_at: fmtDateTime(expires) },
+    });
+    return { code: 0, msg: '邀请已发出', data: { email, role, link, expires: '72 小时' } };
   });
 
   // 获取单个用户 + 权限
@@ -457,6 +627,10 @@ export default async function userRoutes(app: FastifyInstance) {
     if (repwd) {
       // 改密同时自增 token_version，使该用户已签发的旧 JWT 立即失效
       await query(`UPDATE ${table('user')} SET password = ?, token_version = token_version + 1 WHERE id = ?`, [await bcrypt.hash(repwd, 10), id]);
+      // 会话表同步标掉：否则那个用户的安全页会列着几台「活跃」设备，实际早就用不了了
+      await closeUserSessions(id, 'admin');
+      // 可信设备也要撤：管理员重置密码后，旧设备上那张「免动态码」的票不该继续有效
+      await revokeAllDevices(id);
       if (resetOther) await revokeTargetCredentials(id);
     }
     const after: Record<string, any> = {
@@ -534,6 +708,10 @@ export default async function userRoutes(app: FastifyInstance) {
     if (status === 0) {
       await query(`UPDATE ${table('user')} SET status = 0, token_version = token_version + 1 WHERE id = ?`, [id]);
       clearVaultSession(id);
+      // 封禁后所有会话都该消失：留着这几行，安全页会显示「还有 2 台在登录」，
+      // 而实际上每个请求都在鉴权第一步被 status=0 挡掉。
+      await closeUserSessions(id, 'admin');
+      await revokeAllDevices(id);
     } else {
       await query(`UPDATE ${table('user')} SET status = 1 WHERE id = ?`, [id]);
     }

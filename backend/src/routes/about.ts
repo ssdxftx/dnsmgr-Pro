@@ -3,6 +3,7 @@ import { APP_DESCRIPTION, APP_NAME, APP_VERSION, LICENSE, REPO_URL, UPDATE_REPO 
 import { checkUpdate } from '../lib/update/updateCheck.js';
 import { mcpLegacyEnabled } from '../lib/legacyApi.js';
 import { checkLevel } from '../auth.js';
+import { getDbType } from '../db.js';
 
 export default async function aboutRoutes(app: FastifyInstance) {
   // 登录用户即可查看项目信息
@@ -18,6 +19,7 @@ export default async function aboutRoutes(app: FastifyInstance) {
       license: LICENSE,
       updateRepo: UPDATE_REPO,
       mcpLegacy: await mcpLegacyEnabled(),
+      db: String(getDbType() || '').toLowerCase() === 'sqlite' ? 'SQLite' : 'MySQL',
     };
     // Node 版本/平台/启动时间属于部署侦察信息，仅管理员可见
     if (checkLevel(req.user, 2)) {

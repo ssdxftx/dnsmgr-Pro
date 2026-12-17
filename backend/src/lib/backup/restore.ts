@@ -9,6 +9,7 @@ import { getRestoreStatus, setMaintenance, setRestoreStatus } from './maintenanc
 import { readArchiveHeader, resolveArchivePath } from './archive.js';
 import { withDistributedLock } from '../scheduler/distLock.js';
 import { deleteRemote } from './destinations.js';
+import { invalidateAllAuthUsers } from '../auth/userCache.js';
 
 export interface RestoreOptions {
   fileName: string;
@@ -143,6 +144,9 @@ async function runRestore(opts: RunOptions): Promise<any> {
     }).catch(() => undefined);
 
     setRestoreStatus({ stage: 'cleanup', message: '正在刷新缓存' });
+    // 整站替换在同一事务里自增了所有用户的 token_version；进程内登录态缓存必须同步清空，
+    // 否则恢复完成后的短暂窗口里，旧令牌仍会被缓存判定为有效。
+    invalidateAllAuthUsers();
     await loadConfig(true);
     setRestoreStatus({
       running: false,

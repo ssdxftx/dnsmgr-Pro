@@ -1,109 +1,119 @@
 <template>
-  <AuthShell max-width="560px" :announcements="false">
-    <n-card class="auth-card" :bordered="false">
-      <div class="auth-head">
-        <h2>{{ t('setup.title') }}</h2>
-        <p>{{ t('setup.subtitle') }}</p>
+  <AuthLayout max-width="520px" :announcements="false">
+    <div class="auth2-head">
+      <h2>{{ t('setup.title') }}</h2>
+      <p>{{ t('setup.subtitle') }}</p>
+    </div>
+
+    <div v-if="detected" class="anote info">{{ t('setup.dbDetected') }}</div>
+    <div v-else-if="checked" class="anote ok">{{ t('setup.dbConnected') }}</div>
+    <div v-if="statusError" class="anote danger">
+      <div>{{ t('common.loadFailedHint') }}</div>
+      <button class="btn btn-sm" type="button" style="margin-top: 8px" @click="probeStatus">{{ t('common.retry') }}</button>
+    </div>
+
+    <div class="afield">
+      <label>{{ t('setup.dbType') }}</label>
+      <div class="aseg">
+        <button type="button" :class="{ on: form.db_type === 'sqlite' }" :disabled="!sqliteAvailable" @click="pickDb('sqlite')">
+          {{ t('setup.dbTypeSqlite') }}
+        </button>
+        <button type="button" :class="{ on: form.db_type === 'mysql' }" @click="pickDb('mysql')">{{ t('setup.dbTypeMysql') }}</button>
       </div>
+      <div class="ahint">{{ dbTypeHint }}</div>
+    </div>
 
-      <n-alert v-if="detected" type="info" class="mb-4">
-        {{ t('setup.dbDetected') }}
-      </n-alert>
-      <n-alert v-else-if="checked" type="success" class="mb-4">
-        {{ t('setup.dbConnected') }}
-      </n-alert>
-      <n-alert v-if="statusError" type="error" class="mb-4" :show-icon="true">
-        <div>{{ t('common.loadFailedHint') }}</div>
-        <n-button size="small" type="primary" class="mt-2" @click="probeStatus">{{ t('common.retry') }}</n-button>
-      </n-alert>
+    <div v-if="form.db_type === 'sqlite'" class="anote warn">{{ t('setup.sqliteWarning') }}</div>
+    <div v-if="form.db_type === 'sqlite'" class="afield">
+      <label>{{ t('setup.sqliteFile') }}</label>
+      <input class="ainput mono" :value="sqlitePath" readonly />
+    </div>
 
-      <n-form :model="form" label-placement="top">
-        <n-form-item :label="t('setup.dbType')">
-          <n-radio-group v-model:value="form.db_type" @update:value="onDbTypeChange">
-            <n-radio-button value="sqlite" :disabled="!sqliteAvailable">{{ t('setup.dbTypeSqlite') }}</n-radio-button>
-            <n-radio-button value="mysql">{{ t('setup.dbTypeMysql') }}</n-radio-button>
-          </n-radio-group>
-        </n-form-item>
-        <p class="text-dim db-type-hint">{{ dbTypeHint }}</p>
+    <template v-if="form.db_type === 'mysql'">
+      <div class="afield">
+        <label for="su-host">{{ t('setup.dbHost') }}</label>
+        <input id="su-host" v-model="form.db_host" class="ainput" :placeholder="t('setup.dbHostPlaceholder')" spellcheck="false" />
+      </div>
+      <div class="afield">
+        <label for="su-port">{{ t('setup.dbPort') }}</label>
+        <input id="su-port" v-model.number="form.db_port" class="ainput mono" type="number" min="1" max="65535" />
+      </div>
+      <div class="afield">
+        <label for="su-user">{{ t('setup.dbUser') }}</label>
+        <input id="su-user" v-model="form.db_user" class="ainput" :placeholder="t('setup.dbUserPlaceholder')" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="afield">
+        <label for="su-pass">{{ t('setup.dbPassword') }}</label>
+        <input id="su-pass" v-model="form.db_password" class="ainput" type="password" :placeholder="t('setup.dbPasswordPlaceholder')" autocomplete="new-password" />
+      </div>
+      <div class="afield">
+        <label for="su-name">{{ t('setup.dbName') }}</label>
+        <input id="su-name" v-model="form.db_name" class="ainput mono" :placeholder="t('setup.dbNamePlaceholder')" spellcheck="false" />
+      </div>
+    </template>
 
-        <n-alert v-if="form.db_type === 'sqlite'" type="warning" class="mb-4">
-          {{ t('setup.sqliteWarning') }}
-        </n-alert>
+    <div class="afield">
+      <label for="su-prefix">{{ t('setup.dbPrefix') }}</label>
+      <input id="su-prefix" v-model="form.db_prefix" class="ainput mono" :placeholder="t('setup.dbPrefixPlaceholder')" spellcheck="false" />
+    </div>
+    <div class="afield">
+      <label for="su-token">{{ t('setup.setupToken') }}</label>
+      <input id="su-token" v-model="form.setup_token" class="ainput" type="password" :placeholder="t('setup.setupTokenPlaceholder')" autocomplete="off" />
+    </div>
 
-        <n-form-item v-if="form.db_type === 'sqlite'" :label="t('setup.sqliteFile')">
-          <n-input :value="sqlitePath" readonly />
-        </n-form-item>
+    <div class="asec">{{ t('setup.adminSection') }}</div>
 
-        <template v-if="form.db_type === 'mysql'">
-          <n-form-item :label="t('setup.dbHost')">
-            <n-input v-model:value="form.db_host" :placeholder="t('setup.dbHostPlaceholder')" />
-          </n-form-item>
-          <n-form-item :label="t('setup.dbPort')">
-            <n-input-number v-model:value="form.db_port" :min="1" :max="65535" style="width: 100%" />
-          </n-form-item>
-          <n-form-item :label="t('setup.dbUser')">
-            <n-input v-model:value="form.db_user" :placeholder="t('setup.dbUserPlaceholder')" />
-          </n-form-item>
-          <n-form-item :label="t('setup.dbPassword')">
-            <n-input v-model:value="form.db_password" type="password" show-password-on="click" :placeholder="t('setup.dbPasswordPlaceholder')" />
-          </n-form-item>
-          <n-form-item :label="t('setup.dbName')">
-            <n-input v-model:value="form.db_name" :placeholder="t('setup.dbNamePlaceholder')" />
-          </n-form-item>
-        </template>
+    <div class="afield">
+      <label for="su-admin">{{ t('setup.adminUsername') }}</label>
+      <input id="su-admin" v-model="form.admin_username" class="ainput" :placeholder="t('setup.freshOnly')" autocomplete="off" spellcheck="false" />
+    </div>
+    <div class="afield">
+      <label for="su-admin-pass">{{ t('setup.adminPassword') }}</label>
+      <input id="su-admin-pass" v-model="form.admin_password" class="ainput" type="password" :placeholder="t('setup.freshOnly')" autocomplete="new-password" />
+    </div>
 
-        <n-form-item :label="t('setup.dbPrefix')">
-          <n-input v-model:value="form.db_prefix" :placeholder="t('setup.dbPrefixPlaceholder')" />
-        </n-form-item>
-        <n-form-item :label="t('setup.setupToken')">
-          <n-input v-model:value="form.setup_token" type="password" show-password-on="click" :placeholder="t('setup.setupTokenPlaceholder')" />
-        </n-form-item>
+    <div class="asetup-actions">
+      <button class="btn" type="button" :disabled="checkBusy" @click="onCheck">{{ checkBusy ? `${t('setup.testConnection')}…` : t('setup.testConnection') }}</button>
+      <button class="btn btn-primary" type="button" :disabled="installBusy" @click="onInstall">{{ installBusy ? `${t('setup.installNow')}…` : t('setup.installNow') }}</button>
+    </div>
 
-        <n-divider title-placement="left">{{ t('setup.adminSection') }}</n-divider>
-
-        <n-form-item :label="t('setup.adminUsername')">
-          <n-input v-model:value="form.admin_username" :placeholder="t('setup.freshOnly')" />
-        </n-form-item>
-        <n-form-item :label="t('setup.adminPassword')">
-          <n-input v-model:value="form.admin_password" type="password" show-password-on="click" :placeholder="t('setup.freshOnly')" />
-        </n-form-item>
-
-        <n-space vertical>
-          <n-button block :loading="checkBusy" @click="onCheck">{{ t('setup.testConnection') }}</n-button>
-          <n-button type="primary" block :loading="installBusy" @click="onInstall">{{ t('setup.installNow') }}</n-button>
-        </n-space>
-      </n-form>
-
-      <n-card v-if="showImport" size="small" :bordered="true" class="mt-4">
-        <h3 style="margin-top: 0">{{ t('setup.importTitle') }}</h3>
-        <p class="text-dim">{{ t('setup.importHint') }}</p>
-        <div class="app-toolbar">
-          <input ref="fileEl" type="file" accept=".dnsmgrbk" @change="onFile" />
-          <span class="text-dim">{{ importFile?.name || t('setup.importFile') }}</span>
-        </div>
-        <n-input v-model:value="importKey" type="password" show-password-on="click" :placeholder="t('setup.importKey')" class="mt-3" />
-        <n-input v-model:value="importPass" type="password" show-password-on="click" :placeholder="t('setup.importPassphrase')" class="mt-3" />
-        <n-space class="mt-3">
-          <n-button type="primary" :loading="importBusy" :disabled="!importFile" @click="doImport">{{ t('setup.importNow') }}</n-button>
-          <n-button quaternary :disabled="importBusy" @click="skipImport">{{ t('setup.skip') }}</n-button>
-        </n-space>
-      </n-card>
-    </n-card>
-  </AuthShell>
+    <!-- 安装成功后才会出现：把旧站备份导进来 -->
+    <div v-if="showImport" class="asetup-import">
+      <h3>{{ t('setup.importTitle') }}</h3>
+      <p>{{ t('setup.importHint') }}</p>
+      <label class="afile">
+        <input ref="fileEl" type="file" accept=".dnsmgrbk" @change="onFile" />
+        <CloudUploadOutline />
+        <span>{{ importFile?.name || t('setup.importFile') }}</span>
+      </label>
+      <div class="afield">
+        <label for="su-ikey">{{ t('setup.importKey') }}</label>
+        <input id="su-ikey" v-model="importKey" class="ainput" type="password" :placeholder="t('setup.importKey')" autocomplete="off" />
+      </div>
+      <div class="afield">
+        <label for="su-ipass">{{ t('setup.importPassphrase') }}</label>
+        <input id="su-ipass" v-model="importPass" class="ainput" type="password" :placeholder="t('setup.importPassphrase')" autocomplete="off" />
+      </div>
+      <div class="asetup-actions">
+        <button class="btn btn-primary" type="button" :disabled="importBusy || !importFile" @click="doImport">{{ t('setup.importNow') }}</button>
+        <button class="btn btn-ghost" type="button" :disabled="importBusy" @click="skipImport">{{ t('setup.skip') }}</button>
+      </div>
+    </div>
+  </AuthLayout>
 </template>
 
 <script setup lang="ts">
+import { toast } from '../aurora/toast';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { useMessage } from 'naive-ui';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { CloudUploadOutline } from '@vicons/ionicons5';
 import { api } from '../api';
 import { markSetupInstalled } from '../router';
-import AuthShell from '../components/AuthShell.vue';
+import AuthLayout from '../aurora/AuthLayout.vue';
 
 const { t } = useI18n();
 const router = useRouter();
-const message = useMessage();
 const checkBusy = ref(false);
 const installBusy = ref(false);
 const importBusy = ref(false);
@@ -139,7 +149,10 @@ const dbTypeHint = computed(() => {
   return t('setup.sqliteUnavailableHint', { reason: sqliteReason.value || t('setup.sqliteChecking') });
 });
 
-function onDbTypeChange(): void {
+/** 分段按钮：只有真的换了类型才清掉上一次的检测结果 */
+function pickDb(v: 'mysql' | 'sqlite') {
+  if (form.db_type === v) return;
+  form.db_type = v;
   checked.value = false;
   detected.value = false;
 }
@@ -147,7 +160,7 @@ function onDbTypeChange(): void {
 function validateConnection(): boolean {
   if (form.db_type === 'sqlite') return true;
   if (!form.db_host || !form.db_user || !form.db_name) {
-    message.warning(t('setup.dbInfoRequired'));
+    toast.warn(t('setup.dbInfoRequired'));
     return false;
   }
   return true;
@@ -161,14 +174,14 @@ async function onCheck() {
     if (res.code === 0) {
       checked.value = true;
       detected.value = !!res.data.initialized;
-      message.success(res.msg);
+      toast.ok(t('setup.dbOk'));
     } else {
       checked.value = false;
       detected.value = false;
-      message.error(res.msg);
+      toast.error(res.msg);
     }
   } catch (e: any) {
-    message.error(e.message || t('setup.networkError'));
+    toast.error(e.message || t('setup.networkError'));
   } finally {
     checkBusy.value = false;
   }
@@ -176,11 +189,11 @@ async function onCheck() {
 
 async function onInstall() {
   if (!validateConnection()) {
-    message.warning(t('setup.dbConnRequired'));
+    toast.warn(t('setup.dbConnRequired'));
     return;
   }
   if (!detected.value && (!form.admin_username || !form.admin_password)) {
-    message.warning(t('setup.adminRequired'));
+    toast.warn(t('setup.adminRequired'));
     return;
   }
   installBusy.value = true;
@@ -191,16 +204,16 @@ async function onInstall() {
       if (token) {
         installToken.value = token;
         showImport.value = true;
-        message.success(res.msg);
+        toast.ok(t('setup.installed'));
       } else {
-        message.success(res.msg);
+        toast.ok(t('setup.installed'));
         await waitRestart();
       }
     } else {
-      message.error(res.msg);
+      toast.error(res.msg);
     }
   } catch (e: any) {
-    message.error(e.message || t('setup.networkError'));
+    toast.error(e.message || t('setup.networkError'));
   } finally {
     installBusy.value = false;
   }
@@ -226,11 +239,11 @@ async function doImport() {
       body: fd,
     });
     const json = await res.json();
-    if (json.code !== 0) return message.error(json.msg || t('setup.importFailed'));
-    message.success(t('setup.importDone'));
+    if (json.code !== 0) return toast.error(json.msg || t('setup.importFailed'));
+    toast.ok(t('setup.importDone'));
     await waitRestart();
   } catch (e: any) {
-    message.error(e?.message || t('setup.importFailed'));
+    toast.error(e?.message || t('setup.importFailed'));
   } finally {
     importBusy.value = false;
   }
@@ -246,12 +259,12 @@ async function skipImport() {
     });
     const json = await res.json().catch(() => ({}));
     if (json.code !== 0) {
-      message.error(json.msg || t('setup.importFailed'));
+      toast.error(json.msg || t('setup.importFailed'));
       return;
     }
     await waitRestart();
   } catch (e: any) {
-    message.error(e?.message || t('setup.networkError'));
+    toast.error(e?.message || t('setup.networkError'));
   } finally {
     importBusy.value = false;
   }
@@ -283,7 +296,7 @@ async function waitRestart() {
       if (json?.data?.installed) {
         if (waitStopped) return;
         markSetupInstalled();
-        message.success(t('setup.installDone'));
+        toast.ok(t('setup.installDone'));
         router.push('/login');
         return;
       }
@@ -291,7 +304,7 @@ async function waitRestart() {
       // 进程重启中，继续等待
     }
   }
-  if (!waitStopped) message.warning(t('setup.stillStarting'));
+  if (!waitStopped) toast.warn(t('setup.stillStarting'));
 }
 
 async function probeStatus() {
@@ -323,14 +336,36 @@ onBeforeUnmount(() => {
   }
 });
 </script>
-<style scoped>
-.text-dim {
-  color: var(--app-text-3);
-  font-size: 12px;
-}
 
-.db-type-hint {
-  margin: -8px 0 16px;
-  line-height: 1.5;
+<style scoped>
+.ahint {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-4);
+  word-break: break-all;
+}
+.asetup-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 20px;
+}
+.asetup-actions .btn {
+  flex: 1;
+}
+.asetup-import {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.asetup-import h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.asetup-import p {
+  margin: 6px 0 12px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-3);
 }
 </style>

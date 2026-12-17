@@ -75,8 +75,11 @@ export async function findRenewOrders(days: number, q: QueryFn = query): Promise
 export async function findRunningOrders(q: QueryFn = query): Promise<any[]> {
   const placeholders = ACTIVE_STATUSES.map(() => '?').join(',');
   return q(
+    // 已开始申请的订单（status 0/1/2）不论自动续签开关都应继续推进到出结果：
+    // 用户手动续签后关掉自动续签，或手动导入之外的订单被手工重置，都不该卡在「待验证」。
+    // 失败的负数状态仍只对 isauto=1 自动重试，避免替关闭自动续签的订单反复重试上游。
     `SELECT id FROM ${table('cert_order')}
-       WHERE isauto = 1
+       WHERE (isauto = 1 OR status IN (0, 1, 2))
          AND (islock = 0 OR islock IS NULL OR locktime IS NULL OR locktime < DATE_SUB(NOW(), INTERVAL 1 HOUR))
          AND COALESCE(retry2, 0) < 3
          AND status IN (${placeholders})

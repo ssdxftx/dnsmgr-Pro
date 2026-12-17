@@ -1,72 +1,72 @@
-import { createRouter, createWebHistory } from 'vue-router';
-import { getToken, getUser } from './api';
-import { isAdminUser, requiresAdmin } from './lib/admin';
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
+import { getToken } from './api';
+import { legacyTarget } from './lib/v2map';
 
-const routes = [
+/**
+ * 只有三个公开页在 `/v2` 之外：安装向导、登录、注册。
+ * 其余旧地址全部由 `legacyTarget` 翻译成 `/v2/*` —— 旧壳层（`layouts/MainLayout.vue`
+ * 与 `views/` 下那 52 个页面）不再注册任何路由，也就不再被打包。
+ */
+const routes: RouteRecordRaw[] = [
   { path: '/setup', component: () => import('./views/Setup.vue'), meta: { public: true } },
   { path: '/login', component: () => import('./views/Login.vue'), meta: { public: true } },
+  { path: '/register', component: () => import('./views/Register.vue'), meta: { public: true } },
+  { path: '/accept-invite', component: () => import('./views/AcceptInvite.vue'), meta: { public: true } },
   {
-    path: '/',
-    component: () => import('./layouts/MainLayout.vue'),
+    path: '/v2',
+    component: () => import('./aurora/AuroraShell.vue'),
     children: [
-      { path: '', redirect: '/dashboard' },
-      { path: 'dashboard', component: () => import('./views/Dashboard.vue'), meta: { titleKey: 'route.dashboard' } },
-      { path: 'my-accounts', redirect: '/backup?tab=vault' },
-      { path: 'my-backup', redirect: '/backup?tab=mine' },
-      { path: 'backup', component: () => import('./views/Backup.vue'), meta: { titleKey: 'route.backup' } },
-      { path: 'domains', component: () => import('./views/DomainList.vue'), meta: { titleKey: 'route.domains' } },
-      { path: 'domains/:id/records', component: () => import('./views/RecordList.vue'), meta: { titleKey: 'route.records' } },
-      { path: 'domains/:id/records/import', component: () => import('./views/RecordImport.vue'), meta: { titleKey: 'route.recordImport' } },
-      { path: 'domains/:id/weight', component: () => import('./views/RecordWeight.vue'), meta: { titleKey: 'route.recordWeight' } },
-      { path: 'domains/:id/alias', component: () => import('./views/RecordAlias.vue'), meta: { titleKey: 'route.recordAlias' } },
-      { path: 'domains/:id/recordlog', component: () => import('./views/RecordLog.vue'), meta: { titleKey: 'route.recordLog' } },
-      { path: 'dns-accounts', component: () => import('./views/DnsAccount.vue'), meta: { titleKey: 'route.dnsAccounts' } },
-      { path: 'cdn-accounts', component: () => import('./views/CdnAccount.vue'), meta: { titleKey: 'route.cdnAccounts' } },
-      { path: 'cdn-domains', component: () => import('./views/CdnDomain.vue'), meta: { titleKey: 'route.cdnDomains' } },
-      { path: 'statistics', component: () => import('./views/Statistics.vue'), meta: { titleKey: 'route.statistics' } },
-      { path: 'statistics/:route', component: () => import('./views/StatisticsDetail.vue'), meta: { titleKey: 'route.statistics' } },
-      { path: 'cache-refresh', component: () => import('./views/CachePurge.vue'), meta: { titleKey: 'route.cacheRefresh' } },
-      { path: 'preheat-tasks', component: () => import('./views/PreheatTask.vue'), meta: { titleKey: 'route.preheatTasks' } },
-      { path: 'dns-check', component: () => import('./views/DnsCheckTask.vue'), meta: { titleKey: 'route.dnsCheck' } },
-      { path: 'cdn-zones', component: () => import('./views/CdnZone.vue'), meta: { titleKey: 'route.cdnZones' } },
-      { path: 'cdn-accounts/:aid/esa-api', component: () => import('./views/CdnEsaApi.vue'), meta: { titleKey: 'route.cdnEsaApi' } },
-      { path: 'cdn-accounts/:aid/esa-console', component: () => import('./views/CdnEsaConsole.vue'), meta: { titleKey: 'route.cdnEsaConsole' } },
-      { path: 'cdn-zones/:aid/:zoneId', component: () => import('./views/CdnZoneSetting.vue'), meta: { titleKey: 'route.cdnZones' } },
-      // 规则引擎已内嵌到 CDN 站点页（抽屉），保留旧链接重定向，避免书签 404
-      { path: 'cf-rules', redirect: '/cdn-zones' },
-      { path: 'cdn-domains/:id/setting', component: () => import('./views/CdnDomainSetting.vue'), meta: { titleKey: 'route.cdnSetting' } },
-      // 自定义主机名已内嵌到 CDN 站点页的规则引擎抽屉，旧链接重定向
-      { path: 'cloudflare/domains/:id/hostnames', redirect: '/cdn-domains' },
-      { path: 'cloudflare/accounts/:id/tunnels', component: () => import('./views/CfTunnels.vue'), meta: { titleKey: 'route.cfTunnels' } },
-      { path: 'expire-notice', component: () => import('./views/ExpireNotice.vue'), meta: { titleKey: 'route.expireNotice' } },
-      { path: 'totp', component: () => import('./views/TotpSet.vue'), meta: { titleKey: 'route.totp' } },
-      { path: 'preferences', component: () => import('./views/Preferences.vue'), meta: { titleKey: 'route.preferences' } },
-      { path: 'cert-accounts', component: () => import('./views/CertAccount.vue'), meta: { titleKey: 'route.certAccounts' } },
-      { path: 'cert-cname', component: () => import('./views/CertCname.vue'), meta: { titleKey: 'route.certCname' } },
-      { path: 'cert-orders', component: () => import('./views/CertOrder.vue'), meta: { titleKey: 'route.certOrders' } },
-      { path: 'cert-settings', component: () => import('./views/CertSet.vue'), meta: { titleKey: 'route.certSettings' } },
-      { path: 'deploy-accounts', component: () => import('./views/DeployAccount.vue'), meta: { titleKey: 'route.deployAccounts' } },
-      { path: 'deploy-tasks', component: () => import('./views/DeployTask.vue'), meta: { titleKey: 'route.deployTasks' } },
-      { path: 'dm-overview', component: () => import('./views/DmOverview.vue'), meta: { titleKey: 'route.dmOverview' } },
-      { path: 'dm-tasks', component: () => import('./views/DmTask.vue'), meta: { titleKey: 'route.dmTasks' } },
-      { path: 'dm-tasks/add', component: () => import('./views/DmTaskForm.vue'), meta: { titleKey: 'route.dmTaskAdd' } },
-      { path: 'dm-tasks/:id/edit', component: () => import('./views/DmTaskForm.vue'), meta: { titleKey: 'route.dmTaskEdit' } },
-      { path: 'dm-tasks/:id', component: () => import('./views/DmTaskInfo.vue'), meta: { titleKey: 'route.dmTaskInfo' } },
-      { path: 'optimize-tasks', component: () => import('./views/OptimizeList.vue'), meta: { titleKey: 'route.optimizeTasks' } },
-      { path: 'optimize-tasks/add', component: () => import('./views/OptimizeForm.vue'), meta: { titleKey: 'route.optimizeAdd' } },
-      { path: 'optimize-tasks/:id/edit', component: () => import('./views/OptimizeForm.vue'), meta: { titleKey: 'route.optimizeEdit' } },
-      { path: 'optimize-settings', component: () => import('./views/OptimizeSet.vue'), meta: { titleKey: 'route.optimizeSettings' } },
-      { path: 'schedule-tasks', component: () => import('./views/ScheduleList.vue'), meta: { titleKey: 'route.scheduleTasks' } },
-      { path: 'schedule-tasks/add', component: () => import('./views/ScheduleForm.vue'), meta: { titleKey: 'route.scheduleAdd' } },
-      { path: 'schedule-tasks/:id/edit', component: () => import('./views/ScheduleForm.vue'), meta: { titleKey: 'route.scheduleEdit' } },
-      { path: 'system-settings', component: () => import('./views/SystemSet.vue'), meta: { titleKey: 'route.systemSettings' } },
-      { path: 'mcp', component: () => import('./views/McpAccess.vue'), meta: { titleKey: 'route.mcp' } },
-      { path: 'logs', component: () => import('./views/UserLog.vue'), meta: { titleKey: 'route.logs' } },
-      { path: 'about', component: () => import('./views/About.vue'), meta: { titleKey: 'route.about' } },
-      // 兜底：未匹配的路径不再渲染成整页空白，统一进 404 页
-      { path: ':pathMatch(.*)*', component: () => import('./views/NotFound.vue'), meta: { titleKey: 'route.notFound' } },
+      { path: '', redirect: '/v2/overview' },
+      { path: 'overview', component: () => import('./aurora/views/Overview.vue'), meta: { title: '总览' } },
+      { path: 'inbox', component: () => import('./aurora/views/Inbox.vue'), meta: { title: '风险与待办' } },
+      { path: 'domains', component: () => import('./aurora/views/Domains.vue'), meta: { title: '域名' } },
+      { path: 'domains/:id', component: () => import('./aurora/views/DomainWorkspace.vue'), meta: { title: '解析工作台' } },
+      { path: 'domains/:id/import', component: () => import('./aurora/views/RecordImport.vue'), meta: { title: '导入记录' } },
+      { path: 'domains/:id/copy', component: () => import('./aurora/views/RecordCopy.vue'), meta: { title: '复制记录' } },
+      { path: 'runs', component: () => import('./aurora/views/Runs.vue'), meta: { title: '运行记录' } },
+      { path: 'analytics', component: () => import('./aurora/views/Analytics.vue'), meta: { title: '流量分析' } },
+      { path: 'audit', component: () => import('./aurora/views/Audit.vue'), meta: { title: '审计日志' } },
+      { path: 'availability', component: () => import('./aurora/views/Availability.vue'), meta: { title: '可用性' } },
+      { path: 'users', component: () => import('./aurora/views/Users.vue'), meta: { title: '用户与权限' } },
+      { path: 'notify', component: () => import('./aurora/views/Notify.vue'), meta: { title: '通知渠道' } },
+      { path: 'integrations', component: () => import('./aurora/views/Integrations.vue'), meta: { title: '集成与 API' } },
+      { path: 'mcp', component: () => import('./aurora/views/Mcp.vue'), meta: { title: 'MCP 接入' } },
+      { path: 'backup', component: () => import('./aurora/views/Backup.vue'), meta: { title: '备份与恢复' } },
+      { path: 'settings', component: () => import('./aurora/views/Settings.vue'), meta: { title: '系统参数' } },
+      { path: 'about', component: () => import('./aurora/views/About.vue'), meta: { title: '关于' } },
+      { path: 'account/security', component: () => import('./aurora/views/AccountSecurity.vue'), meta: { title: '安全设置' } },
+      { path: 'sso', component: () => import('./aurora/views/Sso.vue'), meta: { title: '单点登录' } },
+      { path: 'directory', component: () => import('./aurora/views/Directory.vue'), meta: { title: '目录同步' } },
+      { path: 'preferences', component: () => import('./aurora/views/Preferences.vue'), meta: { title: '个人偏好' } },
+      { path: 'deploy', component: () => import('./aurora/views/Deploy.vue'), meta: { title: '部署任务' } },
+      { path: 'deploy-accounts', component: () => import('./aurora/views/DeployAccounts.vue'), meta: { title: '部署账户' } },
+      { path: 'graph', component: () => import('./aurora/views/Graph.vue'), meta: { title: '资产图谱' } },
+      { path: 'sites', component: () => import('./aurora/views/Sites.vue'), meta: { title: '站点' } },
+      { path: 'site-rules', component: () => import('./aurora/views/SiteRules.vue'), meta: { title: '站点策略' } },
+      { path: 'edge-tasks', component: () => import('./aurora/views/EdgeTasks.vue'), meta: { title: '边缘任务' } },
+      { path: 'sites/:id', component: () => import('./aurora/views/SiteWorkspace.vue'), meta: { title: '站点工作台' } },
+      { path: 'tasks', component: () => import('./aurora/views/Tasks.vue'), meta: { title: '任务中心' } },
+      { path: 'schedules', component: () => import('./aurora/views/Schedules.vue'), meta: { title: '定时变更' } },
+      { path: 'optimize', component: () => import('./aurora/views/PreferIp.vue'), meta: { title: '优选 IP' } },
+      { path: 'chains', component: () => import('./aurora/views/Chains.vue'), meta: { title: '依赖编排' } },
+      { path: 'retries', component: () => import('./aurora/views/Retries.vue'), meta: { title: '失败重试' } },
+      { path: 'approvals', component: () => import('./aurora/views/Approvals.vue'), meta: { title: '变更审批' } },
+      { path: 'oncall', component: () => import('./aurora/views/OnCall.vue'), meta: { title: '值班交接' } },
+      { path: 'alerts', component: () => import('./aurora/views/Alerts.vue'), meta: { title: '告警中心' } },
+      { path: 'incidents', component: () => import('./aurora/views/Incidents.vue'), meta: { title: '事故复盘' } },
+      { path: 'probes', component: () => import('./aurora/views/Probes.vue'), meta: { title: '解析监控' } },
+      { path: 'schedule', component: () => import('./aurora/views/Schedule.vue'), meta: { title: '调度日历' } },
+      { path: 'certificates', component: () => import('./aurora/views/Certificates.vue'), meta: { title: '证书' } },
+      { path: 'certificates/new', component: () => import('./aurora/views/CertificateWizard.vue'), meta: { title: '申请证书' } },
+      { path: 'providers', component: () => import('./aurora/views/Providers.vue'), meta: { title: '服务商与凭据' } },
+      { path: 'credentials', component: () => import('./aurora/views/Credentials.vue'), meta: { title: '凭据轮换' } },
+      { path: 'credentials/revoke', component: () => import('./aurora/views/Revoke.vue'), meta: { title: '应急吊销' } },
+      // 拼错的 /v2/* 交给 404 页解释，不再静默丢回总览
+      { path: ':pathMatch(.*)*', component: () => import('./aurora/views/NotFound.vue'), meta: { title: '页面不存在', crumb: '404' } },
     ],
   },
+  // 旧壳层下线：所有旧地址在这里一次性翻译，书签不失效、不留 404
+  { path: '/:pathMatch(.*)*', redirect: (to) => legacyTarget(to.path, to.query as Record<string, any>) },
 ];
 
 const router = createRouter({
@@ -126,37 +126,6 @@ router.beforeEach(async (to, from, next) => {
   if (!setupInstalled) return next('/setup');
   if (to.meta.public) return next();
   if (!getToken()) return next('/login');
-  // 根路径按角色落地：普通用户直接进域名列表，避免先跳管理员 Dashboard 再被守卫弹回。
-  if (to.path === '/dashboard' && to.redirectedFrom?.path === '/' && !isAdminUser(getUser())) return next('/domains');
-  // 管理员页面仅管理员可进入（服务端仍会二次校验）
-  if (requiresAdmin(to.path) && !isAdminUser(getUser())) {
-    const u = getUser();
-    if (to.path.startsWith('/statistics') && Number(u?.stat_cache) === 1) return next();
-    return next('/domains');
-  }
-  // CDN 相关路由：aid 必须为正整数；带 zoneId 的路由同时校验 zoneId
-  if (to.params.aid !== undefined) {
-    const aid = Number(to.params.aid);
-    if (!Number.isInteger(aid) || aid <= 0) return next('/cdn-zones');
-  }
-  if (to.params.zoneId !== undefined && !String(to.params.zoneId).trim()) return next('/cdn-zones');
-  // 带参数路由的 id 必须是正整数，避免 Number('abc')=NaN 直接进接口（页面回显 #NaN、报错无意义）
-  if (to.params.id !== undefined) {
-    const id = Number(to.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      const listMap: [string, string][] = [
-        ['/domains/', '/domains'],
-        ['/cdn-domains/', '/cdn-domains'],
-        ['/cloudflare/domains/', '/cdn-domains'],
-        ['/cloudflare/accounts/', '/cdn-accounts'],
-        ['/dm-tasks/', '/dm-tasks'],
-        ['/optimize-tasks/', '/optimize-tasks'],
-        ['/schedule-tasks/', '/schedule-tasks'],
-      ];
-      const fallback = listMap.find(([p]) => to.path.startsWith(p))?.[1] || '/domains';
-      return next(fallback);
-    }
-  }
   next();
 });
 

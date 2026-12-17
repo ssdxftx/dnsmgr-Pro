@@ -1,6 +1,6 @@
 {
   "name": "dnsmgr-backend",
-  "version": "1.37.10",
+  "version": "1.38.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,26 @@
     "check:sqlite": "tsx scripts/check-sqlite.ts",
     "check:mysql": "tsx scripts/check-mysql.ts",
     "check:cross": "tsx scripts/check-cross.ts",
-    "check:mcp": "tsx scripts/check-mcp.ts"
+    "check:mcp": "tsx scripts/check-mcp.ts",
+    "check:credentials": "tsx scripts/check-credentials.ts",
+    "check:alerts": "tsx scripts/check-alerts.ts",
+    "check:pulse": "tsx scripts/check-pulse.ts",
+    "check:taskday": "tsx scripts/check-taskday.ts",
+    "check:sites": "tsx scripts/check-sites.ts",
+    "check:personal": "tsx scripts/check-personal.ts",
+    "check:activity": "tsx scripts/check-activity.ts",
+    "check:sessions": "tsx scripts/check-sessions.ts",
+    "check:probe": "tsx scripts/check-probe.ts",
+    "check:recovery": "tsx scripts/check-recovery.ts",
+    "check:devices": "tsx scripts/check-devices.ts",
+    "check:totp": "tsx scripts/check-totp.ts",
+    "check:backup-api": "tsx scripts/check-backup-api.ts",
+    "check:cert-api": "tsx scripts/check-cert-api.ts",
+    "check:deploy-api": "tsx scripts/check-deploy-api.ts",
+    "check:p0-api": "tsx scripts/check-p0-api.ts",
+    "check:p1-api": "tsx scripts/check-p1-api.ts",
+    "check:p2-api": "tsx scripts/check-p2-api.ts",
+    "check:p3-api": "tsx scripts/check-p3-api.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1153.0",

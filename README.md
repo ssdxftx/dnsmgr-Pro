@@ -31,7 +31,7 @@ npm run dev
 | 维度 | 彩虹 DNS | 彩虹 DNS Pro |
 | --- | --- | --- |
 | 后端 | PHP 8（ThinkPHP） | Node.js / TypeScript（Fastify） |
-| 前端 | 服务端渲染 + jQuery / Bootstrap | Vue 3 + Naive UI（SPA，前后端分离） |
+| 前端 | 服务端渲染 + jQuery / Bootstrap | Vue 3 + Aurora UI（SPA，前后端分离） |
 | 接口 | ThinkPHP 路由 | RESTful JSON API |
 | 初始化 | PHP 网页安装向导 | Web 安装向导 + 启动自动迁移 |
 | 用户体系 | 管理员后台添加用户 | 自助注册、TOTP、私有/共享账户、域名与子域名授权、审计日志 |
@@ -98,12 +98,26 @@ npm run dev
 
 ### 多用户、通知与系统
 
-- **多用户体系**：超级管理员、管理员、普通用户；支持自助注册（邮箱验证码或注册码，可配置开关与方式）、TOTP 两步验证、密码重置、账号启停、域名与子域名授权、只读权限、统计查看权限。
-- **通知通道**：邮件（SMTP、SendCloud、阿里云邮件推送）、WxPusher、Telegram、QQ 机器人、钉钉、企业微信、飞书/Lark、自定义 Webhook。
-- **MCP 接口**：`/mcp` 提供 JSON-RPC 2.0 MCP 服务，在彩虹 DNS 2.22 契约基础上扩展为 69 个工具、452 个动作，覆盖域名、解析记录、SSL 证书、证书部署、Cloudflare、CDN 与高级规则/安全/边缘/流量/计费、DNS 检测、审计、异步任务、备份、系统设置、用户、事件回调、CF 规则与保险库状态；推荐使用 `X-API-Key`，并可在「系统设置 → 旧版接口兼容」中开启 MCP 旧版兼容，继续接受 `Authorization: Bearer <uid>:<apikey>`。
+- **多用户体系**：超级管理员、管理员、普通用户；支持自助注册（邮箱验证码或注册码，可配置开关与方式）、一次性邀请链接、TOTP 两步验证、可信设备、登录会话管理、恢复码、密码重置、账号启停、域名与子域名授权、只读权限、统计查看权限。
+- **通知通道**：邮件（SMTP、SendCloud、阿里云邮件推送）、WxPusher、Telegram、QQ 机器人、钉钉、企业微信、飞书/Lark、自定义 Webhook；支持事件路由开关、夜间静默/防刷屏、发送记录与重发。
+- **MCP 接口**：`/mcp` 提供 JSON-RPC 2.0 MCP 服务，在彩虹 DNS 2.22 契约基础上扩展为 69 个工具、452 个动作，覆盖域名、解析记录、SSL 证书、证书部署、Cloudflare、CDN 与高级规则/安全/边缘/流量/计费、DNS 检测、审计、异步任务、备份、系统设置、用户、事件回调、CF 规则与保险库状态；推荐使用 `X-API-Key`，并可在「系统设置 → 旧版接口兼容」中开启 MCP 旧版兼容，继续接受 `Authorization: Bearer <uid>:<apikey>`；管理页支持只读模式、客户端接入配置与令牌吊销。
 - **接口与集成**：`/api/v1` 提供 RESTful JSON API（`/api` 为兼容别名），使用 Bearer 会话令牌或可限定作用域、有效期、IP 白名单的 `X-API-Key`；支持 `Idempotency-Key` 幂等写请求、`X-Reauth-Token` 敏感操作二次确认、统一异步任务、事件回调、`/api/openapi.json` 与 `/api/docs`；支持 CORS 来源白名单与 cron 触发地址。
 - **系统设置**：站点配置、注册策略、通知配置、全局 HTTP/HTTPS/SOCKS 代理、统计缓存、审计保留天数、cron 密钥与测试发送。
-- **体验**：简体中文与 English 双语、浅色/深色主题、桌面/平板/移动端响应式布局、列表页缓存、图表统计与快捷操作仪表盘。
+- **体验**：自研 Aurora UI（`/v2/*`）覆盖总览、域名工作台、CDN 站点、证书、任务、审计等 45 个页面；浅色/深色主题、桌面/平板/移动端响应式布局；登录、注册与安装向导支持简体中文 / English，业务页面文案目前以中文为主。
+
+### 稳定性与治理（1.38.0）
+
+- **风险与待办**：聚合证书到期/失败、域名到期、部署失败、凭据异常等真实信号，支持稍后（snooze）、忽略与恢复，状态按用户隔离。
+- **告警中心**：从证书、域名、部署与凭据派生告警，支持认领、静默、关闭与误报标记。
+- **值班交接**：一线值班排班（09:00 换班）、换班与替班标记、催办、三级升级、值班静默；新告警按当日排班写入通知日志，不重复推送。
+- **事故复盘**：事故记录、状态机（进行中 → 已缓解 → 复盘中 → 已关闭）、由人工事件 + 关联告警 + 窗口内失败作业拼成的时间线、改进项跟进。
+- **失败重试**：按策略（4 条默认策略）对失败/部分成功后台作业分类入队、退避重试、耗尽处理；复用统一任务队列，队列条目支持立即重试与放弃。
+- **站点策略**：跨站点统一管理强制 HTTPS 与缓存时长，复用厂商下发通道；不支持的站点标为不适用，逐站点记录下发结果与厂商原文。
+- **变更审批**：按风险分与审批规则（删除类双人、高风险、生产解析批量、低风险自助）进入审批，四眼原则、驳回理由、撤回与过期失效；首期自动执行器支持「删除域名」，执行需重输登录密码。
+- **单点登录**：OIDC 授权码 + PKCE（发现文档、state/nonce、RS256 id_token 验签、一次性 ticket 换会话）；首次登录按规则建号且不自动授予超管，强制 SSO 下保留本地超管应急入口；SAML / LDAP 暂未支持。
+- **目录同步**：SCIM 2.0 只读拉取用户与组，差异预览后手动应用；不自动停用本地超管与 SSO 绑定账号，停用即自增 `token_version` 使旧会话失效。
+- **凭据中心与部署账户**：凭据轮换计划与排期、回滚窗口、应急吊销三步执行；部署账户凭据加密落库、两步验证与启停控制。
+- **资产图谱**：按当前用户可见范围聚合域名、账户、证书、部署任务与 CDN 站点的真实外键关系。
 
 ---
 
@@ -294,7 +308,7 @@ Vue 运行时与 ECharts 拆为独立 chunk，升级业务代码时依赖 chunk 
 ## 技术栈与目录结构
 
 - **后端**：Node.js 22、TypeScript、Fastify 5、mysql2 / node:sqlite、JWT、bcrypt、nodemailer、ssh2、AWS S3 SDK、undici。
-- **前端**：Vue 3、Vue Router、Pinia、Naive UI、ECharts、Vite。
+- **前端**：Vue 3、Vue Router、Pinia、Vite、ECharts（Aurora UI 为自研设计系统，不依赖第三方组件库）。
 - **数据库**：SQLite（单实例，默认在持久化卷上启用）或 MySQL 5.7+ / MariaDB，表前缀默认 `dnsmgr_`。
 - **运行方式**：生产环境由 Fastify 同进程提供 API 与前端静态文件；开发环境由 Vite 代理 `/api` 到后端。
 
@@ -302,38 +316,39 @@ Vue 运行时与 ECharts 拆为独立 chunk，升级业务代码时依赖 chunk 
 dnsmgr-Pro/
 ├── backend/                  # Node.js + TypeScript + Fastify
 │   ├── src/
-│   │   ├── routes/           # 认证、域名、CDN、证书、部署、备份、审计等接口
-│   │   ├── lib/              # DNS/CDN/证书/部署 Provider、调度器、保险库、备份等
+│   │   ├── routes/           # 认证、域名、CDN、证书、部署、备份、审计、值班、审批等接口
+│   │   ├── lib/              # Provider、调度器、保险库、备份、重试/值班/审批/SSO 等领域模块
 │   │   ├── db/               # MySQL / SQLite 驱动、方言翻译与元数据查询
 │   │   ├── sql/              # 建表 SQL
 │   │   ├── migrate.ts        # 启动自动迁移
 │   │   ├── installer.ts      # 安装与绑定逻辑
 │   │   └── index.ts          # 进程入口
-│   └── scripts/              # 接口审计与备份校验脚本
-├── frontend/                 # Vue 3 + Naive UI + Vite
+│   └── scripts/              # 接口契约、迁移、备份等自检脚本
+├── frontend/                 # Vue 3 + Aurora UI + Vite
 │   └── src/
-│       ├── views/            # 业务页面
-│       ├── components/       # 通用组件
-│       ├── i18n/             # 简体中文与英文
-│       ├── layouts/          # 桌面与移动端布局
+│       ├── aurora/           # v2 界面：views / 模型 / 组件 / 导航 / mock
+│       ├── views/            # 登录、注册、安装向导、接受邀请
+│       ├── i18n/             # 简体中文与英文（认证与安装流程）
 │       └── router.ts         # 前端路由与权限守卫
 ├── deploy/                   # Kubernetes 清单与 CDN 缓存文档
 ├── docs/                     # 移动端 UI 约定等开发文档
-├── scripts/                  # 发布与缓存头校验脚本
+├── scripts/                  # 发布脚本
 ├── Dockerfile                # 多阶段构建（前端构建 + 后端运行）
 ├── docker-compose.yml
+├── CHANGELOG.md
 └── .env.example
 ```
 
 ### 开发校验
 
 ```bash
-# 后端类型检查
+# 后端类型检查与自检
 cd backend
 npx tsc --noEmit
 npm run check:audit
 npm run check:backup
 npm run check:sqlite
+npm run check:p0-api && npm run check:p1-api && npm run check:p2-api && npm run check:p3-api
 # 可选：MySQL 冒烟测试与 SQLite ↔ MySQL 跨库备份测试（需设置 DB_HOST / DB_USER / DB_NAME 等）
 npm run check:mysql
 npm run check:cross
@@ -342,8 +357,13 @@ npm run check:cross
 cd frontend
 npx vue-tsc --noEmit
 npm run check:i18n
-npm run check:mobile
+npm run check:ui
+npm run check:shell
+npm run check:api
+npm run test:logic
 npm run build
+# 浏览器巡检（需先启动 dev/preview 服务，默认检查 43 条 v2 路由）
+npm run check:v2 -- --base=http://localhost:5173
 ```
 
 ---

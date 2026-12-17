@@ -3,6 +3,7 @@ import { configSet } from '../../config.js';
 import { getDnsProvider } from '../dns/factory.js';
 import { fmtDateTime, mapPool } from '../util.js';
 import { enqueueAudit, nowStr } from '../audit/store.js';
+import { recordRun } from '../tasks/dayLog.js';
 
 function getDnsType(value: string): string {
   if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(value)) return 'A';
@@ -90,8 +91,12 @@ export async function executeAll(): Promise<boolean> {
         await query(`UPDATE ${table('sctask')} SET retry = 0 WHERE id = ?`, [row.id]).catch(() => undefined);
       }
       console.log('定时切换任务' + row.id + '执行成功');
+      /* 逐日记录：主表只留最后一次执行时间，心跳的历史要靠这一行 */
+      await recordRun('switch', Number(row.id), 's');
     } catch (e: any) {
       console.log('定时切换任务' + row.id + '执行失败,' + e.message);
+      /* 失败也记：只记成功的日表，看起来会比实际健康 */
+      await recordRun('switch', Number(row.id), 'f', e.message);
       if (e instanceof PermanentTaskError) {
         // 配置错误重试无意义：停用任务，避免每分钟重试形成日志与上游接口风暴
         await query(`UPDATE ${table('sctask')} SET active = 0, nexttime = 0 WHERE id = ?`, [row.id]).catch(() => undefined);

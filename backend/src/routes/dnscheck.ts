@@ -6,6 +6,7 @@ import { fmtDateTime, escapeLike, parseRunTime } from '../lib/util.js';
 import { hitRateLimit } from '../lib/rateLimit.js';
 import { withDistributedLock } from '../lib/scheduler/distLock.js';
 import { getEffectivePermissions } from '../lib/accounts/visibility.js';
+import { buildOverview, probeTask, pruneProbeResults } from '../lib/dns/probe.js';
 
 const authenticate = (app: FastifyInstance) => ({ preHandler: (app as any).authenticate });
 
@@ -30,24 +31,51 @@ export default async function dnsCheckRoutes(app: FastifyInstance) {
 
   // 任务列表：管理员看全部，普通用户只看自己的
   app.get('/api/dns-check/tasks', auth, async (req: any) => {
-    const isAdmin = checkLevel(req.user, 2);
-    // JOIN 域名表取名称，替代「另查前 2000 条域名做映射」（后者在域名超 2000 时任务行domain_name 为空）。
-    // 私有 DNS 账户的任务只对所有者可见，管理员也不能通过任务列表读取他人私有域名信息。
-    const scope = isAdmin
-      ? `(A.visibility IS NULL OR A.visibility <> 'private' OR A.owner_uid = ?)`
-      : `T.uid = ? AND (A.visibility IS NULL OR A.visibility <> 'private' OR A.owner_uid = ?)`;
-    const params = isAdmin ? [Number(req.user.uid)] : [Number(req.user.uid), Number(req.user.uid)];
-    const rows = await query(
+    const data = await loadVisibleTasks(req.user);
+    return { code: 0, data };
+  });
+
+  /**
+   * 可用性页的数据：每个任务最近一轮的三条线路 + 24 小时历史 + 汇总。
+   *
+   * 只有任务本身没有结果时，页面显示「未拨测」而不是「正常」：
+   * 一个从没拨过的任务，和一条三条线路都通的记录，是两件事。
+   */
+  app.get('/api/dns-check/probe', auth, async (req: any) => {
+    const tasks = await loadVisibleTasks(req.user);
+    const data = await buildOverview(tasks);
+    return { code: 0, data };
+  });
+
+  /**
+   * 立即拨测：三个递归解析器各问一遍，写历史，返回这一个任务的最新视图。
+   *
+   * 与 /run 的分工：/run 跑的是「整域全量记录比对」（决定告警，可能几十次解析），
+   * 这里是「一条代表记录 × 三条线路」（决定可用性趋势，固定三次解析）。
+   * 前者慢、按周期跑；后者快、可以随手点。
+   */
+  app.post('/api/dns-check/tasks/:id/probe', auth, async (req: any) => {
+    const id = Number(req.params.id);
+    const row: any = await queryOne(
       `SELECT T.*, D.name AS domain_name
          FROM ${table('dns_check_task')} T
          LEFT JOIN ${table('domain')} D ON T.did = D.id
-         LEFT JOIN ${table('account')} A ON D.aid = A.id
-        WHERE ${scope}
-        ORDER BY T.id DESC`,
-      params,
+        WHERE T.id = ?`,
+      [id],
     );
-    const data = rows.map((r: any) => ({ ...r }));
-    return { code: 0, data };
+    if (!row) return { code: -1, msg: '任务不存在' };
+    if (!checkLevel(req.user, 2) && Number(row.uid) !== req.user.uid) return { code: -1, msg: '无权限' };
+    if (!(await canAccessDomain(req.user, Number(row.did)))) return { code: -1, msg: '无权限拨测该域名' };
+    // 比 /run 宽松：这里是三条 DNS 查询，不是全量比对；「全部拨测」会逐个调这条，
+    // 限太死会让按钮在第二个任务上就失败。
+    if (!hitRateLimit(`dnsprobe:${req.user.uid}`, 60, 10 * 60_000)) {
+      return { code: -1, msg: '拨测过于频繁，请稍后再试' };
+    }
+    const r = await probeTask(row);
+    if (!r.ok) return { code: -1, msg: r.reason || '拨测失败：没有可拨测的记录' };
+    await pruneProbeResults();
+    const overview = await buildOverview([row]);
+    return { code: 0, msg: '拨测完成', data: overview.tasks[0] };
   });
 
   // 普通用户可选的域名（其授权范围内的域名）
@@ -227,6 +255,26 @@ export default async function dnsCheckRoutes(app: FastifyInstance) {
     await query(`DELETE FROM ${table('dns_check_task')} WHERE id = ?`, [id]);
     return { code: 0, msg: '删除成功' };
   });
+}
+
+/** 当前用户能看到的检测任务（管理员看全部，但他人私有账户下的任务仍然排除） */
+async function loadVisibleTasks(user: any): Promise<any[]> {
+  const isAdmin = checkLevel(user, 2);
+  // JOIN 域名表取名称，替代「另查前 2000 条域名做映射」（后者在域名超 2000 时任务行 domain_name 为空）。
+  // 私有 DNS 账户的任务只对所有者可见，管理员也不能通过任务列表读取他人私有域名信息。
+  const scope = isAdmin
+    ? `(A.visibility IS NULL OR A.visibility <> 'private' OR A.owner_uid = ?)`
+    : `T.uid = ? AND (A.visibility IS NULL OR A.visibility <> 'private' OR A.owner_uid = ?)`;
+  const params = isAdmin ? [Number(user.uid)] : [Number(user.uid), Number(user.uid)];
+  return query(
+    `SELECT T.*, D.name AS domain_name
+       FROM ${table('dns_check_task')} T
+       LEFT JOIN ${table('domain')} D ON T.did = D.id
+       LEFT JOIN ${table('account')} A ON D.aid = A.id
+      WHERE ${scope}
+      ORDER BY T.id DESC`,
+    params,
+  );
 }
 
 async function canAccessDomain(user: any, did: number): Promise<boolean> {

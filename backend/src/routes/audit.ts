@@ -164,6 +164,89 @@ export default async function auditRoutes(app: FastifyInstance) {
       },
     };
   });
+
+  /**
+   * 近 7 天活跃度：热力图要的是「哪几个小时在动」，不是每条日志。
+   * 只取 7 天、只取 4 列，在内存里聚合——SQL 侧按小时分桶在 MySQL 与 SQLite 上写法不同，
+   * 而这几千行数据不值得为它维护两套 SQL。
+   */
+  app.get('/api/audit/activity', auth, async (req: any) => {
+    const isAdmin = checkLevel(req.user, 2);
+    const now = new Date();
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const keys: string[] = [];
+    const metas: { key: string; label: string; short: string }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const key = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+      keys.push(key);
+      metas.push({
+        key,
+        label: i === 0 ? '今天' : i === 1 ? '昨天' : WEEK[d.getDay()],
+        short: `${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
+      });
+    }
+
+    let where = ' WHERE addtime >= ?';
+    const params: any[] = [`${keys[0]} 00:00:00`];
+    if (!isAdmin) {
+      where += ' AND uid = ?';
+      params.push(Number(req.user.uid));
+    }
+    const rows = await query<any>(
+      `SELECT uid, username, action, addtime FROM ${table('audit_log')}${where} ORDER BY id DESC LIMIT 50000`,
+      params,
+    );
+
+    const idx = new Map(keys.map((k, i) => [k, i]));
+    const hours: number[][] = keys.map(() => Array.from({ length: 24 }, () => 0));
+    const users = new Map<number, any>();
+    const actions = new Map<string, number>();
+
+    for (const r of rows) {
+      const s = String(r.addtime || '');
+      const i = idx.get(s.slice(0, 10));
+      if (i === undefined) continue;
+      const h = Number(s.slice(11, 13));
+      if (Number.isFinite(h) && h >= 0 && h < 24) hours[i][h] += 1;
+      const act = String(r.action || '');
+      if (act) actions.set(act, (actions.get(act) || 0) + 1);
+      const uid = Number(r.uid || 0);
+      if (!uid) continue;
+      const prev = users.get(uid) || { uid, name: String(r.username || '未知'), role: '', count: 0, last: '' };
+      prev.count += 1;
+      if (s > prev.last) prev.last = s;
+      users.set(uid, prev);
+    }
+
+    // 角色一次查表补齐：审计表只存 username，等级在 user 表里
+    const uids = [...users.keys()];
+    if (uids.length) {
+      const us = await query<any>(
+        `SELECT id, level, is_super FROM ${table('user')} WHERE id IN (${uids.map(() => '?').join(',')})`,
+        uids,
+      );
+      const role = new Map<number, string>();
+      for (const u of us) role.set(Number(u.id), Number(u.level) >= 2 || Number(u.is_super) === 1 ? '管理员' : '运维');
+      for (const [id, v] of users) v.role = role.get(id) || '';
+    }
+
+    return {
+      code: 0,
+      data: {
+        days: metas.map((m, i) => ({ ...m, hours: hours[i] })),
+        users: [...users.values()].sort((a, b) => b.count - a.count).slice(0, 5),
+        actions: [...actions.entries()]
+          .map(([action, count]) => ({ action, count }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 6),
+        truncated: rows.length >= 50000,
+      },
+    };
+  });
 }
 
 function fmt(d: Date): string {

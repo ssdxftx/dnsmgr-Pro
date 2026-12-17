@@ -1,6 +1,13 @@
 # 移动端 UI 约定与基线
 
-适用范围：`frontend/src`。移动端样式统一收敛在 `src/styles/responsive.css`，桌面端（≥768px）不受影响。
+> **状态：描述的是旧 UI（Naive 组件那一套），已不适用于 `/v2`。**
+> 第 75 阶段删掉了 `src/styles/responsive.css`、`tokens.css`、`ui-consistency.css`，
+> 也删掉了 `TelemetryCard` / `StatCard` / `check:mobile` 这一套。
+> v2 的移动端适配在这三处：`aurora/aurora.css` 的 `@media`（1180 / 1024 / 900 / 760）、
+> 各页 `<style scoped>` 里的 `@media (max-width: 900px)`、认证页的 `aurora/auth.css`。
+> 下面的基线数字与命令仅供理解历史，不要再照着写新页面。
+
+适用范围：`frontend/src`（旧 UI）。
 
 ## 断点
 
@@ -43,7 +50,7 @@
 | 统计页 StatCard | 移动端卡高 69px、末卡跨两列、图表 210px |
 | 统计服务商卡片 | 移动端单列、指标 2 列、详情按钮 36px |
 
-改动后若任一指标偏离 ±5%，需复查 `responsive.css` 与对应页面。
+改动后若任一指标偏离 ±5%，需复查 `aurora/aurora.css` 的 `@media` 段与对应页面。
 
 ## 校验
 

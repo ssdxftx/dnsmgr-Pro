@@ -8,6 +8,8 @@ import { configGet } from '../../config.js';
 import { sendMail } from '../monitor/msgNotice.js';
 import { calcDailyNextRun, fmtDateTime, mapPool } from '../util.js';
 import { withAccountLimit } from '../hostLimit.js';
+import { recordRun } from '../tasks/dayLog.js';
+import { probeTask } from './probe.js';
 
 import { loadAccountConfig } from '../accounts/taskConfig.js';
 
@@ -252,6 +254,7 @@ export async function executeCheckTasks(): Promise<number> {
           [-1, t.id],
         );
         console.error('[dnscheck] 任务 ' + t.id + ' 云端解析获取失败:', error);
+        await recordRun('check', Number(t.id), 'f', String(error));
         run++;
         return;
       }
@@ -264,9 +267,16 @@ export async function executeCheckTasks(): Promise<number> {
       if (issues && issues.length) {
         await notifyHijack(t, issues);
       }
+      /* 有异常但检测本身跑完了：记「部分成功」。它不是失败——检测是好的，
+         是解析结果不对，把两者混成 'f' 会让「今天有几次没跑起来」这个数虚高。 */
+      await recordRun('check', Number(t.id), issueCount ? 'p' : 's', issueCount ? `${issueCount} 条异常` : '');
+      /* 顺带记一轮多出口拨测：可用性页的 24 小时历史靠这里自然累积。
+         不 await 到抛错——拨测只是「多看一眼」，它失败不该把这一轮检测标成失败。 */
+      await probeTask(t).catch((e: any) => console.error('[dnscheck] 任务 ' + t.id + ' 拨测失败:', e?.message || e));
       run++;
     } catch (e: any) {
       console.error('[dnscheck] 任务 ' + t.id + ' 执行失败:', e?.message || e);
+      await recordRun('check', Number(t.id), 'f', e?.message || String(e));
     }
   });
   return run;

@@ -25,23 +25,45 @@ function prune(): void {
   }
 }
 
-export async function revokeToken(jti: string, uid: number, expireAt?: Date): Promise<void> {
-  const id = String(jti || '').trim();
-  if (!id) return;
-  // token_revocation.uid 是 unsigned：快捷登录会话的 uid = -did，直接写入会触发
-  // MySQL 严格模式 1264 导致登出 500。吊销本身按 jti 生效，uid 只是附加信息，归零即可。
-  const owner = Number(uid) > 0 ? Number(uid) : 0;
-  // 调用方应传入令牌实际 exp；兜底保留 30 天，避免自定义长 TTL 令牌的吊销记录提前被清理
-  const exp = expireAt && expireAt.getTime() > Date.now() ? expireAt : new Date(Date.now() + 30 * 86400_000);
+export interface RevokeItem {
+  jti: string;
+  uid: number;
+  expireAt?: Date;
+}
+
+/**
+ * 批量吊销：退出全部设备、改密后清场都是「一次掐掉一串」。
+ * 逐条转调 revokeToken 会对同一张表做 N 次清理 DELETE，这里合成一次。
+ * 内存缓存照样逐条置位——否则 1 秒的负缓存会让刚撤掉的令牌再活一小会儿。
+ */
+export async function revokeTokens(items: RevokeItem[]): Promise<void> {
+  const rows = (items || [])
+    .map((it) => ({ id: String(it.jti || '').trim(), uid: Number(it.uid), expireAt: it.expireAt }))
+    .filter((it) => !!it.id);
+  if (!rows.length) return;
+  const now = Date.now();
+  const params: any[] = [];
+  const values = rows
+    .map((r) => {
+      // uid 为负是旧版域名快捷登录（-did），unsigned 列拒收，只作附加信息故归零
+      const owner = r.uid > 0 ? r.uid : 0;
+      const exp = r.expireAt && r.expireAt.getTime() > now ? r.expireAt : new Date(now + 30 * 86400_000);
+      params.push(r.id, owner, exp);
+      return '(?, ?, ?, NOW())';
+    })
+    .join(', ');
   await query(
-    `INSERT INTO ${table('token_revocation')} (jti, uid, expire_at, addtime) VALUES (?, ?, ?, NOW())
+    `INSERT INTO ${table('token_revocation')} (jti, uid, expire_at, addtime) VALUES ${values}
      ON DUPLICATE KEY UPDATE expire_at = VALUES(expire_at)`,
-    [id, owner, exp],
+    params,
   );
-  cache.set(id, { revoked: true, at: Date.now() });
+  for (const r of rows) cache.set(r.id, { revoked: true, at: now });
   prune();
-  // 顺带清理过期记录，避免表无限增长
   await query(`DELETE FROM ${table('token_revocation')} WHERE expire_at < NOW()`).catch(() => undefined);
+}
+
+export async function revokeToken(jti: string, uid: number, expireAt?: Date): Promise<void> {
+  await revokeTokens([{ jti, uid, expireAt }]);
 }
 
 export async function isTokenRevoked(jti: string): Promise<boolean> {

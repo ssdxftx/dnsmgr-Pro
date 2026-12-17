@@ -24,6 +24,10 @@ function error(id: any, code: number, message: string): any {
 export class McpServer {
   private registry: ToolRegistry;
 
+  describeTools(): any[] {
+    return this.registry.describe();
+  }
+
   constructor() {
     this.registry = new ToolRegistry([
       ...domainTools,

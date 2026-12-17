@@ -39,8 +39,69 @@ jobs:
       - name: Backup self-check
         run: cd backend && npm run check:backup
 
+      - name: Backup API self-check
+        run: cd backend && npm run check:backup-api
+
+      # 证书批量续签与 DNS 校验：重置条件、跳过原因、后台任务、挑战记录公网比对
+      - name: Certificate API self-check
+        run: cd backend && npm run check:cert-api
+
+      # 应急吊销与部署账户：本机隔离 + 厂商确认、真实 provider 校验、停用拦截任务
+      - name: Deploy account & revoke API self-check
+        run: cd backend && npm run check:deploy-api
+
+      # P0 收尾五组：关于、作业重跑、邀请用户、资产图谱、风险与待办
+      - name: P0 API self-check
+        run: cd backend && npm run check:p0-api
+
+      # P1 复用型四组：边缘任务映射、MCP 令牌与只读、通知路由与静默、站点安全能力表
+      - name: P1 API self-check
+        run: cd backend && npm run check:p1-api
+      - name: P2 API self-check
+        run: cd backend && npm run check:p2-api
+      - name: P3 API self-check
+        run: cd backend && npm run check:p3-api
+
       - name: Audit coverage check
         run: cd backend && npm run check:audit
+
+      # 凭据中心：建表、聚合、日期边界、告警口径、排期，全在真实 SQLite 上跑
+      - name: Credential center self-check
+        run: cd backend && npm run check:credentials
+
+      # 告警中心：四类派生、编号稳定、静默上限、关闭与误报、权限过滤
+      - name: Alert center self-check
+        run: cd backend && npm run check:alerts
+
+      # 任务心跳与审计活跃度：聚合口径（无日志≠没执行）、小时分桶、权限范围
+      - name: Task health and audit activity self-check
+        run: cd backend && npm run check:activity
+
+      # 总览首屏：五个维度没表时必须标 available:false，不能装成 0
+      - name: Dashboard pulse self-check
+        run: cd backend && npm run check:pulse
+
+      # 任务逐日记录：无记录不能当失败、也不能当成功
+      - name: Task day log self-check
+        run: cd backend && npm run check:taskday
+
+      # 站点聚合：状态取最严重、证书取最快到期、流量不摊到站点
+      - name: CDN sites self-check
+        run: cd backend && npm run check:sites
+
+      # 个人设置：非法偏好值不能存进去，安全页不能给算不出来的分
+      - name: Personal settings self-check
+        run: cd backend && npm run check:personal
+
+      # 二次验证：密钥只能由服务端下发、绑定/关闭必须换令牌、关闭时恢复码要一起作废
+      - name: TOTP self-check
+        run: cd backend && npm run check:totp
+
+      - name: Recovery codes self-check
+        run: cd backend && npm run check:recovery
+
+      - name: Trusted devices self-check
+        run: cd backend && npm run check:devices
 
       - name: Setup Node for frontend
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -57,6 +118,21 @@ jobs:
 
       - name: Check i18n
         run: cd frontend && npm run check:i18n
+
+      # 纯静态与纯 Node，不需要浏览器：把「新页面不许长歪」和判断中枢的断言放进每次 PR
+      - name: Static UI contract
+        run: cd frontend && npm run check:ui
+
+      # 外壳那一层：提示/下拉/抽屉/打印/404 是否还只有一套
+      - name: Shell consistency
+        run: cd frontend && npm run check:shell
+
+      # 接口契约：前端调的每个端点，后端要么有路由，要么在 unbacked.ts 里登记过
+      - name: API contract
+        run: cd frontend && npm run check:api
+
+      - name: Logic assertions
+        run: cd frontend && npm run test:logic
 
       - name: Build frontend
         run: cd frontend && npm run build
