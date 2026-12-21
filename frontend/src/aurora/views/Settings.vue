@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="settings">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / Settings</div>
@@ -11,12 +12,58 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load">
-          <RefreshOutline />{{ loading ? '加载中' : '刷新' }}
-        </button>
+        <AButton :loading="loading" :disabled="loading" @click="load(true)">
+          <RefreshOutline />{{ loading && loadedOnce ? '刷新中…' : '刷新' }}
+        </AButton>
       </div>
     </div>
 
+    <template v-if="firstLoading">
+      <div class="kpi-row" aria-busy="true" aria-label="正在加载系统参数">
+        <div v-for="n in 4" :key="n" class="kpi">
+          <div class="l"><span class="sk-b st-m-kl" /></div>
+          <div class="v tnum"><span class="sk-b st-m-kv" /></div>
+          <div class="d"><span class="sk-b st-m-kd" /></div>
+        </div>
+      </div>
+      <div class="st-layout" aria-busy="true" aria-label="正在加载系统参数">
+        <aside class="st-nav st-nav--mirror">
+          <div class="st-nav-head">参数分组</div>
+          <span v-for="n in 9" :key="n" class="sk-b st-m-nav" />
+        </aside>
+        <div class="st-body">
+          <div class="st-search st-search--mirror"><span class="sk-b st-m-search" /></div>
+          <div v-for="n in 3" :key="n" class="card st-group st-group--mirror">
+            <div class="st-group-head">
+              <span class="sk-b st-m-gnum" />
+              <div class="st-group-txt">
+                <span class="sk-b st-m-gtitle" />
+                <span class="sk-b st-m-gnote" />
+              </div>
+            </div>
+            <div v-for="r in n === 1 ? 4 : 3" :key="r" class="st-row st-row--mirror">
+              <div class="st-info">
+                <span class="sk-b st-m-label" />
+                <span class="sk-b st-m-desc" />
+                <span class="sk-b st-m-meta" />
+              </div>
+              <div class="st-ctl"><span class="sk-b st-m-ctl" /></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <div v-else-if="loadFailed" class="card empty-state st-loaderr">
+      <WarningOutline />
+      <b>系统参数加载失败</b>
+      <span>没有取到后端白名单里的参数分组与当前值；此时不显示可编辑的空表单，请检查服务后重试。</span>
+      <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load(true)">
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+
+    <template v-else>
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><SettingsOutline />参数</div>
@@ -90,14 +137,16 @@
               <p>{{ g.note }}</p>
             </div>
             <div class="st-group-right">
-              <button
+              <AButton
                 v-if="g.test"
-                class="btn btn-sm st-test"
+                size="sm"
+                class="st-test"
+                :loading="testing === g.test"
                 :disabled="!!testing || loading"
                 @click="testChannel(g)"
               >
                 <PaperPlaneOutline />{{ testing === g.test ? '发送中…' : '测试发送' }}
-              </button>
+              </AButton>
               <span v-if="dirtyIn(g)" class="chip warn">{{ dirtyIn(g) }} 项未保存</span>
               <span v-else class="chip neutral">{{ g.items.length }} 项</span>
             </div>
@@ -206,14 +255,15 @@
         <span v-if="dirtyRisk" class="st-sb-extra"><i /> <em class="danger">{{ dirtyRisk }} 项需重新验证密码</em></span>
       </div>
       <div class="st-sb-names">{{ dirtyNames }}</div>
-      <button class="btn st-sb-undo" :disabled="saving" @click="resetAll">
+      <AButton class="st-sb-undo" :disabled="saving" @click="resetAll">
         <ArrowUndoOutline /><span class="st-sb-undo-t">撤销</span>
-      </button>
-      <button class="btn btn-primary" :disabled="saving" @click="askSave">
+      </AButton>
+      <AButton variant="primary" :loading="saving" :disabled="saving" @click="askSave">
         <SaveOutline /><span class="st-save-t">{{ saving ? '保存中…' : '保存并写审计' }}</span>
         <span class="st-save-t-short">{{ saving ? '保存中' : '保存' }}</span>
-      </button>
+      </AButton>
     </div>
+    </template>
 
     <!-- 保存确认 -->
     <AppModal
@@ -223,7 +273,7 @@
       :icon="WarningOutline"
       tone="warn"
       @close="confirmOpen = false"
-    >
+      :busy="saving">
       <div class="cf-lead">
         本次保存 <b>{{ dirtyList.length }}</b> 项<template v-if="dirtyRisk">，其中 <b class="cf-danger">{{ dirtyRisk }}</b> 项属于敏感配置</template>。
       </div>
@@ -261,19 +311,23 @@
         <span>我知道这些改动会影响所有用户与新任务，保存后立即生效。</span>
       </label>
       <template #foot>
-        <button class="btn" @click="confirmOpen = false">再看看</button>
-        <button class="btn btn-primary" :disabled="!confirmed || saving || (needPassword && !password)" @click="doSave">
+        <AButton :disabled="saving" @click="confirmOpen = false">再看看</AButton>
+        <AButton
+          variant="primary"
+          :loading="saving"
+          :disabled="!confirmed || saving || (needPassword && !password)"
+          @click="doSave"
+        >
           {{ saving ? '保存中…' : `确认保存 ${dirtyList.length} 项` }}
-        </button>
+        </AButton>
       </template>
     </AppModal>
 
-    <div class="st-toast" :class="{ show: !!toastText }">{{ toastText }}</div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import {
   ArrowUndoOutline,
   ChatbubblesOutline,
@@ -292,7 +346,10 @@ import {
 } from '@vicons/ionicons5';
 import { api } from '../../api';
 import { useRouter } from 'vue-router';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   buildGroups,
   displayValue,
@@ -303,7 +360,12 @@ import {
 } from '../settings';
 
 const router = useRouter();
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const saving = ref(false);
 const groups = ref<SettingGroup[]>([]);
 const kw = ref('');
@@ -314,14 +376,6 @@ const password = ref('');
 const savedTip = ref<number | null>(null);
 const testing = ref<'' | 'mail' | 'tgbot' | 'qqbot' | 'webhook'>('');
 const lastSaved = ref(localStorage.getItem('dnsmgr_settings_saved_at') || '');
-
-const toastText = ref('');
-let toastTimer: number | undefined;
-function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 3000);
-}
 
 const allItems = computed(() => groups.value.flatMap((g) => g.items));
 const total = computed(() => allItems.value.length);
@@ -405,12 +459,13 @@ function resetOne(it: SettingItem) {
 }
 
 function resetAll() {
+  if (saving.value) return;
   for (const it of allItems.value) {
     it.value = it.base;
     it.cleared = false;
   }
   confirmOpen.value = false;
-  toast('已撤销全部未保存改动');
+  appToast('已撤销全部未保存的系统参数改动');
 }
 
 function clearSecret(it: SettingItem) {
@@ -438,17 +493,27 @@ function jump(key: string) {
   document.getElementById(`st-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res: any = await api('GET', '/system/settings', { cache: false });
-    if (res?.code !== 0) throw new Error(res?.msg || '加载失败');
+    const res: any = await api('GET', '/system/settings', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
     groups.value = buildGroups((res.data ?? {}) as Record<string, string>);
     if (!groups.value.some((g) => g.key === activeGroup.value)) activeGroup.value = groups.value[0]?.key || '';
+    loadedOnce.value = true;
+    loadError.value = false;
   } catch (e: any) {
-    toast(e?.message || '加载失败，请重试');
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新系统参数失败：${e?.message || '请稍后重试'}`);
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -471,7 +536,7 @@ async function doSave() {
   const items = dirtyList.value.slice();
   if (!items.length) return;
   if (needPassword.value && !password.value) {
-    toast('请输入登录密码');
+    appToast.warn('请输入登录密码');
     return;
   }
   saving.value = true;
@@ -487,10 +552,10 @@ async function doSave() {
     lastSaved.value = nowText();
     localStorage.setItem('dnsmgr_settings_saved_at', lastSaved.value);
     // 重新拉一次：密钥项要回到「已设置」状态，掩码不能留在输入框里
-    await load();
-    toast(`已保存 ${items.length} 项`);
+    await load(true);
+    appToast.ok(`系统参数已保存 ${items.length} 项，立即生效`);
   } catch (e: any) {
-    toast(e?.message || '保存失败，请重试');
+    appToast.error(`保存系统参数失败：${e?.message || '请重试'}`);
   } finally {
     saving.value = false;
   }
@@ -517,16 +582,16 @@ const TEST_PATH: Record<string, string> = {
 async function testChannel(g: SettingGroup) {
   if (!g.test || testing.value) return;
   if (dirtyIn(g)) {
-    toast('这一组还有未保存的改动，先保存再测');
+    appToast.warn(`「${g.label}」还有未保存的改动，先保存再测试发送`);
     return;
   }
   testing.value = g.test;
   try {
     const res: any = await api('POST', TEST_PATH[g.test], {});
-    if (res?.code === 0) toast('测试消息已发出，请到接收端确认');
-    else toast(res?.msg || '发送失败');
+    if (res?.code === 0) appToast.ok(`「${g.label}」测试消息已发出，请到接收端确认`);
+    else appToast.error(`「${g.label}」测试发送失败：${res?.msg || '请检查配置'}`);
   } catch (e: any) {
-    toast(e?.message || '发送失败');
+    appToast.error(`「${g.label}」测试发送失败：${e?.message || '请稍后重试'}`);
   } finally {
     testing.value = '';
   }
@@ -537,7 +602,6 @@ function goAudit() {
 }
 
 load();
-onBeforeUnmount(() => window.clearTimeout(toastTimer));
 </script>
 
 <style scoped>
@@ -1341,28 +1405,33 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
   stroke-width: 3;
 }
 
-/* ---------- 页内 toast ---------- */
-.st-toast {
-  position: fixed;
-  left: 50%;
-  top: 78px;
-  transform: translate(-50%, -8px);
-  z-index: 90;
-  padding: 9px 15px;
-  border-radius: 10px;
-  border: 1px solid var(--line-2);
-  background: var(--surface-3);
-  color: var(--text);
-  font-size: 12px;
-  box-shadow: var(--shadow);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--dur-2), transform var(--dur-2) var(--ease);
+
+/* ---------- 首次加载镜像骨架 ---------- */
+.st-m-kl, .st-m-kv, .st-m-kd, .st-m-nav, .st-m-search, .st-m-gnum,
+.st-m-gtitle, .st-m-gnote, .st-m-label, .st-m-desc, .st-m-meta, .st-m-ctl {
+  display: block;
 }
-.st-toast.show {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
+.st-m-kl { width: 58px; height: 9px; }
+.st-m-kv { width: 88px; height: 24px; margin-top: 4px; }
+.st-m-kd { width: 74%; height: 9px; margin-top: 6px; }
+.st-nav--mirror { pointer-events: none; }
+.st-m-nav { width: 100%; height: 32px; border-radius: 8px; margin-bottom: 4px; }
+.st-search--mirror { pointer-events: none; }
+.st-m-search { width: 100%; height: 14px; border-radius: 5px; }
+.st-group--mirror { pointer-events: none; }
+.st-m-gnum { width: 16px; height: 10px; margin-top: 3px; flex: 0 0 auto; }
+.st-m-gtitle { width: 108px; height: 14px; }
+.st-m-gnote { width: 58%; height: 9px; margin-top: 7px; }
+.st-row--mirror { pointer-events: none; }
+.st-row--mirror:hover { background: transparent; }
+.st-m-label { width: 168px; height: 12px; }
+.st-m-desc { width: 82%; height: 9px; margin-top: 8px; }
+.st-m-meta { width: 44%; height: 8px; margin-top: 9px; }
+.st-ctl { justify-content: center; }
+.st-m-ctl { width: 100%; height: 34px; border-radius: 9px; }
+.st-m-ctl { max-width: 274px; }
+.st-loaderr { padding: 44px 20px; }
+.st-loaderr > svg { width: 26px; height: 26px; stroke: var(--text-3); fill: none; stroke-width: 1.6; }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1180px) {

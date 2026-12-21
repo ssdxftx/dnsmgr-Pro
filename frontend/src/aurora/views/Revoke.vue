@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="credentials-revoke">
+    <TopProgress :active="loading && loadedOnce" />
     <!-- ============ 平时：说明 + 记录 ============ -->
     <template v-if="!phase">
       <div class="page-head">
@@ -12,8 +13,8 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn" @click="router.push('/v2/credentials')"><ArrowBackOutline />回到轮换</button>
-          <button class="btn btn-danger" @click="start"><AlertCircleOutline />开始应急吊销</button>
+          <AButton @click="router.push('/v2/credentials')"><ArrowBackOutline />回到轮换</AButton>
+          <AButton variant="danger" :disabled="loading && !loadedOnce" @click="start"><AlertCircleOutline />开始应急吊销</AButton>
         </div>
       </div>
 
@@ -57,22 +58,42 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(h, i) in history" :key="i">
-              <td class="mono">{{ h.at }}</td>
-              <td>{{ h.keyName }}</td>
-              <td><span class="chip neutral">{{ DISCOVERY[h.method].label }}</span></td>
-              <td>
-                <span class="rv-lat" :class="latencyTone(h.latencySec)">{{ latencyText(h.latencySec) }}</span>
-              </td>
-              <td class="tnum">{{ h.impact }} 个资源</td>
-              <td>
-                <span class="chip" :class="h.ok ? 'ok' : 'danger'">{{ h.ok ? '已恢复' : '有遗留' }}</span>
-                <span class="rv-note">{{ h.note }}</span>
+            <template v-if="loading && !loadedOnce">
+              <tr v-for="n in 3" :key="n" class="rv-m-row" aria-hidden="true">
+                <td><span class="sk-b rv-m-w1" /></td>
+                <td><span class="sk-b rv-m-w2" /></td>
+                <td><span class="sk-b rv-m-chip" /></td>
+                <td><span class="sk-b rv-m-w3" /></td>
+                <td><span class="sk-b rv-m-w4" /></td>
+                <td><span class="sk-b rv-m-w5" /></td>
+              </tr>
+            </template>
+            <tr v-else-if="loadError && !loadedOnce">
+              <td colspan="6" class="rv-empty rv-loaderr">
+                <span>处置记录读取失败，请检查后端服务后重试。</span>
+                <AButton size="sm" :loading="loading" @click="load">重新加载</AButton>
               </td>
             </tr>
-            <tr v-if="!history.length">
-              <td colspan="6" class="rv-empty">没有处置记录。这类记录少，是好事。</td>
-            </tr>
+            <template v-else-if="!history.length">
+              <tr>
+                <td colspan="6" class="rv-empty">没有处置记录。这类记录少，是好事。</td>
+              </tr>
+            </template>
+            <template v-else>
+              <tr v-for="(h, i) in history" :key="i">
+                <td class="mono" data-l="时间">{{ h.at }}</td>
+                <td data-l="钥匙">{{ h.keyName }}</td>
+                <td data-l="发现方式"><span class="chip neutral">{{ DISCOVERY[h.method].label }}</span></td>
+                <td data-l="发现 → 吊销">
+                  <span class="rv-lat" :class="latencyTone(h.latencySec)">{{ latencyText(h.latencySec) }}</span>
+                </td>
+                <td class="tnum" data-l="影响">{{ h.impact }} 个资源</td>
+                <td data-l="结果">
+                  <span class="chip" :class="h.ok ? 'ok' : 'danger'">{{ h.ok ? '已恢复' : '有遗留' }}</span>
+                  <span class="rv-note">{{ h.note }}</span>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -150,8 +171,8 @@
               <div v-if="!candidates.length" class="rv-empty">没有匹配的账户</div>
             </div>
             <div class="rv-actions">
-              <button class="btn" @click="abort">取消</button>
-              <button class="btn btn-danger" :disabled="!current" @click="idx = 1">下一步 · 看影响</button>
+              <AButton @click="abort">取消</AButton>
+              <AButton variant="danger" :disabled="!current" @click="idx = 1">下一步 · 看影响</AButton>
             </div>
           </div>
 
@@ -218,10 +239,10 @@
             </label>
 
             <div class="rv-actions">
-              <button class="btn" @click="idx = 0">上一步</button>
-              <button class="btn btn-danger" :disabled="!method || !acked" @click="run">
+              <AButton :disabled="runBusy" @click="idx = 0">上一步</AButton>
+              <AButton variant="danger" :disabled="!method || !acked || runBusy" :loading="runBusy" @click="run">
                 <AlertCircleOutline />确认吊销
-              </button>
+              </AButton>
             </div>
           </div>
 
@@ -254,8 +275,8 @@
               </div>
             </div>
             <div v-if="runError" class="rv-actions">
-              <button class="btn" @click="abort">退出</button>
-              <button class="btn btn-danger" @click="run"><AlertCircleOutline />重试</button>
+              <AButton @click="abort">退出</AButton>
+              <AButton variant="danger" :loading="runBusy" :disabled="runBusy" @click="run"><AlertCircleOutline />重试</AButton>
             </div>
           </div>
 
@@ -285,13 +306,21 @@
               </div>
             </div>
 
+            <div v-if="checkErr" class="rv-fail">
+              <AlertCircleOutline />
+              <div>
+                <b>核实没有完成</b>
+                <span>{{ checkErr }}</span>
+              </div>
+            </div>
+
             <div class="rv-actions">
-              <button class="btn" :disabled="verifyFail" @click="idx = 4">下一步 · 善后</button>
+              <AButton :disabled="verifyFail || !!checking" @click="idx = 4">下一步 · 善后</AButton>
               <template v-if="verifyFail">
-                <button class="btn" :disabled="checking" @click="recheck(false)">{{ checking ? '检查中…' : '重新检查' }}</button>
-                <button class="btn btn-danger" :disabled="checking" @click="confirmVendor">
+                <AButton :loading="checking === 'recheck'" :disabled="!!checking" @click="recheck(false)">重新检查</AButton>
+                <AButton variant="danger" :loading="checking === 'vendor'" :disabled="!!checking" @click="confirmVendor">
                   <CheckmarkCircleOutline />我已在厂商控制台禁用
-                </button>
+                </AButton>
               </template>
             </div>
           </div>
@@ -337,7 +366,7 @@
               </div>
             </div>
             <div class="rv-actions">
-              <button class="btn" :disabled="saving" @click="finish">{{ saving ? '保存中…' : '完成并归档' }}</button>
+              <AButton :loading="saving" :disabled="saving" @click="finish">完成并归档</AButton>
             </div>
           </div>
         </div>
@@ -360,6 +389,9 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import { toast } from '../toast';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { providerMeta } from '../lib';
 import {
   type CredKey,
@@ -384,7 +416,7 @@ import {
 
 const router = useRouter();
 
-const SRC_LABEL: Record<string, string> = { dns: '解析', cdn: '加速', cert: '证书' };
+const SRC_LABEL: Record<string, string> = { dns: 'DNS 解析', cdn: 'CDN 加速', cert: '证书' };
 
 const STEPS = [
   { key: 'pick', label: '选钥匙', desc: '哪一把泄露了' },
@@ -399,6 +431,9 @@ const STEPS = [
 const keys = ref<CredKey[]>([]);
 const history = ref<RevokeRecord[]>([]);
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+let inflight = false;
 
 const phase = ref(false);
 const idx = ref(0);
@@ -462,7 +497,13 @@ const progress = ref<number[]>([]);
 const running = ref(-1);
 const runError = ref('');
 const closeErr = ref('');
-const checking = ref(false);
+/** 正在进行的核实动作：只让被点的那颗按钮转圈 */
+const checking = ref<'' | 'recheck' | 'vendor'>('');
+const checkErr = ref('');
+/** 吊销步骤动画 + 请求期间为 true：防连点、防重试重复提交 */
+const runBusy = ref(false);
+let stepTimer: any = null;
+let runSeq = 0;
 
 const verify = ref<{ label: string; detail: string; ok: boolean }[]>([]);
 const verifyFail = computed(() => verify.value.some((v) => !v.ok));
@@ -481,20 +522,30 @@ function start() {
   reset();
 }
 
+function clearRunTimers() {
+  runSeq += 1;
+  clearInterval(tick);
+  clearInterval(stepTimer);
+  stepTimer = null;
+}
+
 function reset() {
+  clearRunTimers();
+  runBusy.value = false;
   method.value = '';
   acked.value = false;
   progress.value = stepList.value.map(() => 0);
   running.value = -1;
   runError.value = '';
+  checkErr.value = '';
   closeErr.value = '';
-  checking.value = false;
+  checking.value = '';
   verify.value = [];
   after.value = {};
 }
 
 function abort() {
-  clearInterval(tick);
+  clearRunTimers();
   phase.value = false;
   idx.value = 0;
   reset();
@@ -502,30 +553,41 @@ function abort() {
 
 /** 四步串行推进：每步按厂商耗时换算成动画时长，跑完自动进验证 */
 function run() {
-  idx.value = 2;
+  if (runBusy.value) return;
+  runBusy.value = true;
   runError.value = '';
+  idx.value = 2;
   startedAt.value = Date.now();
   now.value = startedAt.value;
-  clearInterval(tick);
+  clearRunTimers();
+  const seq = runSeq;
   tick = setInterval(() => (now.value = Date.now()), 250);
 
   progress.value = stepList.value.map(() => 0);
   let i = 0;
 
   const stepOnce = () => {
+    if (seq !== runSeq) return;
     if (i >= stepList.value.length) {
       clearInterval(tick);
-      setTimeout(() => finishRun(), 500);
+      setTimeout(() => {
+        if (seq === runSeq) finishRun();
+      }, 500);
       return;
     }
     running.value = i;
     const total = stepList.value[i].ms;
     const t0 = Date.now();
-    const it = setInterval(() => {
+    clearInterval(stepTimer);
+    stepTimer = setInterval(() => {
+      if (seq !== runSeq) {
+        clearInterval(stepTimer);
+        return;
+      }
       const p = Math.min(100, Math.round(((Date.now() - t0) / total) * 100));
       progress.value = progress.value.map((v, j) => (j === i ? p : v));
       if (p >= 100) {
-        clearInterval(it);
+        clearInterval(stepTimer);
         i += 1;
         setTimeout(stepOnce, 180);
       }
@@ -555,27 +617,30 @@ async function finishRun() {
     idx.value = 3;
   } catch (e: any) {
     runError.value = e?.message || '网络异常，吊销请求没有完成';
+  } finally {
+    runBusy.value = false;
   }
 }
 
 async function recheck(confirm = false) {
   if (checking.value) return;
-  checking.value = true;
+  checking.value = confirm ? 'vendor' : 'recheck';
+  checkErr.value = '';
   try {
     const res = await api<any>('POST', '/credentials/revoke/check', {
       key: picked.value,
       confirm,
     });
     if (res?.code !== 0) {
-      runError.value = res?.msg || '核实失败';
+      checkErr.value = res?.msg || '核实失败，请稍后重试';
       return;
     }
     const d = res?.data || {};
     if (Array.isArray(d.verify)) verify.value = d.verify;
   } catch (e: any) {
-    runError.value = e?.message || '核实请求失败';
+    checkErr.value = e?.message || '核实请求没有完成，请重试';
   } finally {
-    checking.value = false;
+    checking.value = '';
   }
 }
 
@@ -584,6 +649,7 @@ function confirmVendor() {
 }
 
 async function finish() {
+  if (saving.value) return;
   saving.value = true;
   closeErr.value = '';
   try {
@@ -593,14 +659,14 @@ async function finish() {
       after: after.value,
       seconds: Math.round((now.value - startedAt.value) / 1000),
     });
-    if (res?.code === 0) {
-      await load();
-      abort();
-    } else {
+    if (res?.code !== 0) {
       closeErr.value = res?.msg || '归档失败';
+      return;
     }
+    await load();
+    abort();
   } catch (e: any) {
-    closeErr.value = e?.message || '归档请求失败';
+    closeErr.value = e?.message || '归档请求没有完成，请重试';
   } finally {
     saving.value = false;
   }
@@ -609,21 +675,30 @@ async function finish() {
 /* ---------------- 加载 ---------------- */
 
 async function load() {
+  if (inflight) return;
+  inflight = true;
   loading.value = true;
   try {
     const [k, r] = await Promise.all([
       api<any>('GET', '/credentials/overview').catch(() => null),
       api<any>('GET', '/credentials/revoke').catch(() => null),
     ]);
+    if (k?.code !== 0 && r?.code !== 0) throw new Error('处置记录读取失败');
     if (k?.code === 0) keys.value = k.data?.keys || [];
     if (r?.code === 0) history.value = r.data?.history || [];
+    loadError.value = false;
+    loadedOnce.value = true;
+  } catch {
+    loadError.value = true;
+    if (loadedOnce.value) toast.error('刷新失败，当前显示的是上一次的处置记录');
   } finally {
     loading.value = false;
+    inflight = false;
   }
 }
 
 onMounted(load);
-onBeforeUnmount(() => clearInterval(tick));
+onBeforeUnmount(clearRunTimers);
 </script>
 
 <style scoped>
@@ -755,6 +830,51 @@ onBeforeUnmount(() => clearInterval(tick));
   color: var(--text-4);
   font-size: 11.5px;
   padding: 26px 0 !important;
+}
+.rv-m-row td {
+  padding-top: 13px !important;
+  padding-bottom: 13px !important;
+}
+.rv-m-row span {
+  display: inline-block;
+  vertical-align: middle;
+}
+.rv-m-w1 {
+  width: 112px;
+  height: 10px;
+  border-radius: 4px;
+}
+.rv-m-w2 {
+  width: 96px;
+  height: 10px;
+  border-radius: 4px;
+}
+.rv-m-chip {
+  width: 62px;
+  height: 20px;
+  border-radius: 99px;
+}
+.rv-m-w3 {
+  width: 48px;
+  height: 10px;
+  border-radius: 4px;
+}
+.rv-m-w4 {
+  width: 56px;
+  height: 10px;
+  border-radius: 4px;
+}
+.rv-m-w5 {
+  width: 120px;
+  height: 10px;
+  border-radius: 4px;
+}
+.rv-loaderr {
+  white-space: normal !important;
+}
+.rv-loaderr .btn {
+  margin-left: 10px;
+  vertical-align: middle;
 }
 .rv-why {
   margin-top: 22px;

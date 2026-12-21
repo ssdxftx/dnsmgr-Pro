@@ -5,7 +5,7 @@
     <template v-if="result">
       <div class="card cert-success">
         <div class="ok-ring"><CheckmarkOutline /></div>
-        <div class="kicker mono">ORDER #{{ result.id }}</div>
+        <div class="kicker mono">证书订单 #{{ result.id }}</div>
         <h1>申请已提交</h1>
         <p>
           正在为 <b>{{ result.domains.length }}</b> 个域名向 {{ result.account }} 申请证书。
@@ -16,13 +16,13 @@
           <span v-for="d in result.domains" :key="d" class="mono">{{ d }}</span>
         </div>
         <div class="success-meta">
-          <div><span>签发账户</span><b>{{ result.account }}</b></div>
+          <div><span>签发渠道</span><b>{{ result.account }}</b></div>
           <div><span>密钥</span><b class="mono">{{ result.key }}</b></div>
           <div><span>预计完成</span><b>{{ result.eta }}</b></div>
         </div>
         <div class="success-actions">
-          <button class="btn" @click="reset"><AddOutline />再申请一张</button>
-          <button class="btn btn-primary" @click="router.push('/v2/certificates')">查看证书中心<ArrowForwardOutline /></button>
+          <AButton @click="reset"><AddOutline />再申请一张</AButton>
+          <AButton variant="primary" @click="router.push('/v2/certificates')">查看证书中心<ArrowForwardOutline /></AButton>
         </div>
         <div class="next-steps">
           <div class="ns on"><span>01</span><b>写入 DNS</b><em>自动添加 _acme-challenge TXT 记录</em></div>
@@ -37,23 +37,77 @@
         <div>
           <div class="eyebrow"><i />Assets / Certificates / New</div>
           <h1>申请证书</h1>
-          <p>选签发账户、绑定已接入的域名，提交后由后台完成 DNS 验证与签发，不需要再填一堆表单。</p>
+          <p>选签发渠道、绑定已接入的域名，提交后由后台完成 DNS 验证与签发，不需要再填一堆表单。</p>
         </div>
         <div class="page-actions">
           <span class="chip info"><TimeOutline />ACME 通常 1–3 分钟</span>
-          <button class="btn" @click="router.push('/v2/certificates')">返回证书中心</button>
+          <AButton @click="router.push('/v2/certificates')">返回证书中心</AButton>
         </div>
       </div>
 
       <div class="steps cert-steps">
-        <div class="step" :class="{ on: step === 1, done: step > 1 }"><div class="bar" /><div class="l">01 签发账户</div></div>
+        <div class="step" :class="{ on: step === 1, done: step > 1 }"><div class="bar" /><div class="l">01 签发渠道</div></div>
         <div class="step" :class="{ on: step === 2, done: step > 2 }"><div class="bar" /><div class="l">02 绑定域名</div></div>
         <div class="step" :class="{ on: step === 3, done: false }"><div class="bar" /><div class="l">03 确认提交</div></div>
       </div>
 
-      <div v-if="loading" class="wiz-grid">
-        <div class="card wiz-card"><div class="wiz-body"><div class="sk-b" style="width: 30%; height: 14px" /><div class="sk-b" style="width: 100%; height: 160px; margin-top: 16px" /></div></div>
-        <div class="card wiz-side"><div class="sk-b" style="width: 60%; height: 12px" /><div class="sk-b" style="width: 100%; height: 90px; margin-top: 12px" /></div>
+      <!-- 加载失败：不误显示「还没有可用的签发渠道」 -->
+      <div v-if="loadFailed" class="card empty-state wiz-loaderr">
+        <WarningOutline />
+        <div>申请配置加载失败</div>
+        <span>{{ loadErrorMsg || '无法读取签发渠道或域名列表，请检查网络或服务后重试。' }}</span>
+        <AButton size="sm" variant="primary" :loading="loading" @click="load"><RefreshOutline />重新加载</AButton>
+      </div>
+
+      <!-- 首屏镜像骨架：与第 1 步真实结构一致（标题 / 渠道卡网格 / 右侧订单摘要 / 步骤底栏） -->
+      <div v-else-if="loading" class="wiz-grid" aria-busy="true" aria-label="正在加载签发渠道与域名">
+        <div class="card wiz-card">
+          <div class="wiz-body">
+            <div class="wiz-title">
+              <span class="sk-b cw-m-title" />
+              <span class="sk-b cw-m-sub" />
+            </div>
+            <div class="ca-grid">
+              <div v-for="n in 4" :key="n" class="ca-card ca-card--mirror">
+                <div class="ca-top">
+                  <span class="ca-logo sk-b cw-m-logo" />
+                  <div class="ca-name" style="flex: 1">
+                    <span class="sk-b cw-m-name" />
+                    <span class="sk-b cw-m-cls" />
+                  </div>
+                  <span class="ca-radio sk-b cw-m-radio" />
+                </div>
+                <span class="sk-b cw-m-note" />
+                <div class="ca-caps">
+                  <span class="sk-b cw-m-cap" />
+                  <span class="sk-b cw-m-cap" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="wiz-foot">
+            <span class="stepno">STEP 1 / 3</span>
+            <span class="sk-b cw-m-next" />
+          </div>
+        </div>
+        <aside class="card wiz-side">
+          <div class="sk-b cw-m-side-h" />
+          <div class="sum-account">
+            <span class="ca-logo sk-b cw-m-logo" />
+            <div style="flex: 1">
+              <span class="sk-b cw-m-name" />
+              <span class="sk-b cw-m-cls" />
+            </div>
+          </div>
+          <div v-for="n in 4" :key="n" class="sum-row">
+            <span class="sk-b cw-m-k" />
+            <span class="sk-b cw-m-v" />
+          </div>
+          <div class="sum-flow">
+            <div v-for="n in 3" :key="n"><span class="sk-b cw-m-flow-i" /><span class="sk-b cw-m-flow" /></div>
+          </div>
+          <div class="sk-b cw-m-note2" />
+        </aside>
       </div>
 
       <div v-else class="wiz-grid">
@@ -62,8 +116,8 @@
             <!-- step 1 -->
             <template v-if="step === 1">
               <div class="wiz-title">
-                <h3>选择签发账户</h3>
-                <span>不同账户的泛域名支持、域名数量上限和签发速度不同。</span>
+                <h3>选择签发渠道</h3>
+                <span>不同签发渠道的泛域名支持、域名数量上限和签发速度不同。</span>
               </div>
               <div v-if="accounts.length" class="ca-grid">
                 <button
@@ -71,6 +125,7 @@
                   :key="a.id"
                   class="ca-card"
                   :class="{ on: form.aid === a.id }"
+                  :aria-pressed="form.aid === a.id"
                   @click="pickAccount(a)"
                 >
                   <div class="ca-top">
@@ -81,7 +136,7 @@
                     </div>
                     <span class="ca-radio" :class="{ on: form.aid === a.id }"><CheckmarkOutline v-if="form.aid === a.id" /></span>
                   </div>
-                  <p class="ca-note">{{ metaOf(a).note || '由该账户完成域名验证与证书签发。' }}</p>
+                  <p class="ca-note">{{ metaOf(a).note || '由该签发渠道完成域名验证与证书签发。' }}</p>
                   <div class="ca-caps">
                     <span class="chip" :class="metaOf(a).wildcard ? 'ok' : 'neutral'">{{ metaOf(a).wildcard ? '支持泛域名' : '不支持泛域名' }}</span>
                     <span class="chip neutral">最多 {{ metaOf(a).max_domains || 1 }} 个域名</span>
@@ -90,9 +145,9 @@
               </div>
               <div v-else class="site-empty">
                 <ShieldCheckmarkOutline />
-                <div>还没有可用的签发账户</div>
+                <div>还没有可用的签发渠道</div>
                 <span>先到「服务商」里添加 Let's Encrypt、ZeroSSL 或云厂商证书账户。</span>
-                <button class="btn btn-sm" @click="router.push('/v2/providers')">去添加账户</button>
+                <AButton size="sm" @click="router.push('/v2/providers')">去添加签发渠道</AButton>
               </div>
             </template>
 
@@ -111,8 +166,8 @@
               <div v-if="finalDomains.length" class="picked">
                 <span v-for="d in finalDomains" :key="d" class="picked-chip">
                   {{ d }}
-                  <button v-if="!d.startsWith('*.')" @click="removeDomain(d)"><CloseOutline /></button>
-                  <button v-else @click="form.wildcard = false"><CloseOutline /></button>
+                  <button v-if="!d.startsWith('*.')" :aria-label="`移除 ${d}`" @click="removeDomain(d)"><CloseOutline /></button>
+                  <button v-else :aria-label="`移除 ${d}`" @click="form.wildcard = false"><CloseOutline /></button>
                 </span>
               </div>
 
@@ -122,6 +177,7 @@
                   :key="d.id"
                   class="dom-row"
                   :class="{ on: form.selected.includes(d.name) }"
+                  :aria-pressed="form.selected.includes(d.name)"
                   @click="toggleDomain(d.name)"
                 >
                   <span class="dom-box" :class="{ on: form.selected.includes(d.name) }"><CheckmarkOutline v-if="form.selected.includes(d.name)" /></span>
@@ -144,14 +200,20 @@
                   <b>同时申请泛域名</b>
                   <span>{{ canWildcard ? `*.${baseDomain} · 一张证书覆盖所有子域名` : wildcardHint }}</span>
                 </div>
-                <button class="switch" :class="{ on: form.wildcard }" :disabled="!canWildcard" @click="form.wildcard = !form.wildcard" />
+                <button
+                  class="switch"
+                  :class="{ on: form.wildcard }"
+                  :disabled="!canWildcard"
+                  aria-label="同时申请泛域名"
+                  @click="form.wildcard = !form.wildcard"
+                />
               </div>
 
               <div v-if="domError" class="wiz-error"><WarningOutline />{{ domError }}</div>
               <p v-else class="hint" style="margin: 10px 0 0">
                 {{ metaOf(selectedAccount).wildcard
                   ? '同一个域名可以同时申请主域名与泛域名；HTTP-01 无法验证泛域名，本系统统一使用 DNS-01。'
-                  : '该账户只支持单域名证书；需要泛域名或多域名时，请返回上一步选择 ACME 账户。' }}
+                  : '该签发渠道只支持单域名证书；需要泛域名或多域名时，请返回上一步选择支持泛域名的签发渠道。' }}
               </p>
             </template>
 
@@ -159,11 +221,11 @@
             <template v-else>
               <div class="wiz-title">
                 <h3>确认并发起签发</h3>
-                <span>提交后会立即创建订单，DNS 验证记录由后台自动写入。</span>
+                <span>提交后会立即创建证书订单，DNS 验证记录由后台自动写入。</span>
               </div>
 
               <div class="review-list">
-                <div class="review-row"><span class="k">签发账户</span><span class="v">{{ accountName }}<em class="chip neutral">{{ classLabel(metaOf(selectedAccount)) }}</em></span></div>
+                <div class="review-row"><span class="k">签发渠道</span><span class="v">{{ accountName }}<em class="chip neutral">{{ classLabel(metaOf(selectedAccount)) }}</em></span></div>
                 <div class="review-row"><span class="k">验证方式</span><span class="v">{{ validateText }}</span></div>
                 <div class="review-row"><span class="k">绑定域名</span><span class="v">{{ finalDomains.length }} 个</span></div>
                 <div class="review-row"><span class="k">预计完成</span><span class="v">{{ eta }}</span></div>
@@ -194,7 +256,7 @@
                   <b>自动续签</b>
                   <span>到期前 30 天自动重新申请，并沿用同一组域名。</span>
                 </div>
-                <button class="switch" :class="{ on: form.auto }" @click="form.auto = !form.auto" />
+                <button class="switch" :class="{ on: form.auto }" :disabled="submitting" aria-label="自动续签" @click="form.auto = !form.auto" />
               </div>
 
               <div class="submit-note">
@@ -206,22 +268,22 @@
           </div>
 
           <div class="wiz-foot">
-            <button v-if="step > 1" class="btn btn-ghost" @click="prev"><ArrowBackOutline />上一步</button>
+            <AButton v-if="step > 1" variant="ghost" :disabled="submitting" @click="prev"><ArrowBackOutline />上一步</AButton>
             <span class="stepno">STEP {{ step }} / 3</span>
-            <button v-if="step < 3" class="btn btn-primary" :disabled="!canNext" @click="next">下一步<ArrowForwardOutline /></button>
-            <button v-else class="btn btn-primary" :disabled="submitting || !canSubmit" @click="submit">
-              {{ submitting ? '提交中…' : '提交申请' }}
-            </button>
+            <AButton v-if="step < 3" variant="primary" :disabled="!canNext" @click="next">下一步<ArrowForwardOutline /></AButton>
+            <AButton v-else variant="primary" :loading="submitting" :disabled="submitting || !canSubmit" @click="submit">
+              <CheckmarkOutline />提交申请
+            </AButton>
           </div>
         </div>
 
         <aside class="card wiz-side">
-          <h4><ShieldCheckmarkOutline />订单摘要</h4>
+          <h4><ShieldCheckmarkOutline />证书订单摘要</h4>
           <div class="sum-account">
             <span class="ca-logo" :style="{ background: providerMeta(selectedAccount?.type || '').color }">{{ providerMeta(selectedAccount?.type || '').initial }}</span>
             <div>
               <b>{{ accountName }}</b>
-              <span>{{ selectedAccount ? classLabel(metaOf(selectedAccount)) : '尚未选择' }}</span>
+              <span>{{ selectedAccount ? classLabel(metaOf(selectedAccount)) : '尚未选择签发渠道' }}</span>
             </div>
           </div>
           <div class="sum-row"><span>密钥</span><b class="mono">{{ form.keytype }} {{ form.keysize }}</b></div>
@@ -233,7 +295,7 @@
             <span v-if="finalDomains.length > 5" class="dim">+{{ finalDomains.length - 5 }} 个</span>
           </div>
           <div class="sum-flow">
-            <div><i>1</i><span>创建订单</span></div>
+            <div><i>1</i><span>创建证书订单</span></div>
             <div><i>2</i><span>{{ flowVerify }}</span></div>
             <div><i>3</i><span>签发并出现在证书中心</span></div>
           </div>
@@ -257,12 +319,14 @@ import {
   GlobeOutline,
   InformationCircleOutline,
   LockClosedOutline,
+  RefreshOutline,
   SearchOutline,
   ShieldCheckmarkOutline,
   TimeOutline,
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import { providerMeta } from '../lib';
 
 interface Provider {
@@ -277,6 +341,9 @@ interface Provider {
 const router = useRouter();
 
 const loading = ref(true);
+const loadError = ref(false);
+const loadErrorMsg = ref('');
+const inflight = ref(false);
 const accounts = ref<any[]>([]);
 const providers = ref<Record<string, Provider>>({});
 const domains = ref<any[]>([]);
@@ -295,6 +362,8 @@ const form = reactive({
 });
 
 const result = ref<{ id: number; domains: string[]; account: string; key: string; auto: boolean; eta: string } | null>(null);
+
+const loadFailed = computed(() => loadError.value && !loading.value);
 
 const selectedAccount = computed(() => accounts.value.find((a) => a.id === form.aid) || null);
 const metaOf = (a: any): Provider => (a ? providers.value[a.type] || {} : {});
@@ -329,11 +398,11 @@ const canWildcard = computed(
 );
 
 const wildcardHint = computed(() => {
-  if (!selectedAccount.value) return '先选择签发账户';
-  if (!metaOf(selectedAccount.value).wildcard) return '该账户不支持泛域名';
+  if (!selectedAccount.value) return '先选择签发渠道';
+  if (!metaOf(selectedAccount.value).wildcard) return '该签发渠道不支持泛域名';
   if (!baseDomain.value) return '先选择一个主域名';
   if (form.selected.some((d) => d.startsWith('*.'))) return '已选择泛域名';
-  return '当前账户不支持';
+  return '当前签发渠道不支持';
 });
 
 const finalDomains = computed(() => {
@@ -344,24 +413,25 @@ const finalDomains = computed(() => {
 
 const domError = computed(() => {
   if (!finalDomains.value.length) return '';
-  if (finalDomains.value.length > maxDomains.value) return `该账户最多绑定 ${maxDomains.value} 个域名，请减少选择`;
+  if (finalDomains.value.length > maxDomains.value) return `该签发渠道最多绑定 ${maxDomains.value} 个域名，请减少选择`;
   if (finalDomains.value.some((d) => d.length > 253)) return '域名长度超出限制';
   return '';
 });
 
 const canNext = computed(() => {
-  if (step.value === 1) return !!form.aid;
+  if (step.value === 1) return !!form.aid && accounts.value.some((a) => a.id === form.aid);
   if (step.value === 2) return finalDomains.value.length > 0 && !domError.value;
   return true;
 });
 
-const canSubmit = computed(() => canNext.value && !domError.value);
+const canSubmit = computed(() => !!form.aid && accounts.value.some((a) => a.id === form.aid) && finalDomains.value.length > 0 && !domError.value);
 
 watch(baseDomain, (v) => {
   if (!v) form.wildcard = false;
 });
 
 function pickAccount(a: any) {
+  if (submitting.value) return;
   form.aid = a.id;
   const max = Number(metaOf(a).max_domains || 100);
   if (max === 1 && form.selected.length > 1) form.selected = form.selected.slice(0, 1);
@@ -369,6 +439,7 @@ function pickAccount(a: any) {
 }
 
 function toggleDomain(name: string) {
+  if (submitting.value) return;
   const idx = form.selected.indexOf(name);
   if (idx >= 0) {
     form.selected.splice(idx, 1);
@@ -381,17 +452,19 @@ function toggleDomain(name: string) {
   }
   const reserved = form.wildcard ? 1 : 0;
   if (form.selected.length + reserved >= maxDomains.value) {
-    toast.warn(`该账户最多绑定 ${maxDomains.value} 个域名`);
+    toast.warn(`该签发渠道最多绑定 ${maxDomains.value} 个域名`);
     return;
   }
   form.selected.push(name);
 }
 
 function removeDomain(name: string) {
+  if (submitting.value) return;
   form.selected = form.selected.filter((d) => d !== name);
 }
 
 function setKeyType(t: 'RSA' | 'ECDSA') {
+  if (submitting.value) return;
   form.keytype = t;
   form.keysize = t === 'RSA' ? '2048' : '256';
 }
@@ -404,14 +477,14 @@ function scrollTop() {
 }
 
 function next() {
-  if (!canNext.value) return;
+  if (loading.value || submitting.value || !canNext.value || step.value >= 3) return;
   submitError.value = '';
   step.value += 1;
   scrollTop();
 }
 
 function prev() {
-  if (step.value <= 1) return;
+  if (submitting.value || step.value <= 1) return;
   step.value -= 1;
   scrollTop();
 }
@@ -429,8 +502,14 @@ async function submit() {
     });
     if (res?.code !== 0) throw new Error(res?.msg || '申请失败');
     const id = Number(res.data || 0);
-    if (!form.auto && id) {
-      await api('POST', `/cert/orders/${id}/setauto`, { isauto: false }).catch(() => null);
+    if (id <= 0) throw new Error('服务端没有返回证书订单号');
+    if (!form.auto) {
+      try {
+        const offRes = await api<any>('POST', `/cert/orders/${id}/setauto`, { isauto: false });
+        if (offRes?.code !== undefined && offRes.code !== 0) throw new Error(offRes?.msg || '关闭自动续签失败');
+      } catch {
+        toast.warn('证书订单已提交，但自动续签未能关闭，请到证书中心手动关闭');
+      }
     }
     result.value = {
       id,
@@ -440,7 +519,7 @@ async function submit() {
       auto: form.auto,
       eta: eta.value,
     };
-    toast.ok('证书申请已提交');
+    toast.ok(`证书订单 #${id} 已提交`);
   } catch (e: any) {
     submitError.value = e?.message || '申请失败，请稍后重试';
   } finally {
@@ -451,37 +530,50 @@ async function submit() {
 function reset() {
   result.value = null;
   step.value = 1;
+  domKw.value = '';
   form.selected = [];
   form.wildcard = false;
   submitError.value = '';
+  scrollTop();
 }
 
 async function load() {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  loadError.value = false;
+  loadErrorMsg.value = '';
   try {
     const [accRes, provRes, domRes] = await Promise.all([
-      api<any>('GET', '/cert/accounts'),
-      api<any>('GET', '/cert/providers'),
-      api<any>('GET', '/domains', { limit: 1000 }),
+      api<any>('GET', '/cert/accounts', undefined, { cache: false }),
+      api<any>('GET', '/cert/providers', undefined, { cache: false }),
+      api<any>('GET', '/domains', { limit: 1000 }, { cache: false }),
     ]);
-    if (provRes?.code === 0 && provRes.data && typeof provRes.data === 'object') providers.value = provRes.data;
-    const accList: any[] = accRes?.code === 0 && Array.isArray(accRes.data) ? accRes.data : [];
+    if (accRes?.code !== 0) throw new Error(accRes?.msg || '签发渠道加载失败');
+    if (provRes?.code !== 0) throw new Error(provRes?.msg || '签发渠道能力加载失败');
+    if (domRes?.code !== 0) throw new Error(domRes?.msg || '域名列表加载失败');
+    providers.value = provRes?.data && typeof provRes.data === 'object' && !Array.isArray(provRes.data) ? provRes.data : {};
+    const accList: any[] = Array.isArray(accRes?.data) ? accRes.data : [];
     accounts.value = accList
       .filter((a) => a.type !== 'manual' && classOf(providers.value[a.type] || {}) !== 0)
       .sort((a, b) => classOf(providers.value[a.type] || {}) - classOf(providers.value[b.type] || {}));
     if (accounts.value.length) {
       const first = accounts.value[0];
-      form.aid = first.id;
+      if (!accounts.value.some((a) => a.id === form.aid)) form.aid = first.id;
       if (Number(metaOf(first).max_domains || 100) === 1) form.keysize = '2048';
+    } else {
+      form.aid = 0;
     }
-    if (domRes?.code === 0) {
-      const list = Array.isArray(domRes.data) ? domRes.data : domRes.data?.list || [];
-      domains.value = [...list].sort((a, b) => String(a.name).localeCompare(String(b.name)));
-    }
+    const list = Array.isArray(domRes?.data) ? domRes.data : domRes?.data?.list || [];
+    domains.value = [...list].sort((a, b) => String(a.name).localeCompare(String(b.name)));
   } catch (e: any) {
-    toast.error(e?.message || '数据加载失败');
+    loadError.value = true;
+    loadErrorMsg.value = e?.message || '数据加载失败';
+    accounts.value = [];
+    domains.value = [];
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -502,5 +594,125 @@ onMounted(load);
   border-radius: 6px;
   background: color-mix(in srgb, var(--accent) 9%, transparent);
   color: var(--accent);
+}
+
+/* 阶段 8：首屏镜像骨架 */
+.cw-m-title {
+  display: block;
+  width: 120px;
+  height: 15px;
+}
+.cw-m-title + .cw-m-sub {
+  display: block;
+  width: min(320px, 72%);
+  height: 10px;
+  margin-top: 8px;
+}
+.wiz-title .sk-b {
+  display: block;
+}
+.ca-card--mirror {
+  cursor: default;
+  pointer-events: none;
+}
+.cw-m-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex: 0 0 auto;
+}
+.cw-m-name {
+  display: block;
+  width: 96px;
+  max-width: 100%;
+  height: 12px;
+}
+.cw-m-cls {
+  display: block;
+  width: 72px;
+  height: 8px;
+  margin-top: 6px;
+}
+.cw-m-radio {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.cw-m-note {
+  display: block;
+  width: 100%;
+  height: 26px;
+  margin: 12px 0 10px;
+  border-radius: 6px;
+}
+.cw-m-cap {
+  width: 62px;
+  height: 18px;
+  border-radius: 99px;
+}
+.ca-caps .sk-b {
+  display: inline-block;
+}
+.cw-m-next {
+  width: 84px;
+  height: 30px;
+  margin-left: auto;
+  border-radius: 9px;
+}
+.cw-m-side-h {
+  display: block;
+  width: 96px;
+  height: 12px;
+  margin-bottom: 14px;
+}
+.wiz-side .cw-m-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.wiz-side .sk-b {
+  display: block;
+}
+.wiz-side .sum-row .sk-b {
+  display: inline-block;
+}
+.cw-m-k {
+  width: 36px;
+  height: 9px;
+}
+.cw-m-v {
+  width: 64px;
+  height: 10px;
+}
+.wiz-side .sum-flow {
+  margin-top: 10px;
+}
+.wiz-side .sum-flow .sk-b {
+  display: inline-block;
+}
+.cw-m-flow-i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.cw-m-flow {
+  width: 120px;
+  height: 9px;
+}
+.cw-m-note2 {
+  width: 100%;
+  height: 28px;
+  margin-top: 14px;
+  border-radius: 6px;
+}
+.wiz-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
 }
 </style>

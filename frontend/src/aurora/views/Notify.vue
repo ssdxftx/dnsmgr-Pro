@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / Notify</div>
@@ -10,16 +11,29 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load(true)">
-          <RefreshOutline />{{ loading ? '加载中' : '刷新' }}
-        </button>
-        <button class="btn btn-primary" :disabled="testingAll || !enabledChannels.length" @click="testAll">
-          <PaperPlaneOutline />{{ testingAll ? `测试中 ${testedCount}/${enabledChannels.length}` : '全部测试' }}
-        </button>
+        <AButton :loading="loading" :disabled="loading" @click="load(true)">
+          <RefreshOutline />刷新
+        </AButton>
+        <span v-if="testingAll" class="nt-prog">测试进度 {{ testedCount }}/{{ enabledChannels.length }}</span>
+        <AButton
+          variant="primary"
+          :loading="testingAll"
+          :disabled="testingAll || firstLoading || loadFailed || !enabledChannels.length"
+          @click="testAll"
+        >
+          <PaperPlaneOutline />全部测试
+        </AButton>
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载通知统计">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b nt-m-klabel" /></div>
+        <div class="v tnum"><span class="sk-b nt-m-kpi" /></div>
+        <div class="d"><span class="sk-b nt-m-kpid" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi accent">
         <div class="l"><NotificationsOutline />渠道</div>
         <div class="v tnum">{{ kpi.enabled }}<small>/ {{ kpi.channels }}</small></div>
@@ -42,7 +56,22 @@
       </div>
     </div>
 
-    <div class="nt-grid">
+    <div v-if="loadFailed" class="card empty-state nt-loaderr">
+      <CloudOfflineOutline />
+      <b>通知渠道与发送记录加载失败</b>
+      <span>没有取到渠道配置、事件路由与最近发送记录；此时切换路由或静默可能基于旧状态，请检查网络或服务后重试。</span>
+      <AButton
+        size="sm"
+        variant="primary"
+        style="margin-top: 10px"
+        :loading="loading"
+        :disabled="loading"
+        @click="load(true)"
+      >
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+    <div v-else class="nt-grid">
       <div class="nt-main">
         <!-- 渠道 -->
         <div class="card ch-card">
@@ -50,8 +79,26 @@
             <h3>渠道</h3>
             <span class="sub">点开改参数，右下角可直接发测试</span>
           </div>
-          <div v-if="loading && !channels.length" class="ch-grid">
-            <div v-for="n in 4" :key="n" class="ch sk" />
+          <div v-if="firstLoading" class="ch-grid" aria-busy="true" aria-label="正在加载通知渠道">
+            <div v-for="n in 4" :key="n" class="ch ch--mirror">
+              <div class="ch-top">
+                <span class="sk-b nt-m-ico" />
+                <span class="ch-id">
+                  <span class="sk-b nt-m-ch" />
+                  <span class="sk-b nt-m-vendor" />
+                </span>
+                <span class="sk-b nt-m-status" />
+              </div>
+              <span class="sk-b nt-m-target" />
+              <div class="ch-hours">
+                <span v-for="i in 24" :key="i" class="sk-b nt-m-hour" :style="{ height: 4 + ((i * 7) % 16) + 'px' }" />
+              </div>
+              <div class="ch-foot">
+                <span class="sk-b nt-m-stat" />
+                <span class="sk-b nt-m-note" />
+                <span class="sk-b nt-m-tbtn" />
+              </div>
+            </div>
           </div>
           <div v-else class="ch-grid">
             <div
@@ -96,15 +143,15 @@
                   :class="{ ok: testState[c.key]?.ok, bad: testState[c.key] && !testState[c.key].ok }"
                   :title="testState[c.key]?.msg || ''"
                 >{{ testState[c.key]?.short || (c.limit ? `上限 ${c.limit}/分` : '发送时实时读配置') }}</span>
-                <button
+                <AButton
+                  size="sm"
                   class="ch-test"
-                  :disabled="!c.enabled || testState[c.key]?.busy"
+                  :loading="!!testState[c.key]?.busy"
+                  :disabled="!c.enabled || !!testState[c.key]?.busy"
                   @click.stop="test(c)"
                 >
-                  <span v-if="testState[c.key]?.busy" class="spin" />
-                  <PaperPlaneOutline v-else />
-                  {{ testState[c.key]?.busy ? '发送中' : '测试' }}
-                </button>
+                  <PaperPlaneOutline />测试
+                </AButton>
               </div>
             </div>
           </div>
@@ -116,12 +163,38 @@
             <h3>事件路由</h3>
             <span class="sub">点格子直接接入或断开</span>
             <div class="right">
-              <span v-if="deadEvents.length" class="chip danger"><i class="g" />{{ deadEvents.length }} 个事件无人接收</span>
+              <span v-if="firstLoading" class="sk-b nt-m-chip" />
+              <span v-else-if="deadEvents.length" class="chip danger"><i class="g" />{{ deadEvents.length }} 个事件无人接收</span>
               <span v-else class="chip ok"><i class="g" />全部有接收方</span>
             </div>
           </div>
 
-          <div class="rt-wrap">
+          <div v-if="firstLoading" class="rt-wrap rt-wrap--mirror" aria-busy="true" aria-label="正在加载事件路由">
+            <table class="rtb">
+              <thead>
+                <tr>
+                  <th class="rt-ev"><span class="sk-b nt-m-th" /></th>
+                  <th v-for="n in 6" :key="n" class="rt-ch"><span class="sk-b nt-m-thch" /></th>
+                  <th class="rt-cov"><span class="sk-b nt-m-th" /></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="n in 5" :key="n">
+                  <td class="rt-ev">
+                    <span class="nt-m-ev">
+                      <span class="sk-b nt-m-evname" />
+                      <span class="sk-b nt-m-evsub" />
+                    </span>
+                  </td>
+                  <td v-for="c in 6" :key="c" class="rt-cell">
+                    <span class="sk-b nt-m-sw" />
+                  </td>
+                  <td class="rt-cov"><span class="sk-b nt-m-cov" /></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="rt-wrap">
             <table class="rtb">
               <thead>
                 <tr>
@@ -146,8 +219,9 @@
                   <td v-for="c in channels" :key="c.key" class="rt-cell">
                     <button
                       class="sw"
-                      :class="{ on: isOn(e.key, c.key), na: !c.enabled }"
+                      :class="{ on: isOn(e.key, c.key), na: !c.enabled, 'is-busy': routeBusy === e.key + '|' + c.key }"
                       :disabled="!c.enabled || routeBusy === e.key + '|' + c.key"
+                      :aria-busy="routeBusy === e.key + '|' + c.key ? 'true' : undefined"
                       :title="!c.enabled ? `${c.label}未启用` : isOn(e.key, c.key) ? '点击断开' : '点击接入'"
                       @click="toggleRoute(e.key, c.key)"
                     >
@@ -162,7 +236,19 @@
             </table>
           </div>
 
-          <div class="rt-cards">
+          <div v-if="firstLoading" class="rt-cards" aria-busy="true" aria-label="正在加载事件路由">
+            <div v-for="n in 4" :key="n" class="rc2 rc2--mirror">
+              <div class="rc2-top">
+                <span class="sk-b nt-m-evname" />
+                <span class="sk-b nt-m-cov" style="margin-left: auto" />
+              </div>
+              <span class="sk-b nt-m-evsub" style="display: block; margin: 4px 0 8px 11px" />
+              <div class="rc2-ch">
+                <span v-for="c in 6" :key="c" class="sk-b nt-m-cch" />
+              </div>
+            </div>
+          </div>
+          <div v-else class="rt-cards">
             <div v-for="e in events" :key="e.key" class="rc2" :class="{ dead: cov(e.key) === 0 }">
               <div class="rc2-top">
                 <i class="lvl" :style="{ background: levelColor(e.level) }" />
@@ -175,8 +261,9 @@
                   v-for="c in channels"
                   :key="c.key"
                   class="cch"
-                  :class="{ on: isOn(e.key, c.key), na: !c.enabled }"
-                  :disabled="!c.enabled"
+                  :class="{ on: isOn(e.key, c.key), na: !c.enabled, 'is-busy': routeBusy === e.key + '|' + c.key }"
+                  :disabled="!c.enabled || routeBusy === e.key + '|' + c.key"
+                  :aria-busy="routeBusy === e.key + '|' + c.key ? 'true' : undefined"
                   @click="toggleRoute(e.key, c.key)"
                 >{{ channelMeta(c.key).short }}</button>
               </div>
@@ -206,7 +293,20 @@
             <span />
           </div>
 
-          <div class="dl-list">
+          <div v-if="firstLoading" class="dl-list" aria-busy="true" aria-label="正在加载发送记录">
+            <div v-for="n in 4" :key="n" class="dl-row dl-row--mirror">
+              <span class="sk-b nt-m-dltime" />
+              <span class="dl-ev">
+                <span class="sk-b nt-m-dltitle" />
+                <span class="sk-b nt-m-dlsub" />
+              </span>
+              <span class="sk-b nt-m-dlch" />
+              <span class="sk-b nt-m-dlres" />
+              <span class="sk-b nt-m-dlms" />
+              <span />
+            </div>
+          </div>
+          <div v-else class="dl-list">
             <div v-for="d in shownDeliveries" :key="d.id" class="dl-row" :class="{ fail: !d.ok }">
               <span class="dl-time">
                 <b class="tnum">{{ hhmm(d.at) }}</b>
@@ -223,16 +323,23 @@
               </span>
               <span class="dl-ms tnum">{{ d.ms }} ms</span>
               <span class="dl-act">
-                <button v-if="!d.ok" class="dl-retry" :disabled="resending === d.id" @click="resend(d)">
-                  {{ resending === d.id ? '发送中' : d.tries >= 3 ? '再试一次' : '重发' }}
+                <button
+                  v-if="!d.ok"
+                  class="dl-retry"
+                  :class="{ 'is-busy': resending === d.id }"
+                  :disabled="resending === d.id"
+                  :aria-busy="resending === d.id ? 'true' : undefined"
+                  @click="resend(d)"
+                >
+                  {{ d.tries >= 3 ? '再试一次' : '重发' }}
                 </button>
               </span>
             </div>
           </div>
 
-          <div v-if="!shownDeliveries.length" class="dl-empty">没有符合条件的发送记录</div>
+          <div v-if="!firstLoading && !shownDeliveries.length" class="dl-empty">没有符合条件的发送记录</div>
           <button
-            v-else-if="!dlExpanded && filteredDeliveries.length > DL_LIMIT"
+            v-else-if="!firstLoading && !dlExpanded && filteredDeliveries.length > DL_LIMIT"
             class="dl-more"
             @click="dlExpanded = true"
           >
@@ -243,12 +350,41 @@
       </div>
 
       <aside class="nt-side">
+        <template v-if="firstLoading">
+          <div class="card nt-m-card" aria-busy="true" aria-label="正在加载夜间静默">
+            <div class="card-head"><span class="sk-b nt-m-cardh" /><span class="sk-b nt-m-toggle" /></div>
+            <span class="sk-b nt-m-line" />
+            <span class="sk-b nt-m-track" />
+            <span class="sk-b nt-m-line short" />
+          </div>
+          <div class="card nt-m-card" aria-busy="true" aria-label="正在加载投递参数">
+            <div class="card-head"><span class="sk-b nt-m-cardh" /></div>
+            <div v-for="n in 4" :key="n" class="nt-m-prow">
+              <span class="sk-b nt-m-pk" />
+              <span class="sk-b nt-m-pv" />
+            </div>
+          </div>
+          <div class="card nt-m-card" aria-busy="true" aria-label="正在加载发送占比">
+            <div class="card-head"><span class="sk-b nt-m-cardh" /></div>
+            <span v-for="n in 3" :key="n" class="sk-b nt-m-bar" :style="{ width: 84 - n * 16 + '%' }" />
+          </div>
+        </template>
+        <template v-else>
         <!-- 静默 -->
         <div class="card sil-card">
           <div class="card-head">
             <h3>夜间静默</h3>
             <div class="right">
-              <button class="tgl" :class="{ on: silence.enabled }" @click="toggleSilence"><i /></button>
+              <button
+                class="tgl"
+                :class="{ on: silence.enabled, 'is-busy': silBusy }"
+                :disabled="silBusy"
+                :aria-busy="silBusy ? 'true' : undefined"
+                aria-label="夜间静默开关"
+                @click="toggleSilence"
+              >
+                <i />
+              </button>
             </div>
           </div>
           <div class="card-body">
@@ -265,7 +401,13 @@
             <p class="sil-note">
               静默期内<b>只放「严重」级别</b>出去；其余事件直接跳过，不会在结束后补发。
             </p>
-            <button class="sil-opt" @click="toggleOnlyError">
+            <button
+              class="sil-opt"
+              :class="{ 'is-busy': silBusy }"
+              :disabled="silBusy"
+              :aria-busy="silBusy ? 'true' : undefined"
+              @click="toggleOnlyError"
+            >
               <i class="cb" :class="{ on: silence.onlyError }"><CheckmarkOutline v-if="silence.onlyError" /></i>
               <span>严重级别穿透静默</span>
             </button>
@@ -306,6 +448,7 @@
             <BarRank :items="shareItems" unit="count" />
           </div>
         </div>
+        </template>
       </aside>
     </div>
 
@@ -317,7 +460,7 @@
       :icon="CH_ICON[editing.key]"
       size="lg"
       @close="closeChannel"
-    >
+      :busy="saving || !!testState[editing.key]?.busy">
       <div class="ed-status">
         <span class="chip" :class="CH_STATUS[editing.status].tone">
           <i v-if="editing.status !== 'off'" class="g" />{{ CH_STATUS[editing.status].label }}
@@ -359,18 +502,27 @@
       </div>
 
       <template #foot>
-        <button class="btn btn-ghost" @click="test(editing, true)">
+        <AButton
+          variant="ghost"
+          :loading="!!testState[editing.key]?.busy"
+          :disabled="saving || !!testState[editing.key]?.busy"
+          @click="test(editing, true)"
+        >
           <PaperPlaneOutline />发送测试
-        </button>
+        </AButton>
         <span style="flex: 1" />
-        <button class="btn" @click="closeChannel">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="saveChannel">
-          {{ saving ? '保存中' : '保存' }}
-        </button>
+        <AButton :disabled="saving || !!testState[editing.key]?.busy" @click="closeChannel">取消</AButton>
+        <AButton
+          variant="primary"
+          :loading="saving"
+          :disabled="saving || !!testState[editing.key]?.busy"
+          @click="saveChannel"
+        >
+          保存
+        </AButton>
       </template>
     </AppModal>
 
-    <div class="nt-toast" :class="{ show: !!hint }">{{ hint }}</div>
   </section>
 </template>
 
@@ -395,8 +547,11 @@ import {
   ChatbubblesOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
 import BarRank from '../components/BarRank.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   CHANNEL_META,
   CH_STATUS,
@@ -423,17 +578,15 @@ const CH_ICON: Record<ChannelKey, Component> = {
   custom: GitNetworkOutline,
 };
 
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const saving = ref(false);
+const silBusy = ref(false);
 const data = ref<NotifyOverview | null>(null);
-const hint = ref('');
-
-let hintTimer: number | undefined;
-function toast(text: string) {
-  hint.value = text;
-  window.clearTimeout(hintTimer);
-  hintTimer = window.setTimeout(() => (hint.value = ''), 2400);
-}
 
 const channels = computed<ChannelVM[]>(() => data.value?.channels || []);
 const events = computed<NotifyEvent[]>(() => data.value?.events || []);
@@ -543,20 +696,31 @@ function eventLabel(key: string) {
 }
 
 /* ---------------- 加载 ---------------- */
-async function load(force = false) {
-  if (loading.value) return;
-  loading.value = true;
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
     const res = await api<any>('GET', '/notify/overview', undefined, {
       cache: force ? false : 30_000,
       force,
     });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
     const payload = res?.data ?? res;
-    if (payload?.channels) data.value = payload as NotifyOverview;
-  } catch {
-    toast('加载失败，稍后再试');
+    if (!payload?.channels) throw new Error('通知数据格式异常');
+    data.value = payload as NotifyOverview;
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error(`刷新通知数据失败：${e?.message || '请稍后重试'}`);
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -566,7 +730,7 @@ const testingAll = ref(false);
 const testedCount = ref(0);
 
 async function test(c: ChannelVM, fromModal = false) {
-  if (!c.enabled) return;
+  if (!c.enabled || testState[c.key]?.busy) return;
   testState[c.key] = { busy: true, ok: true, short: '', msg: '' };
   if (fromModal) edTest.value = '';
   const t0 = performance.now();
@@ -580,7 +744,7 @@ async function test(c: ChannelVM, fromModal = false) {
       edTest.value = `测试消息已送达 · ${ms} ms`;
       edTestOk.value = true;
     } else {
-      toast(`${c.label} 测试已送达 · ${ms} ms`);
+      appToast.ok(`${c.label} 测试已送达 · ${ms} ms`);
     }
   } catch (e: any) {
     const msg = String(e?.message || '投递失败');
@@ -589,7 +753,7 @@ async function test(c: ChannelVM, fromModal = false) {
       edTest.value = msg;
       edTestOk.value = false;
     } else {
-      toast(`${c.label} 测试失败：${msg}`);
+      appToast.error(`${c.label} 测试失败：${msg}`);
     }
   }
   // 8 秒后恢复成「上限 xx/分」，不长期占位
@@ -599,18 +763,23 @@ async function test(c: ChannelVM, fromModal = false) {
 }
 
 async function testAll() {
+  if (testingAll.value) return;
   const list = [...enabledChannels.value];
   if (!list.length) return;
   testingAll.value = true;
   testedCount.value = 0;
-  for (const c of list) {
-    await test(c);
-    testedCount.value++;
-    await new Promise((r) => setTimeout(r, 240));
+  try {
+    for (const c of list) {
+      await test(c);
+      testedCount.value++;
+      await new Promise((r) => setTimeout(r, 240));
+    }
+    const failed = list.filter((c) => testState[c.key] && !testState[c.key].ok).length;
+    if (failed) appToast.warn(`${list.length} 个渠道测试完成，${failed} 个失败`);
+    else appToast.ok(`${list.length} 个已启用渠道全部测试送达`);
+  } finally {
+    testingAll.value = false;
   }
-  testingAll.value = false;
-  const failed = list.filter((c) => testState[c.key] && !testState[c.key].ok).length;
-  toast(failed ? `${list.length} 个渠道测试完成，${failed} 个失败` : `${list.length} 个渠道全部送达`);
 }
 
 /* ---------------- 路由开关 ---------------- */
@@ -619,6 +788,7 @@ const routeBusy = ref('');
 async function toggleRoute(ev: string, ch: ChannelKey) {
   const cell = routes.value.find((r) => r.event === ev && r.channel === ch);
   if (!cell) return;
+  if (routeBusy.value) return;
   const key = ev + '|' + ch;
   const next = !cell.on;
   routeBusy.value = key;
@@ -626,11 +796,17 @@ async function toggleRoute(ev: string, ch: ChannelKey) {
   cell.on = next;
   try {
     const res = await api<any>('POST', '/notify/routes', { event: ev, channel: ch, on: next });
-    if (res?.code !== 0) throw new Error(res?.msg || '更新失败');
-    toast(next ? `「${eventLabel(ev)}」已接入 ${channelMeta(ch).short}` : `「${eventLabel(ev)}」不再走 ${channelMeta(ch).short}`);
-  } catch {
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '更新失败');
+    appToast.ok(
+      next
+        ? `「${eventLabel(ev)}」已接入 ${channelMeta(ch).short}`
+        : `「${eventLabel(ev)}」不再走 ${channelMeta(ch).short}`,
+    );
+  } catch (e: any) {
     cell.on = !next;
-    toast('路由更新失败');
+    appToast.error(
+      `更新「${eventLabel(ev)}」→ ${channelMeta(ch).short} 路由失败：${e?.message || '请稍后重试'}`,
+    );
   } finally {
     routeBusy.value = '';
   }
@@ -638,16 +814,23 @@ async function toggleRoute(ev: string, ch: ChannelKey) {
 
 /* ---------------- 静默 ---------------- */
 async function saveSilence(patch: Partial<SilenceVM>) {
-  if (!data.value) return;
+  if (!data.value || silBusy.value) return;
   const prev = { ...data.value.silence };
   data.value.silence = { ...prev, ...patch };
+  silBusy.value = true;
   try {
     const res = await api<any>('PUT', '/notify/silence', { ...data.value.silence });
-    if (res?.code !== 0) throw new Error(res?.msg || '保存失败');
-    toast(patch.enabled === undefined ? '静默设置已保存' : patch.enabled ? '夜间静默已开启' : '夜间静默已关闭');
-  } catch {
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '保存失败');
+    if (patch.enabled !== undefined) {
+      appToast.ok(patch.enabled ? '夜间静默已开启，静默期内只放严重级别' : '夜间静默已关闭');
+    } else {
+      appToast.ok(patch.onlyError ? '已开启「严重级别穿透静默」' : '已关闭「严重级别穿透静默」');
+    }
+  } catch (e: any) {
     data.value.silence = prev;
-    toast('保存失败');
+    appToast.error(`保存静默设置失败：${e?.message || '请稍后重试'}`);
+  } finally {
+    silBusy.value = false;
   }
 }
 
@@ -735,12 +918,12 @@ async function saveChannel() {
       enabled: draftEnabled.value,
       config: { ...draft },
     });
-    if (res?.code !== 0) throw new Error(res?.msg || '保存失败');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '保存失败');
     closeChannel();
     await load(true);
-    toast(`${c.label} 已保存`);
+    appToast.ok(`渠道「${c.label}」已保存`);
   } catch (e: any) {
-    toast(String(e?.message || '保存失败'));
+    appToast.error(`保存渠道「${c.label}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     saving.value = false;
   }
@@ -759,15 +942,17 @@ const shownDeliveries = computed(() =>
   dlExpanded.value ? filteredDeliveries.value : filteredDeliveries.value.slice(0, DL_LIMIT),
 );
 
-async function resend(d: { id: number; ok: boolean; channel: ChannelKey }) {
+async function resend(d: { id: number; ok: boolean; channel: ChannelKey; title?: string }) {
+  if (resending.value) return;
   resending.value = d.id;
+  const label = d.title || `#${d.id}`;
   try {
     const res = await api<any>('POST', `/notify/deliveries/${d.id}/resend`, {});
-    if (res?.code !== 0) throw new Error(res?.msg || '仍不可达');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '仍不可达');
     await load(true);
-    toast('已重新送达');
+    appToast.ok(`已重新送达「${label}」到 ${channelMeta(d.channel).short}`);
   } catch (e: any) {
-    toast(String(e?.message || '仍不可达'));
+    appToast.error(`重发「${label}」到 ${channelMeta(d.channel).short} 失败：${e?.message || '仍不可达'}`);
     await load(true);
   } finally {
     resending.value = 0;
@@ -775,7 +960,7 @@ async function resend(d: { id: number; ok: boolean; channel: ChannelKey }) {
 }
 
 onMounted(() => load());
-onBeforeUnmount(() => window.clearTimeout(hintTimer));
+
 </script>
 
 <style scoped>
@@ -837,12 +1022,6 @@ onBeforeUnmount(() => window.clearTimeout(hintTimer));
 }
 .ch.off {
   opacity: 0.62;
-}
-.ch.sk {
-  height: 132px;
-  background: color-mix(in srgb, var(--text) 4%, transparent);
-  border-style: dashed;
-  cursor: default;
 }
 
 .ch-top {
@@ -1642,29 +1821,55 @@ onBeforeUnmount(() => window.clearTimeout(hintTimer));
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-/* ---------- 页面内提示 ---------- */
-.nt-toast {
-  position: fixed;
-  right: 28px;
-  bottom: 28px;
-  z-index: 90;
-  max-width: 320px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  box-shadow: var(--shadow-md, 0 12px 30px -12px rgba(0, 0, 0, 0.5));
-  font-size: 12px;
-  color: var(--text);
-  opacity: 0;
-  transform: translateY(8px);
-  pointer-events: none;
-  transition: opacity 0.2s var(--ease), transform 0.2s var(--ease);
-}
-.nt-toast.show {
-  opacity: 1;
-  transform: none;
-}
+/* ---------- 首屏镜像骨架 / 错误态 ---------- */
+.nt-prog { font-size: 11px; color: var(--text-3); align-self: center; white-space: nowrap; }
+.nt-m-klabel { display: inline-block; width: 56px; height: 10px; border-radius: 5px; }
+.nt-m-kpi { display: inline-block; width: 52px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.nt-m-kpid { display: inline-block; width: 76%; height: 9px; border-radius: 5px; margin-top: 3px; }
+.ch--mirror { cursor: default; }
+.ch--mirror:hover { transform: none; border-color: var(--line); }
+.nt-m-ico { width: 30px; height: 30px; border-radius: 9px; flex: 0 0 auto; }
+.ch--mirror .ch-id { flex: 1; min-width: 0; }
+.nt-m-ch { display: block; width: 52%; height: 12px; border-radius: 5px; }
+.nt-m-vendor { display: block; width: 74%; height: 8px; border-radius: 4px; margin-top: 4px; }
+.nt-m-status { width: 44px; height: 18px; border-radius: 5px; flex: 0 0 auto; }
+.nt-m-target { display: block; width: 76%; height: 10px; border-radius: 4px; }
+.nt-m-hour { flex: 1 1 0; min-width: 1px; border-radius: 1px; }
+.nt-m-stat { width: 64px; height: 10px; border-radius: 4px; }
+.nt-m-note { flex: 1; max-width: 86px; height: 10px; border-radius: 4px; }
+.nt-m-tbtn { width: 52px; height: 24px; border-radius: 7px; flex: 0 0 auto; }
+.rt-wrap--mirror { cursor: default; }
+.nt-m-th { display: inline-block; width: 42px; height: 10px; border-radius: 4px; }
+.nt-m-thch { display: inline-block; width: 28px; height: 10px; border-radius: 4px; }
+.nt-m-chip { display: inline-block; width: 84px; height: 20px; border-radius: 6px; }
+.nt-m-ev { display: inline-flex; flex-direction: column; gap: 4px; vertical-align: middle; }
+.nt-m-evname { display: inline-block; width: 96px; height: 11px; border-radius: 4px; }
+.nt-m-evsub { display: inline-block; width: 128px; height: 8px; border-radius: 4px; }
+.nt-m-sw { display: inline-block; width: 20px; height: 20px; border-radius: 6px; }
+.nt-m-cov { display: inline-block; width: 28px; height: 12px; border-radius: 4px; }
+.rc2--mirror { cursor: default; }
+.nt-m-cch { width: 42px; height: 24px; border-radius: 6px; }
+.dl-row--mirror { cursor: default; }
+.nt-m-dltime { width: 40px; height: 12px; border-radius: 4px; }
+.nt-m-dltitle { display: block; width: 46%; height: 10px; border-radius: 4px; }
+.nt-m-dlsub { display: block; width: 80%; height: 9px; border-radius: 4px; margin-top: 5px; }
+.nt-m-dlch { width: 42px; height: 18px; border-radius: 5px; }
+.nt-m-dlres { width: 46px; height: 18px; border-radius: 5px; }
+.nt-m-dlms { width: 42px; height: 10px; border-radius: 4px; margin-left: auto; }
+.nt-m-card { padding: 0 0 14px; }
+.nt-m-cardh { display: inline-block; width: 72px; height: 12px; border-radius: 5px; }
+.nt-m-toggle { width: 34px; height: 19px; border-radius: 10px; margin-left: auto; }
+.nt-m-line { display: block; width: 80%; height: 10px; border-radius: 5px; margin: 12px 16px 0; }
+.nt-m-line.short { width: 54%; }
+.nt-m-track { display: block; height: 20px; border-radius: 6px; margin: 12px 16px 0; }
+.nt-m-prow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 16px 0; }
+.nt-m-pk { width: 84px; height: 10px; border-radius: 4px; }
+.nt-m-pv { width: 52px; height: 10px; border-radius: 4px; }
+.nt-m-bar { display: block; height: 12px; border-radius: 6px; margin: 12px 16px 0; }
+.nt-loaderr { border-radius: var(--r-lg); padding: 46px 20px; }
+.nt-loaderr > svg { width: 26px; height: 26px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: .85; }
+.nt-loaderr b { font-size: 13.5px; color: var(--text); }
+.nt-loaderr span { font-size: 12px; color: var(--text-3); line-height: 1.6; max-width: 460px; }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1240px) {

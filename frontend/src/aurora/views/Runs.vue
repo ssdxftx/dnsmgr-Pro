@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Automation / Runs</div>
@@ -7,33 +8,47 @@
         <p>每次调度、每次点「立即运行」，都会在这里留下一条。<b style="color: var(--text)">失败的写清哪一条、为什么</b>，不用再去翻任务详情。</p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load()">
-          <RefreshOutline />{{ loading ? '加载中' : '刷新' }}
-        </button>
-        <button class="btn" @click="router.push('/v2/tasks')"><FlashOutline />任务中心</button>
+        <AButton :loading="loading" @click="load(false, true)"><RefreshOutline />刷新</AButton>
+        <AButton @click="router.push('/v2/tasks')"><FlashOutline />任务中心</AButton>
       </div>
     </div>
 
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><TimeOutline />今日运行</div>
-        <div class="v tnum">{{ todayCount }}</div>
-        <div class="d">{{ todayFinished }} 条已结束 · {{ runningCount }} 条在进行</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b run-m-kpi" /><template v-else>{{ todayCount }}</template>
+        </div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b run-m-kpi-d" /><template v-else>{{ todayFinished }} 条已结束 · {{ runningCount }} 条在进行</template>
+        </div>
       </div>
-      <div class="kpi" :class="{ 'kpi-danger': todayFailed > 0 }">
+      <div class="kpi" :class="{ 'kpi-danger': !firstLoading && todayFailed > 0 }">
         <div class="l"><AlertCircleOutline />今日失败</div>
-        <div class="v tnum">{{ todayFailed }}</div>
-        <div class="d">{{ todayFailed ? '含部分成功，点开看明细' : '今天没有失败' }}</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b run-m-kpi" /><template v-else>{{ todayFailed }}</template>
+        </div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b run-m-kpi-d" /><template v-else>{{ todayFailed ? '含部分成功，点开看明细' : '今天没有失败' }}</template>
+        </div>
       </div>
       <div class="kpi">
         <div class="l"><SyncOutline />进行中</div>
-        <div class="v tnum">{{ runningCount }}</div>
-        <div class="d">{{ runningCount ? '进度每 10 秒自动刷新' : '当前没有排队或运行的作业' }}</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b run-m-kpi" /><template v-else>{{ runningCount }}</template>
+        </div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b run-m-kpi-d" /><template v-else>{{ runningCount ? '进度每 10 秒自动刷新' : '当前没有排队或运行的作业' }}</template>
+        </div>
       </div>
       <div class="kpi">
         <div class="l"><TrendingUpOutline />近 7 天成功率</div>
-        <div class="v tnum">{{ rate }}<small>%</small></div>
-        <div class="d">按已结束的 {{ doneCount }} 条计算</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b run-m-kpi" /><template v-else>{{ rate }}<small>%</small></template>
+        </div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b run-m-kpi-d" /><template v-else>按已结束的 {{ doneCount }} 条计算</template>
+        </div>
       </div>
     </div>
 
@@ -64,11 +79,35 @@
       </div>
     </div>
 
-    <div v-if="loading && !runs.length" class="runs-skeleton">
-      <div v-for="n in 6" :key="n" class="sk-row">
-        <span class="sk-b" style="width: 52px" /><span class="sk-b" style="width: 26%" />
-        <span class="sk-b" style="width: 18%" /><span class="sk-b" style="width: 60px" />
+    <div v-if="freshJob" class="runs-fresh" role="status">
+      <SyncOutline />
+      <span>新作业 <b class="mono">#{{ freshJob }}</b> 已提交{{ freshSeen ? '，已出现在列表顶部' : '，正在自动刷新列表' }}</span>
+      <AButton size="sm" :loading="freshLoading" @click="refreshFresh"><RefreshOutline />刷新列表</AButton>
+      <button class="btn btn-sm btn-ghost" @click="dismissFresh">知道了</button>
+    </div>
+
+    <!-- 首屏镜像骨架：与真实运行行同列（时间 / 状态点 / 主信息两行 / 进度条 / 耗时 / 状态胶囊） -->
+    <div v-if="firstLoading" class="runs-loading" aria-busy="true" aria-label="正在加载运行记录">
+      <div v-for="n in 5" :key="n" class="card runs-card runs-card--mirror">
+        <div class="run-row run-row--mirror">
+          <span class="sk-b run-m-time" />
+          <span class="sk-b run-m-mark" />
+          <div class="run-main">
+            <span class="sk-b run-m-title" />
+            <span class="sk-b run-m-sub" />
+          </div>
+          <span class="sk-b run-m-bar" />
+          <span class="sk-b run-m-dur" />
+          <span class="sk-b run-m-status" />
+        </div>
       </div>
+    </div>
+
+    <div v-else-if="loadFailed" class="empty-state runs-loaderr">
+      <WarningOutline />
+      <div>运行记录加载失败</div>
+      <span>没有取到作业列表；历史记录不受影响，请检查网络或服务后重试。</span>
+      <AButton size="sm" variant="primary" :loading="loading" @click="load(false, true)"><RefreshOutline />重新加载</AButton>
     </div>
 
     <div v-else-if="!days.length" class="empty-state">
@@ -87,7 +126,7 @@
         </div>
 
         <div class="card runs-card">
-          <button v-for="r in day.items" :key="r.id" class="run-row" @click="open(r)">
+          <button v-for="r in day.items" :key="r.id" class="run-row" :class="{ 'run-fresh': freshJob === r.id }" @click="open(r)">
             <span class="run-time mono">{{ hhmm(r.createdAt) }}</span>
 
             <span class="run-mark" :class="r.status">
@@ -131,7 +170,7 @@
       </div>
 
       <div v-if="more > 0" class="runs-more">
-        <button class="btn" @click="visible += 60">显示更早的 {{ Math.min(more, 60) }} 条</button>
+        <AButton @click="visible += 60">显示更早的 {{ Math.min(more, 60) }} 条</AButton>
         <span>已显示 {{ shownCount }} / {{ filtered.length }} 条</span>
       </div>
     </template>
@@ -189,22 +228,22 @@
               <span>来源任务</span>
               <b>{{ cur.taskTitle || `${KIND_META[cur.taskKind].label} #${cur.taskId}` }}</b>
             </div>
-            <button class="btn btn-sm" @click="openTask">
+            <AButton size="sm" :disabled="retrying" @click="openTask">
               <OpenOutline />打开任务
-            </button>
+            </AButton>
           </div>
 
           <p class="hint run-tail" style="margin-top: 14px">
             重跑会按原参数新建一条作业，原记录保留；任务本身的调度不受影响。
           </p>
       <template #foot>
-        <button class="btn btn-sm retry-btn" :disabled="retrying || cur.status === 'running'" @click="retry">
-          <RefreshOutline />{{ retrying ? '提交中…' : '重跑这个作业' }}
-        </button>
-        <button class="btn" @click="closeDrawer">关闭</button>
-        <button v-if="cur.taskKind" class="btn btn-primary" @click="openTask">
+        <AButton size="sm" class="retry-btn" :loading="retrying" :disabled="retrying || cur.status === 'running'" @click="retry">
+          <RefreshOutline />重跑这个作业
+        </AButton>
+        <AButton :disabled="retrying" @click="closeDrawer">关闭</AButton>
+        <AButton v-if="cur.taskKind" variant="primary" :disabled="retrying" @click="openTask">
           <OpenOutline />查看任务
-        </button>
+        </AButton>
       </template>
     </AuroraDrawer>
   </section>
@@ -229,7 +268,9 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { KIND_META, fetchTasks, type TaskVM } from '../tasks';
+import AButton from '../components/AButton.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import TopProgress from '../components/TopProgress.vue';
 import {
   fetchRun,
   fetchRuns,
@@ -248,7 +289,16 @@ const router = useRouter();
 
 const runs = ref<RunVM[]>([]);
 const tasks = ref<TaskVM[]>([]);
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !runs.value.length && !firstLoading.value);
+const freshJob = ref<number | null>(null);
+const freshSeen = ref(false);
+const freshLoading = ref(false);
+let freshTimer: number | undefined;
 const status = ref<'all' | 'fail' | 'running' | 'success'>('all');
 const group = ref<RunGroup | ''>('');
 const range = ref<'today' | '7d' | 'all'>('7d');
@@ -335,15 +385,28 @@ function resetFilter() {
   kw.value = '';
 }
 
-async function load(silent = false) {
+async function load(silent = false, force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
     if (!tasks.value.length) tasks.value = await fetchTasks();
     runs.value = await fetchRuns(tasks.value);
+    loadedOnce.value = true;
+    loadError.value = false;
+    if (freshJob.value && runs.value.some((r) => r.id === freshJob.value)) freshSeen.value = true;
   } catch (e: any) {
-    if (!silent) toast.error(e?.message || '运行记录加载失败');
+    if (!loadedOnce.value) {
+      loadError.value = true;
+      runs.value = [];
+    } else if (!silent) {
+      toast.error('刷新失败，当前显示的是上一次的运行记录');
+    }
+    void e;
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -367,18 +430,45 @@ async function retry() {
   if (!r || retrying.value) return;
   retrying.value = true;
   try {
-    await retryRun(r.id);
-    toast.ok('已重新提交，稍后会自动出现在列表顶部');
+    const newId = await retryRun(r.id);
+    const label = newId ? ` #${newId}` : '';
+    toast.ok(`已重新提交为作业${label}，稍后会自动出现在列表顶部`);
     cur.value = null;
     // 当前可能停在「失败」筛选里，切回全部才能看到刚提交的作业
     status.value = 'all';
-    await load(true);
-    // 预览层 2.6 秒后把作业跑完，再刷一次让状态落定
-    window.setTimeout(() => load(true), 3000);
+    freshJob.value = newId || -1;
+    freshSeen.value = false;
+    await load(true, true);
+    if (freshJob.value && !freshSeen.value) {
+      if (freshTimer) window.clearTimeout(freshTimer);
+      freshTimer = window.setTimeout(async () => {
+        freshTimer = undefined;
+        await load(true, true);
+      }, 3000);
+    }
   } catch (e: any) {
     toast.error(e?.message || '重跑失败');
   } finally {
     retrying.value = false;
+  }
+}
+
+async function refreshFresh() {
+  if (freshLoading.value) return;
+  freshLoading.value = true;
+  try {
+    await load(true, true);
+  } finally {
+    freshLoading.value = false;
+  }
+}
+
+function dismissFresh() {
+  freshJob.value = null;
+  freshSeen.value = false;
+  if (freshTimer) {
+    window.clearTimeout(freshTimer);
+    freshTimer = undefined;
   }
 }
 
@@ -399,6 +489,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (timer) window.clearInterval(timer);
+  if (freshTimer) window.clearTimeout(freshTimer);
 });
 
 watch([status, group, range, kw], () => {
@@ -452,7 +543,7 @@ watch([status, group, range, kw], () => {
   max-width: 280px;
 }
 
-.runs-skeleton {
+.runs-loading {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -964,5 +1055,109 @@ watch([status, group, range, kw], () => {
     max-width: none;
     flex: 1 1 100%;
   }
+}
+
+/* ---------------- 阶段 9：运行记录镜像骨架与刷新提示 ---------------- */
+.run-m-kpi {
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  vertical-align: middle;
+}
+.run-m-kpi-d {
+  display: inline-block;
+  width: 132px;
+  height: 10px;
+  vertical-align: middle;
+}
+.runs-card--mirror {
+  pointer-events: none;
+}
+.run-row--mirror {
+  cursor: default;
+}
+.run-m-time {
+  width: 38px;
+  height: 11px;
+  flex: 0 0 auto;
+}
+.run-m-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.run-row--mirror .run-main {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+.run-m-title {
+  width: 140px;
+  max-width: 55%;
+  height: 12px;
+}
+.run-m-sub {
+  width: 92px;
+  height: 9px;
+}
+.run-m-bar {
+  width: 88px;
+  height: 5px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+}
+.run-m-dur {
+  width: 34px;
+  height: 10px;
+  flex: 0 0 auto;
+}
+.run-m-status {
+  width: 46px;
+  height: 18px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+}
+.runs-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
+}
+.runs-fresh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.runs-fresh > svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  stroke: var(--accent);
+  fill: none;
+  stroke-width: 1.8;
+}
+.runs-fresh > span {
+  flex: 1;
+  min-width: 180px;
+}
+.runs-fresh b {
+  font-weight: 550;
+  color: var(--text);
+}
+.run-row.run-fresh {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 </style>

@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="schedules">
+    <TopProgress :active="loading && loaded" />
     <div class="sc-page">
       <div class="page-head">
         <div>
@@ -10,12 +11,20 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-sm" :disabled="loading" @click="load"><RefreshOutline />刷新</button>
-          <button class="btn btn-sm btn-primary" @click="openCreate"><AddOutline />新建变更</button>
+          <AButton size="sm" :loading="loading" @click="load(true)"><RefreshOutline />刷新</AButton>
+          <AButton size="sm" variant="primary" :loading="opening" :disabled="opening" @click="openCreate"><AddOutline />新建变更</AButton>
         </div>
       </div>
 
-      <div v-if="brief" class="sc-brief" :class="brief.tone">
+      <div v-if="firstLoading" class="sc-brief sc-brief--mirror" aria-busy="true" aria-label="正在加载定时策略结论">
+        <span class="sk-b sc-m-bico" />
+        <div class="sc-brief-t" style="flex: 1">
+          <span class="sk-b sc-m-btitle" />
+          <span class="sk-b sc-m-bsub" />
+        </div>
+        <span class="sk-b sc-m-bbtn" />
+      </div>
+      <div v-else-if="brief" class="sc-brief" :class="brief.tone">
         <div class="sc-brief-ico">
           <CheckmarkCircleOutline v-if="brief.tone === 'calm'" />
           <AlertCircleOutline v-else />
@@ -33,28 +42,60 @@
       <div class="kpi-row">
         <div class="kpi">
           <div class="l"><TimerOutline />启用中的计划</div>
-          <div class="v tnum">{{ activeCount }}<small>/{{ plans.length }}</small></div>
-          <div class="d">{{ onceCount }} 条单次 · {{ plans.length - onceCount }} 条循环</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b sc-m-kpi" /><template v-else>{{ activeCount }}<small>/{{ plans.length }}</small></template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b sc-m-kpid" /><template v-else>{{ onceCount }} 条单次 · {{ plans.length - onceCount }} 条循环</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><CalendarClearOutline />未来 24 小时</div>
-          <div class="v tnum">{{ runs24 }}<small>次</small></div>
-          <div class="d">{{ nextPlan ? `最近 ${nextText(nextPlan)}` : '没有待执行的计划' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b sc-m-kpi" /><template v-else>{{ runs24 }}<small>次</small></template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b sc-m-kpid" /><template v-else>{{ nextPlan ? `最近 ${nextText(nextPlan)}` : '没有待执行的计划' }}</template>
+          </div>
         </div>
-        <div class="kpi" :class="{ 'kpi-danger': conflictPlans.length > 0 }">
+        <div class="kpi" :class="{ 'kpi-danger': !firstLoading && conflictPlans.length > 0 }">
           <div class="l"><WarningOutline />时间冲突</div>
-          <div class="v tnum">{{ conflictPlans.length }}<small>条</small></div>
-          <div class="d">{{ conflictPlans.length ? `涉及 ${conflictRecords} 条记录` : '同记录 30 分钟内没有第二条' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b sc-m-kpi" /><template v-else>{{ conflictPlans.length }}<small>条</small></template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b sc-m-kpid" /><template v-else>{{ conflictPlans.length ? `涉及 ${conflictRecords} 条记录` : '同记录 30 分钟内没有第二条' }}</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><PlayOutline />近 7 天失败</div>
-          <div class="v tnum">{{ health ? failed7 : '—' }}<small>天次</small></div>
-          <div class="d">{{ health ? (failed7 ? '来自任务健康度的逐日记录' : '近 7 天没有失败格') : '健康度接口未返回' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b sc-m-kpi" /><template v-else>{{ health ? failed7 : '—' }}<small>天次</small></template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b sc-m-kpid" /><template v-else>{{ health ? (failed7 ? '来自任务健康度的逐日记录' : '近 7 天没有失败格') : '健康度接口未返回' }}</template>
+          </div>
         </div>
       </div>
 
-      <!-- 未来 7 天 -->
-      <div class="card sc-agenda">
+      <!-- 未来 7 天：首屏镜像骨架（7 天列，与真实议程同结构） -->
+      <div v-if="firstLoading" class="card sc-agenda sc-agenda--mirror" aria-busy="true" aria-label="正在加载未来 7 天议程">
+        <div class="sc-agenda-h">
+          <b>未来 7 天</b>
+          <span>正在加载启用中的计划…</span>
+        </div>
+        <div class="sc-week">
+          <div v-for="i in 7" :key="i" class="sc-day">
+            <div class="sc-day-h">
+              <span class="sk-b sc-m-daylab" />
+              <span class="sk-b sc-m-daysub" />
+            </div>
+            <span v-if="i % 2 === 1" class="sk-b sc-m-slotrow" />
+            <span v-if="i % 3 === 1" class="sk-b sc-m-slotrow" />
+          </div>
+        </div>
+      </div>
+      <div v-else class="card sc-agenda">
         <div class="sc-agenda-h">
           <b>未来 7 天</b>
           <span>只显示启用中的计划；点某一条打开详情</span>
@@ -93,19 +134,32 @@
             </label>
           </div>
 
-          <div v-if="loading && !loaded" class="sc-list">
-            <div v-for="i in 5" :key="i" class="sc-skel">
-              <span class="sk-b" style="width: 48px" />
-              <span class="sk-b" style="width: 38%" />
-              <span class="sk-b" style="width: 100px" />
+          <!-- 首屏镜像骨架：与真实计划行同结构（时刻 / 周期、目标与变更、计划列、下次执行、状态） -->
+          <div v-if="firstLoading" class="sc-list" aria-busy="true" aria-label="正在加载定时策略">
+            <div v-for="i in 5" :key="i" class="sc-item sc-item--mirror">
+              <div class="sc-time"><span class="sk-b sc-m-time" /><span class="sk-b sc-m-pat" /></div>
+              <div class="sc-id">
+                <div class="sc-id-top"><span class="sk-b sc-m-name" /><span class="sk-b sc-m-chip" /></div>
+                <div class="sc-change"><span class="sk-b sc-m-line" /><span class="sk-b sc-m-line short" /></div>
+              </div>
+              <div class="sc-plan"><span class="sk-b sc-m-plan" /><span class="sk-b sc-m-plansub" /></div>
+              <div class="sc-next"><span class="sk-b sc-m-next" /><span class="sk-b sc-m-plansub" /></div>
+              <div class="sc-state"><span class="sk-b sc-m-state" /><span class="sk-b sc-m-plansub" /></div>
             </div>
+          </div>
+
+          <div v-else-if="loadFailed" class="empty-state sc-loaderr">
+            <WarningOutline />
+            <b>定时策略加载失败</b>
+            <span>没有取到计划列表；已保存的计划不受影响，请检查网络或服务后重试。</span>
+            <AButton size="sm" variant="primary" style="margin-top: 10px" :loading="loading" @click="load(true)"><RefreshOutline />重新加载</AButton>
           </div>
 
           <div v-else-if="!list.length" class="empty-state">
             <TimerOutline />
             <b>{{ loaded ? '没有符合条件的计划' : '还没有定时变更' }}</b>
             <span>{{ loaded ? '换个筛选条件，或者清空搜索词。' : '把「什么时候把哪条记录改成什么」写成计划，到点自动执行。' }}</span>
-            <button v-if="!loaded" class="btn btn-sm" @click="openCreate"><AddOutline />新建变更</button>
+            <AButton v-if="!loaded" size="sm" :loading="opening" :disabled="opening" @click="openCreate"><AddOutline />新建变更</AButton>
           </div>
 
           <div v-else class="sc-list">
@@ -132,7 +186,7 @@
                   </template>
                   <template v-else>
                     <span class="sc-act" :class="ACTION_META[p.action].tone">{{ ACTION_META[p.action].label }}</span>
-                    <span class="sc-act-v">记录 #{{ p.recordId }}</span>
+                    <span class="sc-act-v">解析记录 #{{ p.recordId }}</span>
                   </template>
                   <span v-if="p.remark" class="sc-remark">{{ p.remark }}</span>
                 </div>
@@ -160,6 +214,13 @@
         </div>
 
         <aside class="sc-side">
+          <template v-if="firstLoading">
+            <div v-for="n in 3" :key="n" class="card sc-card sc-card--mirror" aria-busy="true" aria-label="正在加载调度侧栏">
+              <span class="sk-b sc-m-sideh" />
+              <span v-for="m in 3" :key="m" class="sk-b sc-m-siderow" />
+            </div>
+          </template>
+          <template v-else>
           <div class="card sc-card">
             <div class="sc-card-h">
               <b>接下来 24 小时</b>
@@ -212,6 +273,7 @@
               </div>
             </div>
           </div>
+          </template>
         </aside>
       </div>
 
@@ -316,16 +378,16 @@
           </div>
 
         <template #foot>
-          <button v-if="sel.active" class="btn btn-sm btn-primary" :disabled="saving || !sel.nextAt" :title="sel.nextAt ? '' : '没有下次执行时间，后端会拒绝执行'" @click="askRun(sel)">
+          <AButton v-if="sel.active" size="sm" variant="primary" :disabled="saving || !!toggling || !sel.nextAt" :title="sel.nextAt ? '' : '没有下次执行时间，后端会拒绝执行'" @click="askRun(sel)">
             <PlayOutline />立即执行
-          </button>
-          <button class="btn btn-sm" :disabled="saving" @click="toggle(sel)">
+          </AButton>
+          <AButton size="sm" :loading="toggling === sel.id" :disabled="saving || !!toggling" @click="toggle(sel)">
             <PauseOutline v-if="sel.active" /><PlayOutline v-else />
             {{ sel.active ? '暂停' : '启用' }}
-          </button>
-          <button class="btn btn-sm btn-ghost" @click="openEdit(sel)"><CreateOutline />编辑</button>
+          </AButton>
+          <AButton size="sm" variant="ghost" :loading="opening" :disabled="saving || !!toggling || opening" @click="openEdit(sel)"><CreateOutline />编辑</AButton>
           <span style="flex: 1" />
-          <button class="btn btn-sm btn-danger" @click="askDelete(sel)"><TrashOutline />删除</button>
+          <AButton size="sm" variant="danger" :disabled="saving || !!toggling" @click="askDelete(sel)"><TrashOutline />删除</AButton>
         </template>
       </AuroraDrawer>
 
@@ -341,16 +403,14 @@
         @close="running = null"
       >
         <div class="sc-confirm">
-          <div class="sc-confirm-row"><span>记录</span><code>{{ running.fqdn }}</code></div>
+          <div class="sc-confirm-row"><span>解析记录</span><code>{{ running.fqdn }}</code></div>
           <div class="sc-confirm-row"><span>动作</span><code class="hl">{{ changeText(running) }}</code></div>
         </div>
         <p class="sc-confirm-note">TTL {{ running.ttl ?? '—' }} 秒，大约 {{ running.ttl ? Math.max(1, Math.ceil((running.ttl / 60) * 2)) : '—' }} 分钟后全网生效。单次计划执行后会停用。</p>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="saving" @click="running = null">取消</button>
-          <button class="btn btn-primary" :disabled="saving" @click="doRun">
-            {{ saving ? '执行中…' : '现在执行' }}
-          </button>
+          <AButton :disabled="saving" @click="running = null">取消</AButton>
+          <AButton variant="primary" :loading="saving" :disabled="saving" @click="doRun">现在执行</AButton>
         </template>
       </AppModal>
 
@@ -370,10 +430,8 @@
         </p>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="saving" @click="deleting = null">取消</button>
-          <button class="btn btn-danger" :disabled="saving" @click="doDelete">
-            {{ saving ? '删除中…' : '删除计划' }}
-          </button>
+          <AButton :disabled="saving" @click="deleting = null">取消</AButton>
+          <AButton variant="danger" :loading="saving" :disabled="saving" @click="doDelete">删除计划</AButton>
         </template>
       </AppModal>
 
@@ -387,6 +445,7 @@
         @close="editing = false"
       >
         <div class="sc-form">
+          <p v-if="domainsError" class="sc-err" style="margin: 0 0 10px">{{ domainsError }}</p>
           <div class="sc-form-2">
             <label class="sc-field">
               <span>域名</span>
@@ -474,12 +533,11 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="saving" @click="editing = false">取消</button>
-          <button class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : form.id ? '保存' : '创建计划' }}</button>
+          <AButton :disabled="saving" @click="editing = false">取消</AButton>
+          <AButton variant="primary" :loading="saving" :disabled="saving" @click="save">{{ form.id ? '保存' : '创建计划' }}</AButton>
         </template>
       </AppModal>
 
-      <div v-if="toastText" class="sc-toast">{{ toastText }}</div>
     </div>
   </section>
 </template>
@@ -505,7 +563,10 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import { toast as appToast } from '../toast';
+import AButton from '../components/AButton.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import TopProgress from '../components/TopProgress.vue';
 import AppModal from '../components/AppModal.vue';
 import { vRow } from '../a11y';
 import {
@@ -539,15 +600,19 @@ import {
 
 const loading = ref(true);
 const loaded = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loaded.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !plans.value.length && !firstLoading.value);
 const plans = ref<SchedulePlan[]>([]);
 const health = ref<ScheduleHealth | null>(null);
 const filter = ref<'all' | 'active' | 'paused' | 'risk'>('all');
 const kw = ref('');
 const sel = ref<SchedulePlan | null>(null);
 const saving = ref(false);
+const toggling = ref<number | null>(null);
 const touched = ref(false);
-const toastText = ref('');
-let toastTimer: number | undefined;
+const domainsError = ref('');
 
 const ACTIONS: ChangeAction[] = ['modify', 'enable', 'pause', 'delete'];
 const FILTERS = [
@@ -751,32 +816,37 @@ function valueText(r: any): string {
   if (v && typeof v === 'object') return JSON.stringify(v);
   return String(v ?? '');
 }
-function toast(text: string) {
-  toastText.value = text;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2600);
-}
-
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loaded.value) loadError.value = false;
   try {
     const [tr, hr] = await Promise.all([
-      api<any>('GET', '/schedule/tasks', { limit: 100, offset: 0 }, { cache: false }),
+      api<any>('GET', '/schedule/tasks', { limit: 100, offset: 0 }, { cache: false, force }),
       api<any>('GET', '/tasks/health', undefined, { cache: false }).catch(() => null),
     ]);
     if (tr?.code !== 0) throw new Error(tr?.msg || '拉取定时策略失败');
     const rows = tr.data?.list || [];
     plans.value = rows.map(planFromTask);
     loaded.value = true;
+    loadError.value = false;
     health.value = hr?.code === 0 ? hr.data : null;
     if (sel.value) sel.value = plans.value.find((p) => p.id === sel.value!.id) || null;
   } catch (e: any) {
-    toast(e?.message || '拉取定时策略失败');
+    if (!loaded.value) {
+      loadError.value = true;
+      plans.value = [];
+      health.value = null;
+    } else {
+      appToast.error('刷新失败，当前显示的是上一次的定时策略');
+    }
+    void e;
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
-
 function open(p: SchedulePlan) {
   sel.value = p;
 }
@@ -807,16 +877,20 @@ function briefAction() {
 
 /* ---------- 启停 / 执行 / 删除 ---------- */
 async function toggle(p: SchedulePlan) {
-  saving.value = true;
+  if (saving.value || toggling.value !== null) return;
+  toggling.value = p.id;
   try {
     const res: any = await api('POST', `/schedule/tasks/${p.id}/active`, { active: p.active ? 0 : 1 });
-    if (res?.code !== 0) return toast(res?.msg || '操作失败');
-    toast(p.active ? '已暂停，到点不会再执行' : '已启用');
-    await load();
+    if (res?.code !== 0) {
+      appToast.error(res?.msg || '操作失败');
+      return;
+    }
+    appToast.ok(p.active ? '已暂停，到点不会再执行' : '已启用');
+    await load(true);
   } catch (e: any) {
-    toast(e?.message || '操作失败');
+    appToast.error(e?.message || '操作失败');
   } finally {
-    saving.value = false;
+    toggling.value = null;
   }
 }
 
@@ -830,17 +904,17 @@ async function doRun() {
   try {
     const res: any = await api('POST', `/schedule/tasks/${running.value.id}/run`, {});
     if (res?.code !== 0) {
-      toast(res?.msg || '执行失败');
+      appToast.error(res?.msg || '执行失败');
       running.value = null;
-      await load();
+      await load(true);
       return;
     }
     running.value = null;
     sel.value = null;
-    toast(res.msg || '已执行一次定时切换');
-    await load();
+    appToast.ok(res.msg || '已执行一次定时切换');
+    await load(true);
   } catch (e: any) {
-    toast(e?.message || '执行失败');
+    appToast.error(e?.message || '执行失败');
   } finally {
     saving.value = false;
   }
@@ -855,13 +929,16 @@ async function doDelete() {
   saving.value = true;
   try {
     const res: any = await api('DELETE', `/schedule/tasks/${deleting.value.id}`);
-    if (res?.code !== 0) return toast(res?.msg || '删除失败');
+    if (res?.code !== 0) {
+      appToast.error(res?.msg || '删除失败');
+      return;
+    }
     deleting.value = null;
     sel.value = null;
-    toast('已删除计划');
-    await load();
+    appToast.ok('已删除计划');
+    await load(true);
   } catch (e: any) {
-    toast(e?.message || '删除失败');
+    appToast.error(e?.message || '删除失败');
   } finally {
     saving.value = false;
   }
@@ -920,12 +997,14 @@ function toDateInput(d: Date): string {
 }
 
 async function loadDomains() {
+  domainsError.value = '';
   try {
     const res: any = await api<any>('GET', '/schedule/domains', undefined, { cache: false });
     if (res?.code !== 0) throw new Error(res?.msg || '拉取域名失败');
     domains.value = (res.data || []).map((d: any) => ({ id: Number(d.id), name: String(d.name), type: d.type }));
   } catch (e: any) {
-    toast(e?.message || '拉取域名失败');
+    domainsError.value = e?.message || '拉取域名失败';
+    appToast.error(domainsError.value);
   }
 }
 
@@ -972,11 +1051,16 @@ function onRecordChange() {
   });
 }
 
+const opening = ref(false);
+
 async function openCreate() {
-  await loadDomains();
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  form.value = {
+  if (opening.value) return;
+  opening.value = true;
+  try {
+    await loadDomains();
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    form.value = {
     id: 0,
     did: domains.value[0]?.id || '',
     recordid: '',
@@ -992,19 +1076,25 @@ async function openCreate() {
     monthDay: 1,
     date: toDateInput(tomorrow),
     remark: '',
-  };
-  touched.value = false;
-  editing.value = true;
-  if (form.value.did) await loadRecords(Number(form.value.did));
+    };
+    touched.value = false;
+    editing.value = true;
+    if (form.value.did) await loadRecords(Number(form.value.did));
+  } finally {
+    opening.value = false;
+  }
 }
 
 async function openEdit(p: SchedulePlan) {
-  await loadDomains();
-  if (p.did && !domains.value.some((d) => d.id === p.did)) {
+  if (opening.value) return;
+  opening.value = true;
+  try {
+    await loadDomains();
+    if (p.did && !domains.value.some((d) => d.id === p.did)) {
     domains.value.unshift({ id: p.did, name: p.domain || `域名 #${p.did}`, type: '' });
-  }
-  const onceParts = p.onceAt ? p.onceAt.split(' ') : [];
-  form.value = {
+    }
+    const onceParts = p.onceAt ? p.onceAt.split(' ') : [];
+    form.value = {
     id: p.id,
     did: p.did,
     recordid: p.recordId,
@@ -1020,10 +1110,13 @@ async function openEdit(p: SchedulePlan) {
     monthDay: p.monthDay || 1,
     date: onceParts[0] || toDateInput(new Date(Date.now() + 86400000)),
     remark: p.remark || '',
-  };
-  touched.value = false;
-  editing.value = true;
-  await loadRecords(p.did);
+    };
+    touched.value = false;
+    editing.value = true;
+    await loadRecords(p.did);
+  } finally {
+    opening.value = false;
+  }
 }
 
 const onceDateObj = computed(() => {
@@ -1136,13 +1229,16 @@ async function save() {
     const res: any = f.id
       ? await api('PUT', `/schedule/tasks/${f.id}`, body)
       : await api('POST', '/schedule/tasks', body);
-    if (res?.code !== 0) return toast(res?.msg || '保存失败');
+    if (res?.code !== 0) {
+      appToast.error(res?.msg || '保存失败');
+      return;
+    }
     editing.value = false;
     sel.value = null;
-    toast(res.msg || '已保存');
-    await load();
+    appToast.ok(res.msg || '已保存');
+    await load(true);
   } catch (e: any) {
-    toast(e?.message || '保存失败');
+    appToast.error(e?.message || '保存失败');
   } finally {
     saving.value = false;
   }
@@ -2403,20 +2499,6 @@ onMounted(load);
   stroke-width: 2;
   margin-top: 1px;
 }
-.sc-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 8px 14px;
-  border-radius: 9px;
-  background: var(--surface-3);
-  border: 1px solid var(--line-3);
-  color: var(--text);
-  font-size: 11.5px;
-  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.6);
-}
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1280px) {
@@ -2566,4 +2648,147 @@ onMounted(load);
 .sc-beat.beat-f span { color: var(--danger); }
 .sc-beat.beat-m span { color: var(--text-3); }
 
+
+/* ---------------- 阶段 9：定时变更镜像骨架与错误态 ---------------- */
+.sc-brief--mirror {
+  align-items: center;
+}
+.sc-m-bico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: 0 0 auto;
+}
+.sc-brief-t .sc-m-btitle {
+  display: block;
+  width: 190px;
+  max-width: 70%;
+  height: 12px;
+}
+.sc-brief-t .sc-m-bsub {
+  display: block;
+  width: 260px;
+  max-width: 90%;
+  height: 9px;
+  margin-top: 7px;
+}
+.sc-m-bbtn {
+  width: 84px;
+  height: 26px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+.sc-m-kpi {
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  vertical-align: middle;
+}
+.sc-m-kpid {
+  display: inline-block;
+  width: 130px;
+  height: 10px;
+  vertical-align: middle;
+}
+.sc-item--mirror {
+  cursor: default;
+  pointer-events: none;
+}
+.sc-item--mirror .sk-b {
+  display: block;
+}
+.sc-m-time {
+  width: 42px;
+  height: 14px;
+  margin: 0 auto 6px;
+}
+.sc-m-pat {
+  width: 34px;
+  height: 8px;
+  margin: 0 auto;
+}
+.sc-id .sc-m-name {
+  width: 150px;
+  max-width: 48%;
+  height: 12px;
+}
+.sc-m-chip {
+  width: 44px;
+  height: 15px;
+  border-radius: 99px;
+}
+.sc-change .sc-m-line {
+  width: 170px;
+  max-width: 48%;
+  height: 10px;
+}
+.sc-change .sc-m-line.short {
+  width: 96px;
+}
+.sc-m-plan {
+  width: 64px;
+  height: 11px;
+}
+.sc-m-plansub {
+  width: 82px;
+  height: 8px;
+  margin-top: 6px;
+}
+.sc-m-next {
+  width: 96px;
+  height: 11px;
+}
+.sc-m-state {
+  width: 60px;
+  height: 11px;
+}
+.sc-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
+}
+
+/* 阶段 9：未来 7 天与侧栏骨架 */
+.sc-agenda--mirror .sc-day {
+  min-height: 113px;
+}
+.sc-m-daylab {
+  display: inline-block;
+  width: 34px;
+  height: 11px;
+  vertical-align: middle;
+}
+.sc-m-daysub {
+  display: inline-block;
+  width: 22px;
+  height: 8px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.sc-m-slotrow {
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin-top: 8px;
+  border-radius: 6px;
+}
+.sc-card--mirror {
+  pointer-events: none;
+}
+.sc-card--mirror .sk-b {
+  display: block;
+}
+.sc-m-sideh {
+  width: 96px;
+  height: 11px;
+  margin-bottom: 14px;
+}
+.sc-m-siderow {
+  width: 100%;
+  height: 28px;
+  margin-top: 8px;
+  border-radius: 7px;
+}
 </style>

@@ -9,7 +9,7 @@
 
     <template v-else-if="done">
       <div class="anote info">账号已创建（用户名 {{ createdUser }}）。现在可以登录了。</div>
-      <button class="btn btn-primary btn-block" type="button" @click="router.replace('/login')">去登录</button>
+      <AButton variant="primary" block @click="router.replace('/login')">去登录</AButton>
     </template>
 
     <form v-else novalidate @submit.prevent="submit">
@@ -24,6 +24,8 @@
           spellcheck="false"
           placeholder="登录用用户名"
           :disabled="busy"
+          :aria-invalid="error ? 'true' : undefined"
+          :aria-describedby="error ? 'ai-err' : undefined"
         />
       </div>
       <div class="afield">
@@ -36,6 +38,8 @@
           autocomplete="new-password"
           placeholder="至少 8 位"
           :disabled="busy"
+          :aria-invalid="error ? 'true' : undefined"
+          :aria-describedby="error ? 'ai-err' : undefined"
         />
       </div>
       <div class="afield">
@@ -48,13 +52,13 @@
           autocomplete="new-password"
           placeholder="再输入一次"
           :disabled="busy"
+          :aria-invalid="error ? 'true' : undefined"
+          :aria-describedby="error ? 'ai-err' : undefined"
         />
       </div>
-      <div v-if="error" class="anote warn">{{ error }}</div>
-      <button class="btn btn-primary btn-block" type="submit" :disabled="busy">
-        {{ busy ? '提交中…' : '创建账号' }}
-      </button>
-      <button class="alink" type="button" @click="router.push('/login')">已有账号，去登录</button>
+      <div v-if="error" id="ai-err" class="anote danger auth-err" role="alert">{{ error }}</div>
+      <AButton variant="primary" block type="submit" :loading="busy" :disabled="busy">创建账号</AButton>
+      <button class="alink" type="button" :disabled="busy" @click="router.push('/login')">已有账号，去登录</button>
     </form>
   </AuthLayout>
 </template>
@@ -64,6 +68,7 @@ import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api';
 import AuthLayout from '../aurora/AuthLayout.vue';
+import AButton from '../aurora/components/AButton.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -78,6 +83,7 @@ const done = ref(false);
 const createdUser = ref('');
 
 async function submit() {
+  if (busy.value) return;
   error.value = '';
   if (!username.value) {
     error.value = '请填写用户名';

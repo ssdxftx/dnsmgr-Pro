@@ -1,6 +1,6 @@
 {
   "name": "dnsmgr-frontend",
-  "version": "1.38.0",
+  "version": "1.39.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +12,9 @@
     "check:ui": "node scripts/check-v2-static.mjs",
     "check:shell": "node scripts/check-shell.mjs",
     "test:logic": "node scripts/test-logic.mjs",
-    "check:api": "node scripts/check-api-contract.mjs --strict"
+    "check:api": "node scripts/check-api-contract.mjs --strict",
+    "check:polish": "node scripts/check-polish.mjs",
+    "polish:shots": "node scripts/capture-polish-baseline.mjs"
   },
   "dependencies": {
     "@vicons/ionicons5": "^0.13.0",

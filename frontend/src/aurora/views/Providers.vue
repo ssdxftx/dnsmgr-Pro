@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Providers / Accounts</div>
@@ -7,11 +8,11 @@
         <p>一个账户只录入一次，按能力复用。解析、加速、证书、部署不再各自维护一套账号。</p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load">
-          <RefreshOutline />{{ loading ? '加载中' : '重新加载' }}
-        </button>
+        <AButton :loading="loading" @click="load">
+          <RefreshOutline />重新加载
+        </AButton>
         <AuroraMenu :options="addOptions" @select="onAdd">
-          <button class="btn btn-primary"><AddOutline />添加服务商</button>
+          <AButton variant="primary"><AddOutline />添加服务商</AButton>
         </AuroraMenu>
       </div>
     </div>
@@ -19,36 +20,50 @@
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><ServerOutline />账户总数</div>
-        <div class="v tnum">{{ accounts.length }}</div>
-        <div class="d">{{ providersCount }} 个服务商 · {{ privateCount }} 个私有</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b pr-m-num" /><template v-else>{{ accounts.length }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b pr-m-desc" /><template v-else>{{ providersCount }} 个服务商 · {{ privateCount }} 个私有</template></div>
       </div>
       <div class="kpi">
         <div class="l"><CheckmarkCircleOutline />凭据健康</div>
-        <div class="v tnum">{{ healthyCount }} <small>/ {{ accounts.length }}</small></div>
-        <div class="d">{{ healthHint }}</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b pr-m-num" />
+          <template v-else>{{ healthyCount }} <small>/ {{ accounts.length }}</small></template>
+        </div>
+        <div class="d"><span v-if="firstLoading" class="sk-b pr-m-desc" /><template v-else>{{ healthHint }}</template></div>
       </div>
       <div class="kpi">
         <div class="l"><LayersOutline />能力覆盖</div>
-        <div class="v tnum">{{ capCoverage }} <small>/ 4</small></div>
-        <div class="d">解析 · 加速 · 证书 · 部署</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b pr-m-num" />
+          <template v-else>{{ capCoverage }} <small>/ 4</small></template>
+        </div>
+        <div class="d"><span v-if="firstLoading" class="sk-b pr-m-desc" /><template v-else>解析 · 加速 · 证书 · 部署</template></div>
       </div>
       <div class="kpi">
         <div class="l"><TimeOutline />最近接入</div>
-        <div class="v" style="font-size: 20px">{{ latestAdded }}</div>
-        <div class="d">按账户创建时间</div>
+        <div class="v" style="font-size: 20px">
+          <span v-if="firstLoading" class="sk-b pr-m-num" />
+          <template v-else>{{ latestAdded }}</template>
+        </div>
+        <div class="d"><span v-if="firstLoading" class="sk-b pr-m-desc" /><template v-else>按账户创建时间</template></div>
       </div>
     </div>
 
-    <div class="capbar">
-      <button
-        v-for="c in capFilters"
-        :key="c.key"
-        class="cap-pill"
-        :class="{ on: activeCap === c.key }"
-        @click="setCap(c.key)"
-      >
-        {{ c.label }} <span class="c">{{ c.count }}</span>
-      </button>
+    <div class="capbar" :aria-busy="firstLoading ? 'true' : undefined">
+      <template v-if="firstLoading">
+        <span v-for="n in 6" :key="n" class="cap-pill pr-m-pill sk-b" />
+      </template>
+      <template v-else>
+        <button
+          v-for="c in capFilters"
+          :key="c.key"
+          class="cap-pill"
+          :class="{ on: activeCap === c.key }"
+          @click="setCap(c.key)"
+        >
+          {{ c.label }} <span class="c">{{ c.count }}</span>
+        </button>
+      </template>
     </div>
 
     <div class="toolbar">
@@ -57,14 +72,41 @@
         <input v-model="kw" placeholder="搜索账户名称、服务商或备注…" />
       </div>
       <button class="btn btn-sm" @click="kw = ''">清空</button>
-      <span class="dim" style="font-size: 11.5px; margin-left: auto">共 {{ filtered.length }} 个账户</span>
+      <span class="dim" style="font-size: 11.5px; margin-left: auto">
+        <span v-if="firstLoading" class="sk-b pr-m-count" />
+        <template v-else>共 {{ filtered.length }} 个账户</template>
+      </span>
     </div>
 
-    <div v-if="loading" class="provider-grid">
-      <div v-for="n in 6" :key="n" class="card pcard pr-skeleton">
-        <div class="sk-logo" />
-        <div class="sk-line" />
-        <div class="sk-line short" />
+    <div v-if="firstLoading" class="provider-grid pr-mirror" aria-busy="true" aria-label="正在加载服务商账户">
+      <div v-for="n in 6" :key="n" class="card pcard pr-m-card">
+        <div class="pcard-top">
+          <span class="sk-b pr-m-logo" />
+          <div class="nm">
+            <div class="n"><span class="sk-b pr-m-name" /></div>
+            <div class="p"><span class="sk-b pr-m-sub" /></div>
+          </div>
+          <span class="sk-b pr-m-kebab" />
+        </div>
+        <div class="caps">
+          <span class="sk-b pr-m-cap" />
+          <span class="sk-b pr-m-cap sm" />
+        </div>
+        <div class="pstats">
+          <div class="s"><span class="sk-b pr-m-stat" /><span class="sk-b pr-m-sl" /></div>
+          <div class="s"><span class="sk-b pr-m-stat" /><span class="sk-b pr-m-sl" /></div>
+          <div class="s"><span class="sk-b pr-m-stat" /><span class="sk-b pr-m-sl" /></div>
+        </div>
+        <div class="pcard-foot"><span class="sk-b pr-m-foot" /></div>
+      </div>
+    </div>
+
+    <div v-else-if="loadError && !loadedOnce" class="card">
+      <div class="pr-empty">
+        <WarningOutline />
+        <div>服务商账户加载失败</div>
+        <span>请检查后端服务后重试；其它页面不受影响。</span>
+        <AButton variant="primary" :loading="loading" @click="load">重新加载</AButton>
       </div>
     </div>
 
@@ -73,12 +115,23 @@
         <ServerOutline />
         <div>{{ accounts.length ? '没有匹配的账户' : '还没有接入服务商' }}</div>
         <span>{{ accounts.length ? '换个关键词或能力筛选试试' : '接入后，域名、站点与证书会自动关联到这个账户' }}</span>
-        <button v-if="!accounts.length" class="btn btn-primary" @click="onAdd('dns')">添加第一个账户</button>
+        <AButton v-if="!accounts.length" variant="primary" :disabled="loading" @click="onAdd('dns')">添加第一个账户</AButton>
       </div>
     </div>
 
     <div v-else class="provider-grid">
-      <div v-for="a in filtered" :key="a.key" v-row class="card pcard" @click="selected = a">
+      <div
+        v-for="a in filtered"
+        :key="a.key"
+        role="button"
+        tabindex="0"
+        v-row
+        class="card pcard"
+        :aria-label="`打开 ${a.name} 的账户工作台`"
+        @click="selected = a"
+        @keydown.enter="selected = a"
+        @keydown.space.prevent="selected = a"
+      >
         <div class="pcard-top">
           <div class="logo" :style="{ background: providerMeta(a.type).color }">{{ providerMeta(a.type).initial }}</div>
           <div class="nm">
@@ -110,7 +163,7 @@
       <span>账户能力由接入类型自动推导。证书账户若开启部署，会同时出现在「部署通道」筛选中；首期不合并数据库表。</span>
     </div>
 
-    <!-- 账户工作台：判断、影响面、凭据状态、轮换 -->
+    <!-- 账户工作台：判断、影响范围、凭据状态、轮换 -->
     <AccountWorkbench
       v-if="selected"
       :account="selected"
@@ -133,7 +186,7 @@
       :subtitle="editor.mode === 'create' ? '同一账户只录入一次，按能力复用' : providerMeta(form.type).name"
       :accent="providerMeta(form.type || 'manual').color"
       @update:show="(v: boolean) => !v && closeEditor()"
-    >
+      :busy="saving">
       <template #icon><b class="pr-ini">{{ providerMeta(form.type || 'manual').initial }}</b></template>
 
           <div class="field">
@@ -189,10 +242,10 @@
             <span>只填要改的字段，留空的凭据会保留服务端已存的值。</span>
           </div>
       <template #foot>
-        <button class="btn" :disabled="saving" @click="closeEditor">取消</button>
-        <button class="btn btn-primary" :disabled="saving || !form.type || !form.name.trim()" @click="saveAccount">
-          {{ saving ? '保存中…' : editor.mode === 'create' ? '接入账户' : '保存修改' }}
-        </button>
+        <AButton :disabled="saving" @click="closeEditor">取消</AButton>
+        <AButton variant="primary" :loading="saving" :disabled="!form.type || !form.name.trim()" @click="saveAccount">
+          {{ editor.mode === 'create' ? '接入账户' : '保存修改' }}
+        </AButton>
       </template>
     </AuroraDrawer>
 
@@ -202,6 +255,8 @@
 <script setup lang="ts">
 import AuroraMenu from '../components/AuroraMenu.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { toast } from '../toast';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -216,6 +271,7 @@ import {
   EllipsisHorizontalOutline,
   ChevronDownOutline,
   InformationCircleOutline,
+  WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
 import { CAP_META, type Capability, fmtDate, providerMeta, visibilityLabel } from '../lib';
@@ -252,12 +308,17 @@ interface AccountVM {
 }
 
 const loading = ref(true);
+/** 是否已经成功拿到过一次数据：首次失败给错误态，已有数据刷新失败保留旧内容 */
+const loadedOnce = ref(false);
+const loadError = ref(false);
+let inflight = false;
 const accounts = ref<AccountVM[]>([]);
 const domains = ref<any[]>([]);
-/** 影响面：账户详情要知道「谁在用它」，站点与证书一次性拉齐，和域名一起在前端按 id 关联 */
+/** 影响范围：账户详情要知道「谁在用它」，站点与证书一次性拉齐，和域名一起在前端按 id 关联 */
 const impactSources = ref<{ domains: any[]; sites: any[]; certs: any[] }>({ domains: [], sites: [], certs: [] });
 const kw = ref('');
 const selected = ref<AccountVM | null>(null);
+const firstLoading = computed(() => loading.value && !loadedOnce.value);
 
 const activeCap = computed(() => String(route.query.cap || 'all'));
 
@@ -591,20 +652,25 @@ async function saveAccount() {
 }
 
 async function load() {
+  if (inflight) return;
+  inflight = true;
   loading.value = true;
   try {
     const [dns, cdn, cert, dom, siteRes, certRes, ov] = await Promise.all([
-      api<any>('GET', '/dns/accounts').catch(() => null),
-      api<any>('GET', '/cdn/accounts').catch(() => null),
-      api<any>('GET', '/cert/accounts', { limit: 200 }).catch(() => null),
-      api<any>('GET', '/domains', { limit: 1000 }).catch(() => null),
-      api<any>('GET', '/cdn/sites').catch(() => null),
-      api<any>('GET', '/cert/orders', { limit: 200 }).catch(() => null),
+      api<any>('GET', '/dns/accounts', undefined, { force: true }).catch(() => null),
+      api<any>('GET', '/cdn/accounts', undefined, { force: true }).catch(() => null),
+      api<any>('GET', '/cert/accounts', { limit: 200 }, { force: true }).catch(() => null),
+      api<any>('GET', '/domains', { limit: 1000 }, { force: true }).catch(() => null),
+      api<any>('GET', '/cdn/sites', undefined, { force: true }).catch(() => null),
+      api<any>('GET', '/cert/orders', { limit: 200 }, { force: true }).catch(() => null),
       // 配置能不能解密，和这把钥匙现在能不能用，是两件事。
       // 没有这一份，卡片会在钥匙已经失效时继续显示「配置正常」。
-      api<any>('GET', '/credentials/overview').catch(() => null),
+      api<any>('GET', '/credentials/overview', undefined, { force: true }).catch(() => null),
     ]);
 
+    if (dns?.code !== 0 && cdn?.code !== 0 && cert?.code !== 0) {
+      throw new Error('服务商账户接口不可用');
+    }
     // 跨表聚合：同服务商 + 同账户名视为同一个真实账户，能力取并集
     const list: AccountVM[] = [];
     const byKey = new Map<string, AccountVM>();
@@ -676,8 +742,15 @@ async function load() {
       sites: Array.isArray(siteRes?.data) ? siteRes.data : siteRes?.data?.list || [],
       certs: Array.isArray(certRes?.data) ? certRes.data : certRes?.data?.list || [],
     };
+    loadError.value = false;
+    loadedOnce.value = true;
+  } catch {
+    loadError.value = true;
+    // 已有旧卡片时保留，只提示这一次刷新失败
+    if (loadedOnce.value) toast.error('刷新失败，当前显示的是上一次的服务商账户');
   } finally {
     loading.value = false;
+    inflight = false;
   }
 }
 
@@ -687,27 +760,102 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.pr-skeleton {
-  min-height: 168px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  justify-content: center;
+.pr-mirror {
+  pointer-events: none;
 }
-.sk-logo {
+.pr-m-card {
+  cursor: default;
+}
+.pr-m-card:hover {
+  transform: none;
+  border-color: var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.pr-m-card .nm {
+  flex: 1;
+  min-width: 0;
+}
+.pr-m-num {
+  display: inline-block;
+  width: 52px;
+  height: 24px;
+  vertical-align: middle;
+}
+.pr-m-desc {
+  display: inline-block;
+  width: 70%;
+  height: 10px;
+  vertical-align: middle;
+}
+.pr-m-count {
+  display: inline-block;
+  width: 84px;
+  height: 10px;
+  vertical-align: middle;
+}
+.pr-m-pill {
+  display: inline-block;
+  width: 72px;
+  height: 28px;
+  border-radius: 99px;
+}
+.pr-m-logo {
   width: 38px;
   height: 38px;
   border-radius: 11px;
-  background: color-mix(in srgb, var(--text) 8%, transparent);
+  flex: 0 0 auto;
 }
-.sk-line {
-  height: 10px;
+.pr-m-name {
+  display: block;
+  width: 72%;
+  height: 13px;
+  border-radius: 5px;
+}
+.pr-m-sub {
+  display: block;
+  width: 86%;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 4px;
+}
+.pr-m-kebab {
+  width: 18px;
+  height: 18px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--text) 6%, transparent);
-  width: 70%;
+  flex: 0 0 auto;
+  margin-left: auto;
 }
-.sk-line.short {
-  width: 42%;
+.pr-m-cap {
+  display: inline-block;
+  width: 52px;
+  height: 22px;
+  border-radius: 99px;
+}
+.pr-m-cap.sm {
+  width: 40px;
+}
+.pr-m-card .pstats .s {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pr-m-stat {
+  display: block;
+  width: 22px;
+  height: 16px;
+  border-radius: 4px;
+}
+.pr-m-sl {
+  display: block;
+  width: 28px;
+  height: 9px;
+  border-radius: 4px;
+}
+.pr-m-foot {
+  display: block;
+  width: 46%;
+  height: 10px;
+  border-radius: 4px;
 }
 .pr-empty {
   display: flex;

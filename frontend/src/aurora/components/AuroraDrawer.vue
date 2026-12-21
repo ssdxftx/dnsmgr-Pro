@@ -21,16 +21,25 @@
             <slot name="subtitle">{{ subtitle }}</slot>
           </p>
         </div>
-        <button type="button" class="drawer-x" title="关闭" aria-label="关闭" @click="requestClose">
+        <button type="button" class="drawer-x" title="关闭" aria-label="关闭" :disabled="busy" @click="requestClose">
           <CloseOutline />
         </button>
       </header>
 
       <div class="drawer-body">
-        <slot />
+        <AsyncBlock :loading="!!loading" :has-data="hasData" :label="loadingLabel || '加载中…'">
+          <template #skeleton>
+            <slot name="skeleton">
+              <div class="drawer-loading-state">
+                <AppSpinner size="md" label="加载中…" />
+              </div>
+            </slot>
+          </template>
+          <slot />
+        </AsyncBlock>
       </div>
 
-      <footer v-if="$slots.foot" class="drawer-foot">
+      <footer v-if="$slots.foot" class="drawer-foot" :class="{ 'is-submitting': busy }" :aria-busy="busy ? 'true' : undefined">
         <slot name="foot" />
       </footer>
     </aside>
@@ -50,6 +59,8 @@
  */
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { CloseOutline } from '@vicons/ionicons5';
+import AsyncBlock from './AsyncBlock.vue';
+import AppSpinner from './AppSpinner.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -65,13 +76,21 @@ const props = withDefaults(
     tone?: string;
     /** 任意 CSS 颜色，压过 tone——任务类型、规则分组这类颜色不在这五种语义色里 */
     accent?: string;
+    /** 提交中：锁定遮罩 / Esc / 关闭按钮，底栏主按钮自动转圈 */
+    busy?: boolean;
+    /** 内容首次加载中（配合 #skeleton 镜像占位使用） */
+    loading?: boolean;
+    /** 内容是否已就绪（false + loading 显示 #skeleton；true + loading 保留旧内容并显示右上角「刷新中」） */
+    hasData?: boolean;
+    loadingLabel?: string;
   }>(),
-  { size: 'md', subtitle: '', meta: '', tone: undefined, accent: '' },
+  { size: 'md', subtitle: '', meta: '', tone: undefined, accent: '', busy: false, loading: false, hasData: true, loadingLabel: '加载中…' },
 );
 
 const emit = defineEmits<{ 'update:show': [v: boolean]; close: [] }>();
 
 function requestClose() {
+  if (props.busy) return;
   emit('update:show', false);
   emit('close');
 }
@@ -155,6 +174,17 @@ onBeforeUnmount(() => {
 /* 底栏按钮在手机上会挤：允许换行，别把「保存」挤出屏幕 */
 .drawer-foot {
   flex-wrap: wrap;
+}
+.drawer-x:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.drawer-loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 140px;
+  padding: 24px;
 }
 
 /* 四档，按「内容形态」分，不按「写的时候觉得多宽好看」分：

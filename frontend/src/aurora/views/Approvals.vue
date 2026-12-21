@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="approvals">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="ap-page">
       <div class="page-head">
         <div>
@@ -11,15 +12,25 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn" :disabled="loading" @click="load()">
-            <RefreshOutline />{{ loading ? '同步中' : '刷新' }}
-          </button>
-          <button class="btn btn-primary" @click="openSubmit"><AddOutline />提交变更申请</button>
+          <AButton :loading="loading" :disabled="loading" @click="load(true)">
+            <RefreshOutline />刷新
+          </AButton>
+          <AButton variant="primary" :disabled="firstLoading || loadFailed" @click="openSubmit">
+            <AddOutline />提交变更申请
+          </AButton>
         </div>
       </div>
 
       <!-- ============ 结论 ============ -->
-      <div class="ap-brief" :class="brief.tone">
+      <div v-if="firstLoading" class="ap-brief ap-brief--mirror" aria-busy="true" aria-label="正在加载审批结论">
+        <span class="sk-b ap-m-bico" />
+        <div class="ap-brief-t">
+          <span class="sk-b ap-m-btitle" />
+          <span class="sk-b ap-m-bsub" />
+        </div>
+        <span class="sk-b ap-m-bbtn" />
+      </div>
+      <div v-else-if="!loadFailed" class="ap-brief" :class="brief.tone">
         <div class="ap-brief-ico">
           <LockClosedOutline v-if="brief.tone === 'calm'" />
           <WarningOutline v-else />
@@ -33,7 +44,31 @@
         </button>
       </div>
 
-      <div class="kpi-row">
+      <div v-if="loadFailed" class="card empty-state ap-loaderr">
+        <WarningOutline />
+        <b>审批数据加载失败</b>
+        <span>没有取到审批队列、审批规则与自助执行记录；待批的变更不会因为页面没加载而自动通过，请检查网络或服务后重试。</span>
+        <AButton
+          size="sm"
+          variant="primary"
+          style="margin-top: 10px"
+          :loading="loading"
+          :disabled="loading"
+          @click="load(true)"
+        >
+          <RefreshOutline />重新加载
+        </AButton>
+      </div>
+
+      <template v-else>
+      <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载审批统计">
+        <div v-for="n in 4" :key="n" class="kpi">
+          <div class="l"><span class="sk-b ap-m-klabel" /></div>
+          <div class="v tnum"><span class="sk-b ap-m-kpi" /></div>
+          <div class="d"><span class="sk-b ap-m-kpid" /></div>
+        </div>
+      </div>
+      <div v-else class="kpi-row">
         <div class="kpi" :class="{ accent: waitingMine.length > 0 }">
           <div class="l"><PeopleOutline /><span class="full">等你批</span><span class="short">待我批</span></div>
           <div class="v tnum">{{ waitingMine.length }}</div>
@@ -65,22 +100,56 @@
               <span class="ap-sec-sub">{{ queueHint }}</span>
               <div class="seg ap-seg">
                 <button :class="{ on: tab === 'mine' }" @click="tab = 'mine'">
-                  等我的<em>{{ waitingMine.length }}</em>
+                  等我的<em v-if="!firstLoading">{{ waitingMine.length }}</em>
                 </button>
                 <button :class="{ on: tab === 'asking' }" @click="tab = 'asking'">
-                  我发起的<em>{{ mineOpen.length }}</em>
+                  我发起的<em v-if="!firstLoading">{{ mineOpen.length }}</em>
                 </button>
                 <button :class="{ on: tab === 'all' }" @click="tab = 'all'">
-                  全部<em>{{ openAll.length }}</em>
+                  全部<em v-if="!firstLoading">{{ openAll.length }}</em>
                 </button>
               </div>
             </div>
 
-            <div v-if="loading" class="ap-list">
-              <div v-for="i in 2" :key="i" class="ap-sk">
-                <span class="ap-sk-b" style="width: 30%" />
-                <span class="ap-sk-b" style="width: 100%; height: 54px" />
-              </div>
+            <div v-if="firstLoading" class="ap-list" aria-busy="true" aria-label="正在加载审批队列">
+              <article v-for="n in 2" :key="n" class="ap-item ap-item--mirror">
+                <div class="ap-item-top">
+                  <span class="sk-b ap-m-risk" />
+                  <span class="sk-b ap-m-no" />
+                  <span class="sk-b ap-m-who" />
+                  <span class="sk-b ap-m-clock" />
+                </div>
+                <span class="sk-b ap-m-title" />
+                <div class="ap-chg">
+                  <span class="sk-b ap-m-kind" />
+                  <span class="sk-b ap-m-target" />
+                </div>
+                <span class="sk-b ap-m-reason" />
+                <span class="sk-b ap-m-reason short" />
+                <div class="ap-diff ap-diff--mirror">
+                  <div class="ap-dline">
+                    <span class="sk-b ap-m-dlabel" />
+                    <span class="sk-b ap-m-dtext" />
+                  </div>
+                  <div class="ap-dline">
+                    <span class="sk-b ap-m-dlabel" />
+                    <span class="sk-b ap-m-dtext short" />
+                  </div>
+                </div>
+                <div class="ap-item-foot">
+                  <div class="ap-prog">
+                    <div class="ap-avs">
+                      <span class="sk-b ap-m-av" />
+                      <span class="sk-b ap-m-av" />
+                    </div>
+                    <span class="sk-b ap-m-progtxt" />
+                  </div>
+                  <div class="ap-acts">
+                    <span class="sk-b ap-m-act" />
+                    <span class="sk-b ap-m-act pri" />
+                  </div>
+                </div>
+              </article>
             </div>
 
             <div v-else-if="filtered.length" class="ap-list">
@@ -100,7 +169,7 @@
                   </div>
                 </div>
 
-                <h4 @click="openDetail(a)">{{ a.title }}</h4>
+                <h4 class="ap-ttl" @click="openDetail(a)">{{ a.title }}</h4>
 
                 <div class="ap-chg">
                   <span class="ap-kind">{{ ACTION_META[a.change.action].label }}{{ KIND_META[a.change.kind].label }}</span>
@@ -156,20 +225,36 @@
               </article>
             </div>
 
-            <div v-if="!loading && tab === 'mine' && recentApproved.length" class="ap-recent">
+            <div v-if="!firstLoading && tab === 'mine' && recentApproved.length" class="ap-recent">
               <CheckmarkOutline />
               <span>你刚批的 {{ recentApproved.length }} 张还在流程里</span>
               <button class="linkbtn" @click="tab = 'all'">看全部</button>
             </div>
 
-            <div v-if="!loading && !filtered.length" class="ap-empty">
+            <div v-if="!firstLoading && !filtered.length" class="ap-empty">
               <CheckmarkCircleOutline />
               <b>{{ emptyTitle }}</b>
               <span>{{ emptySub }}</span>
             </div>
           </div>
 
-          <div class="ap-card ap-self">
+          <div v-if="firstLoading" class="ap-card ap-self ap-self--mirror" aria-busy="true" aria-label="正在加载自助执行记录">
+            <div class="ap-sec-head">
+              <span class="sk-b ap-m-sechead" />
+              <span class="sk-b ap-m-secsub" />
+            </div>
+            <div class="ap-self-list">
+              <div v-for="n in 3" :key="n" class="ap-self-row ap-self-row--mirror">
+                <span class="sk-b ap-m-sdot" />
+                <span class="sk-b ap-m-sact" />
+                <span class="sk-b ap-m-starget" />
+                <span class="sk-b ap-m-swho" />
+                <span class="sk-b ap-m-sscore" />
+              </div>
+            </div>
+            <span class="sk-b ap-m-snote" />
+          </div>
+          <div v-else class="ap-card ap-self">
             <div class="ap-sec-head">
               <h3>不需要审批的改动</h3>
               <span class="ap-sec-sub">30 天 {{ selfServed }} 次，全部写进审计</span>
@@ -191,6 +276,42 @@
         </div>
 
         <aside class="ap-side">
+          <template v-if="firstLoading">
+            <div class="ap-card ap-sidecard--mirror" aria-busy="true" aria-label="正在加载审批规则">
+              <div class="ap-sec-head">
+                <span class="sk-b ap-m-sechead" />
+                <span class="sk-b ap-m-secsub" />
+              </div>
+              <div class="ap-rule-list">
+                <div v-for="n in 3" :key="n" class="ap-rule ap-rule--mirror">
+                  <span class="sk-b ap-m-sw" />
+                  <div class="ap-rule-main">
+                    <span class="sk-b ap-m-rname" />
+                    <span class="sk-b ap-m-rnote" />
+                    <span class="sk-b ap-m-rmeta" />
+                  </div>
+                  <span class="sk-b ap-m-rhit" />
+                </div>
+              </div>
+            </div>
+            <div class="ap-card ap-sidecard--mirror" aria-busy="true" aria-label="正在加载最近决策">
+              <div class="ap-sec-head">
+                <span class="sk-b ap-m-sechead" />
+                <span class="sk-b ap-m-secsub" />
+              </div>
+              <div class="ap-dec-list">
+                <div v-for="n in 3" :key="n" class="ap-dec ap-dec--mirror">
+                  <span class="sk-b ap-m-dact" />
+                  <div class="ap-dec-main">
+                    <span class="sk-b ap-m-dwho" />
+                    <span class="sk-b ap-m-dnote" />
+                  </div>
+                  <span class="sk-b ap-m-dcost" />
+                </div>
+              </div>
+            </div>
+          </template>
+          <template v-else>
           <!-- 紧急复核 -->
           <div v-if="urgentOpen" class="ap-card ap-review">
             <div class="ap-review-head">
@@ -211,7 +332,15 @@
             </div>
             <div class="ap-rule-list">
               <div v-for="r in rules" :key="r.id" class="ap-rule" :class="{ off: !r.enabled }">
-                <button class="ap-sw" :class="{ on: r.enabled }" :title="r.enabled ? '停用' : '启用'" @click="toggleRule(r)">
+                <button
+                  class="ap-sw"
+                  :class="{ on: r.enabled, 'is-busy': ruleBusy === r.id }"
+                  :title="r.enabled ? '停用' : '启用'"
+                  :disabled="ruleBusy !== null"
+                  :aria-busy="ruleBusy === r.id ? 'true' : undefined"
+                  :aria-label="`${r.enabled ? '停用' : '启用'}规则 ${r.name}`"
+                  @click="toggleRule(r)"
+                >
                   <i />
                 </button>
                 <div class="ap-rule-main">
@@ -248,6 +377,7 @@
               </div>
             </div>
           </div>
+          </template>
         </aside>
       </div>
 
@@ -257,7 +387,15 @@
           <h3>已结束</h3>
           <span class="ap-sec-sub">驳回、过期、作废都留着——它们说明规则在哪一步起了作用</span>
         </div>
-        <div class="ap-hist-list">
+        <div v-if="firstLoading" class="ap-hist-list" aria-busy="true" aria-label="正在加载已结束的审批">
+          <div v-for="n in 3" :key="n" class="ap-hist ap-hist--mirror">
+            <span class="sk-b ap-m-hstate" />
+            <span class="sk-b ap-m-hno" />
+            <span class="sk-b ap-m-htitle" />
+            <span class="sk-b ap-m-hsay" />
+          </div>
+        </div>
+        <div v-else class="ap-hist-list">
           <button v-for="a in history" :key="a.id" class="ap-hist" @click="openDetail(a)">
             <span class="ap-hist-state" :class="STATE_META[a.state].tone">{{ STATE_META[a.state].label }}</span>
             <span class="ap-hist-no mono">{{ a.no }}</span>
@@ -275,6 +413,7 @@
           批准时的配置和现在的配置不一致就拒绝执行——否则批的和你做的是两件事。
         </span>
       </div>
+      </template>
 
       <!-- ============ 详情抽屉（第 65 阶段：改用 AuroraDrawer，头部不再各页自己拼） ============ -->
       <AuroraDrawer
@@ -383,21 +522,23 @@
         </div>
 
         <template #foot>
-          <button class="btn btn-ghost" @click="detail = null">关闭</button>
+          <AButton variant="ghost" :disabled="withdrawBusy === detail.id" @click="detail = null">关闭</AButton>
           <span class="ap-spacer" />
         <template v-if="detail.state === 'approved'">
           <span class="ap-win" :class="{ hot: winLeft(detail) < 300 }">窗口 {{ countdown(winLeft(detail)) }}</span>
-          <button class="btn btn-primary" @click="execute(detail)"><PlayOutline />执行变更</button>
+          <AButton variant="primary" @click="execute(detail)"><PlayOutline />执行变更</AButton>
         </template>
         <template v-else-if="canAct(liveA(detail), me)">
-          <button class="btn btn-danger" @click="askReject(detail)">驳回</button>
-          <button class="btn btn-primary" @click="askApprove(detail)">批准</button>
+          <AButton variant="danger" :disabled="withdrawBusy === detail.id" @click="askReject(detail)">驳回</AButton>
+          <AButton variant="primary" :disabled="withdrawBusy === detail.id" @click="askApprove(detail)">批准</AButton>
         </template>
         <template v-else-if="detail.state === 'pending' && detail.requester.name === me.name">
-          <button class="btn" @click="withdraw(detail)">撤回申请</button>
+          <AButton :loading="withdrawBusy === detail.id" :disabled="withdrawBusy !== null" @click="withdraw(detail)">
+            撤回申请
+          </AButton>
         </template>
         <template v-else-if="detail.urgent && detail.review && !detail.review.done">
-          <button class="btn btn-primary" @click="askReview(detail)">完成复核</button>
+          <AButton variant="primary" @click="askReview(detail)">完成复核</AButton>
         </template>
         </template>
       </AuroraDrawer>
@@ -437,8 +578,8 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">取消</button>
-          <button class="btn btn-primary" :disabled="acting" @click="doApprove">{{ acting ? '提交中' : '确认批准' }}</button>
+          <AButton :disabled="acting" @click="modal = null">取消</AButton>
+          <AButton variant="primary" :loading="acting" :disabled="acting" @click="doApprove">确认批准</AButton>
         </template>
       </AppModal>
 
@@ -462,10 +603,10 @@
         <div v-if="rejectShort" class="ap-m-hint">{{ rejectShort }}</div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">取消</button>
-          <button class="btn btn-danger" :disabled="acting || note.trim().length < 8" @click="doReject">
-            {{ acting ? '提交中' : '确认驳回' }}
-          </button>
+          <AButton :disabled="acting" @click="modal = null">取消</AButton>
+          <AButton variant="danger" :loading="acting" :disabled="acting || note.trim().length < 8" @click="doReject">
+            确认驳回
+          </AButton>
         </template>
       </AppModal>
 
@@ -559,10 +700,10 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">取消</button>
-          <button class="btn btn-primary" :disabled="acting" @click="doSubmit">
-            {{ acting ? '提交中' : preview.need.count ? '提交，等审批' : '提交并执行' }}
-          </button>
+          <AButton :disabled="acting" @click="modal = null">取消</AButton>
+          <AButton variant="primary" :loading="acting" :disabled="acting" @click="doSubmit">
+            {{ preview.need.count ? '提交，等审批' : '提交并执行' }}
+          </AButton>
         </template>
       </AppModal>
 
@@ -591,8 +732,8 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">取消</button>
-          <button class="btn btn-primary" :disabled="acting || !execPwd" @click="doExecute">{{ acting ? '执行中' : '确认执行' }}</button>
+          <AButton :disabled="acting" @click="modal = null">取消</AButton>
+          <AButton variant="primary" :loading="acting" :disabled="acting || !execPwd" @click="doExecute">确认执行</AButton>
         </template>
       </AppModal>
 
@@ -619,12 +760,11 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">稍后</button>
-          <button class="btn btn-primary" :disabled="acting" @click="doReview">{{ acting ? '提交中' : '确认已复核' }}</button>
+          <AButton :disabled="acting" @click="modal = null">稍后</AButton>
+          <AButton variant="primary" :loading="acting" :disabled="acting" @click="doReview">确认已复核</AButton>
         </template>
       </AppModal>
 
-      <div v-if="toastText" class="ap-toast" :class="toastTone">{{ toastText }}</div>
     </div>
   </section>
 </template>
@@ -649,8 +789,11 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import { vSheet } from '../sheet';
 import {
   ACTION_META,
@@ -687,8 +830,15 @@ function riskTone(level: RiskLevel): 'ok' | 'info' | 'warn' | 'danger' {
 
 const router = useRouter();
 
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const acting = ref(false);
+const withdrawBusy = ref<number | null>(null);
+const ruleBusy = ref<number | null>(null);
 const approvals = ref<Approval[]>([]);
 const rules = ref<ApprovalRule[]>([]);
 const decisions = ref<any[]>([]);
@@ -705,16 +855,6 @@ const note = ref('');
 const touched = ref(false);
 /** 刚批过的单号：批完就从「等我的」消失，但得给一句交代 */
 const recentApproved = ref<string[]>([]);
-
-const toastText = ref('');
-const toastTone = ref('ok');
-let toastTimer: any = null;
-function toast(text: string, tone = 'ok') {
-  toastText.value = text;
-  toastTone.value = tone;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastText.value = ''), 2600);
-}
 
 /* ---------------- 倒计时 ---------------- */
 const tick = ref(0);
@@ -868,10 +1008,13 @@ function costText(min: number): string {
 }
 
 /* ---------------- 加载 ---------------- */
-async function load(silent = false) {
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<any>('GET', '/approvals/overview', undefined, { cache: false });
+    const res = await api<any>('GET', '/approvals/overview', undefined, { cache: false, force });
     const d = res?.data ?? res;
     if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
     approvals.value = d?.approvals || [];
@@ -881,14 +1024,21 @@ async function load(silent = false) {
     stats.value = d?.stats || {};
     if (d?.me) me.value = d.me;
     if (!t0) t0 = Date.now();
+    loadedOnce.value = true;
+    loadError.value = false;
     if (detail.value) {
       const fresh = approvals.value.find((x) => x.id === detail.value!.id);
       detail.value = fresh || null;
     }
   } catch (e: any) {
-    toast(e?.message || '加载失败', 'danger');
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error('刷新失败，当前显示的是上一次的审批队列');
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -913,34 +1063,36 @@ const rejectShort = computed(() => {
 });
 
 async function doApprove() {
-  if (!target.value) return;
+  if (!target.value || acting.value) return;
+  const t = target.value;
   acting.value = true;
   try {
-    const res = await api<any>('POST', '/approvals/decision', { id: target.value.id, decision: 'approve', note: note.value });
+    const res = await api<any>('POST', '/approvals/decision', { id: t.id, decision: 'approve', note: note.value });
     if (res?.code !== 0) throw new Error(res?.msg || '提交失败');
     const d = res?.data ?? res;
-    toast(d?.state === 'approved' ? '已通过，进入执行窗口' : '已记录你的批准');
-    if (target.value) recentApproved.value = [...new Set([...recentApproved.value, target.value.no])];
+    recentApproved.value = [...new Set([...recentApproved.value, t.no])];
     modal.value = null;
     await load(true);
+    appToast.ok(d?.state === 'approved' ? `已通过「${t.title}」，进入执行窗口` : `已批准「${t.title}」，还差其他人`);
   } catch (e: any) {
-    toast(e?.message || '提交失败', 'danger');
+    appToast.error(`批准「${t.title}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
 }
 
 async function doReject() {
-  if (!target.value) return;
+  if (!target.value || acting.value) return;
+  const t = target.value;
   acting.value = true;
   try {
-    const res = await api<any>('POST', '/approvals/decision', { id: target.value.id, decision: 'reject', note: note.value });
+    const res = await api<any>('POST', '/approvals/decision', { id: t.id, decision: 'reject', note: note.value });
     if (res?.code !== 0) throw new Error(res?.msg || '提交失败');
-    toast('已驳回，申请人会收到理由');
     modal.value = null;
     await load(true);
+    appToast.ok(`已驳回「${t.title}」，申请人会收到理由`);
   } catch (e: any) {
-    toast(e?.message || '提交失败', 'danger');
+    appToast.error(`驳回「${t.title}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
@@ -953,34 +1105,39 @@ function execute(a: Approval) {
 }
 
 async function doExecute() {
-  if (!target.value) return;
+  if (!target.value || acting.value) return;
   if (!execPwd.value) {
-    toast('输入登录密码确认执行', 'warn');
+    appToast.warn('需要输入登录密码才能确认执行');
     return;
   }
+  const t = target.value;
   acting.value = true;
   try {
-    const res = await api<any>('POST', '/approvals/execute', { id: target.value.id, password: execPwd.value });
+    const res = await api<any>('POST', '/approvals/execute', { id: t.id, password: execPwd.value });
     if (res?.code !== 0) throw new Error(res?.msg || '执行失败');
     modal.value = null;
     execPwd.value = '';
-    toast(res?.msg || '已执行');
     await load(true);
+    appToast.ok(`已执行「${t.title}」`);
   } catch (e: any) {
-    toast(e?.message || '执行失败', 'danger');
+    appToast.error(`执行「${t.title}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
 }
 
 async function withdraw(a: Approval) {
+  if (withdrawBusy.value !== null) return;
+  withdrawBusy.value = a.id;
   try {
     const res = await api<any>('POST', '/approvals/withdraw', { id: a.id });
     if (res?.code !== 0) throw new Error(res?.msg || '撤回失败');
-    toast('已撤回');
     await load(true);
+    appToast.ok(`已撤回申请「${a.no}」`);
   } catch (e: any) {
-    toast(e?.message || '撤回失败', 'danger');
+    appToast.error(`撤回「${a.no}」失败：${e?.message || '请稍后重试'}`);
+  } finally {
+    withdrawBusy.value = null;
   }
 }
 
@@ -991,29 +1148,36 @@ function askReview(a: Approval) {
 }
 
 async function doReview() {
-  if (!target.value) return;
+  if (!target.value || acting.value) return;
+  const t = target.value;
   acting.value = true;
   try {
-    const res = await api<any>('POST', '/approvals/review', { id: target.value.id, note: note.value });
+    const res = await api<any>('POST', '/approvals/review', { id: t.id, note: note.value });
     if (res?.code !== 0) throw new Error(res?.msg || '提交失败');
-    toast('已标记复核完成');
     modal.value = null;
     await load(true);
+    appToast.ok(`已标记「${t.no}」复核完成`);
   } catch (e: any) {
-    toast(e?.message || '提交失败', 'danger');
+    appToast.error(`标记「${t.no}」复核失败：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
 }
 
 async function toggleRule(r: ApprovalRule) {
+  if (ruleBusy.value !== null) return;
+  const next = !r.enabled;
+  ruleBusy.value = r.id;
   try {
-    const res = await api<any>('POST', '/approvals/rule', { id: r.id, enabled: !r.enabled });
+    const res = await api<any>('POST', '/approvals/rule', { id: r.id, enabled: next });
     if (res?.code !== 0) throw new Error(res?.msg || '操作失败');
-    r.enabled = !r.enabled;
-    toast(r.enabled ? '规则已启用' : '规则已停用，此类变更将不再拦截', r.enabled ? 'ok' : 'warn');
+    r.enabled = next;
+    if (next) appToast.ok(`审批规则「${r.name}」已启用`);
+    else appToast.warn(`审批规则「${r.name}」已停用，此类变更将不再拦截`);
   } catch (e: any) {
-    toast(e?.message || '操作失败', 'danger');
+    appToast.error(`${next ? '启用' : '停用'}审批规则「${r.name}」失败：${e?.message || '请稍后重试'}`);
+  } finally {
+    ruleBusy.value = null;
   }
 }
 
@@ -1098,11 +1262,13 @@ const issues = computed(() => (touched.value ? validateDraft({
 }) : []));
 
 async function doSubmit() {
+  if (acting.value) return;
   touched.value = true;
   if (issues.value.some((i) => i.level === 'error')) {
-    toast('先把标红的地方补上', 'warn');
+    appToast.warn('先把标红的地方补上，再提交申请');
     return;
   }
+  const title = draft.title.trim() || '未命名变更';
   acting.value = true;
   try {
     const res = await api<any>('POST', '/approvals/submit', {
@@ -1116,12 +1282,16 @@ async function doSubmit() {
     });
     if (res?.code !== 0) throw new Error(res?.msg || '提交失败');
     const d = res?.data ?? res;
-    toast(res?.msg || (d?.state === 'approved' ? '低风险，已进入执行窗口' : `已提交，编号 ${d?.no}`));
     modal.value = null;
     tab.value = 'asking';
     await load(true);
+    appToast.ok(
+      d?.state === 'approved'
+        ? `「${title}」属低风险，已进入执行窗口`
+        : `已提交「${title}」，编号 ${d?.no || '—'}`,
+    );
   } catch (e: any) {
-    toast(e?.message || '提交失败', 'danger');
+    appToast.error(`提交「${title}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
@@ -1157,7 +1327,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   clearInterval(timer);
-  clearTimeout(toastTimer);
 });
 </script>
 
@@ -1381,18 +1550,6 @@ onBeforeUnmount(() => {
 .ap-empty svg { width: 24px; height: 24px; color: var(--ok); opacity: .8; }
 .ap-empty b { font-size: 12.5px; font-weight: 500; }
 .ap-empty span { font-size: 10.5px; color: var(--text-4); max-width: 300px; line-height: 1.65; }
-
-/* 骨架 */
-.ap-sk {
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 14px; border: 1px solid var(--line); border-radius: 13px;
-}
-.ap-sk-b {
-  display: block; height: 11px; border-radius: 6px;
-  background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2));
-  background-size: 200% 100%; animation: apShine 1.6s linear infinite;
-}
-@keyframes apShine { to { background-position: -200% 0; } }
 
 /* ---------------- 紧急复核 ---------------- */
 .ap-review {
@@ -1682,16 +1839,66 @@ onBeforeUnmount(() => {
 .ap-issue.warn { color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent); background: color-mix(in srgb, var(--warn) 5%, var(--surface-2)); }
 .ap-issue svg { width: 12px; height: 12px; flex: 0 0 auto; margin-top: 1px; }
 
-/* ---------------- toast ---------------- */
-.ap-toast {
-  position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom));
-  transform: translateX(-50%); z-index: 90;
-  padding: 9px 16px; border-radius: var(--r-pill); font-size: 12px;
-  background: var(--surface-3); color: var(--text);
-  border: 1px solid var(--line-2); box-shadow: var(--shadow);
-}
-.ap-toast.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 34%, transparent); }
-.ap-toast.warn { color: var(--warn); }
+/* ---------------- 首屏镜像骨架 / 错误态 ---------------- */
+.ap-brief--mirror { color: var(--text-3); }
+.ap-m-bico { width: 30px; height: 30px; border-radius: 9px; flex: 0 0 auto; }
+.ap-m-btitle { display: block; width: 44%; height: 12px; border-radius: 6px; }
+.ap-m-bsub { display: block; width: 68%; height: 9px; margin-top: 4px; }
+.ap-m-bbtn { width: 96px; height: 26px; border-radius: 8px; flex: 0 0 auto; }
+.ap-m-klabel { display: inline-block; width: 48px; height: 10px; border-radius: 5px; }
+.ap-m-kpi { display: inline-block; width: 52px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.ap-m-kpid { display: block; width: 76%; height: 9px; border-radius: 5px; margin-top: 1px; }
+.ap-item--mirror { cursor: default; background: var(--surface-2); border-color: var(--line); box-shadow: none; }
+.ap-item--mirror::before { background: var(--line-2); }
+.ap-m-risk { width: 62px; height: 19px; border-radius: 5px; flex: 0 0 auto; }
+.ap-m-no { width: 76px; height: 10px; border-radius: 4px; flex: 0 0 auto; }
+.ap-m-who { flex: 1; max-width: 110px; height: 10px; border-radius: 4px; }
+.ap-m-clock { width: 54px; height: 38px; border-radius: 8px; flex: 0 0 auto; }
+.ap-m-title { display: block; width: 66%; height: 15px; border-radius: 6px; margin-top: 10px; }
+.ap-m-kind { width: 66px; height: 16px; border-radius: 5px; flex: 0 0 auto; }
+.ap-m-target { width: 150px; height: 10px; border-radius: 4px; }
+.ap-m-reason { display: block; width: 92%; height: 10px; border-radius: 5px; margin-top: 8px; }
+.ap-m-reason.short { width: 60%; margin-top: 5px; }
+.ap-diff--mirror { cursor: default; }
+.ap-m-dlabel { width: 52px; height: 9px; border-radius: 4px; }
+.ap-m-dtext { width: 70%; height: 9px; border-radius: 4px; }
+.ap-m-dtext.short { width: 46%; }
+.ap-m-av { width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto; }
+.ap-m-av + .ap-m-av { margin-left: -5px; }
+.ap-m-progtxt { width: 84px; height: 9px; border-radius: 4px; }
+.ap-m-act { width: 62px; height: 28px; border-radius: 8px; flex: 0 0 auto; }
+.ap-m-act.pri { width: 76px; }
+.ap-self-row--mirror { cursor: default; }
+.ap-m-sdot { width: 4px; height: 4px; border-radius: 50%; flex: 0 0 auto; }
+.ap-m-sact { width: 40px; height: 14px; border-radius: 4px; flex: 0 0 auto; }
+.ap-m-starget { flex: 1; max-width: 160px; height: 10px; border-radius: 4px; }
+.ap-m-swho { width: 44px; height: 9px; border-radius: 4px; flex: 0 0 auto; }
+.ap-m-sscore { width: 26px; height: 9px; border-radius: 4px; flex: 0 0 auto; }
+.ap-m-snote { display: block; height: 10px; width: 76%; border-radius: 5px; margin: 12px 16px 16px; }
+.ap-m-sechead { display: inline-block; width: 104px; height: 12px; border-radius: 6px; }
+.ap-m-secsub { display: inline-block; width: 108px; height: 9px; border-radius: 4px; }
+.ap-rule--mirror { cursor: default; }
+.ap-rule--mirror:hover { background: transparent; }
+.ap-m-sw { width: 34px; height: 19px; border-radius: 10px; flex: 0 0 auto; }
+.ap-m-rname { display: block; width: 44%; height: 11px; border-radius: 5px; }
+.ap-m-rnote { display: block; width: 72%; height: 9px; border-radius: 4px; margin-top: 5px; }
+.ap-m-rmeta { display: block; width: 58%; height: 8px; border-radius: 4px; margin-top: 6px; }
+.ap-m-rhit { width: 34px; height: 18px; border-radius: 5px; flex: 0 0 auto; }
+.ap-dec--mirror { cursor: default; }
+.ap-m-dact { width: 38px; height: 18px; border-radius: 5px; flex: 0 0 auto; }
+.ap-m-dwho { display: block; width: 56%; height: 10px; border-radius: 5px; }
+.ap-m-dnote { display: block; width: 82%; height: 8px; border-radius: 4px; margin-top: 5px; }
+.ap-m-dcost { width: 30px; height: 10px; border-radius: 4px; flex: 0 0 auto; }
+.ap-hist--mirror { cursor: default; }
+.ap-hist--mirror:hover { background: transparent; }
+.ap-m-hstate { width: 44px; height: 17px; border-radius: 5px; flex: 0 0 auto; }
+.ap-m-hno { width: 78px; height: 9px; border-radius: 4px; flex: 0 0 auto; }
+.ap-m-htitle { flex: 0 1 auto; width: 30%; height: 11px; border-radius: 5px; }
+.ap-m-hsay { flex: 1; height: 9px; border-radius: 4px; max-width: 36%; }
+.ap-loaderr { border-radius: var(--r-lg); padding: 46px 20px; }
+.ap-loaderr > svg { width: 26px; height: 26px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: .85; }
+.ap-loaderr b { font-size: 13.5px; color: var(--text); }
+.ap-loaderr span { font-size: 12px; color: var(--text-3); line-height: 1.6; max-width: 460px; }
 
 /* ---------------- 响应式 ---------------- */
 @container (max-width: 1180px) {
@@ -1746,7 +1953,6 @@ onBeforeUnmount(() => {
   .ap-hist-say { flex: 1 1 100%; white-space: normal; }
   .ap-kv { grid-template-columns: 1fr; }
 .ap-scope > div { flex: 1 1 45%; }
-  .ap-toast { bottom: calc(80px + env(safe-area-inset-bottom)); max-width: calc(100% - 32px); text-align: center; }
   .ap-factor { grid-template-columns: 1fr 30px; }
   .ap-factor-l { grid-column: 1 / -1; }
   .ap-factor em { grid-column: 1 / -1; }

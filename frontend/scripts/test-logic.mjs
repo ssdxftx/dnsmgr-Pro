@@ -291,7 +291,7 @@ eq('15 天回到正常', C.stateOf(ck({ rotatedAt: '2026-06-26', cycleDays: 180 
 eq('超期文案', C.leftTextOf(ck({ rotatedAt: '2026-06-01', cycleDays: 180 }), TODAY), '超期 10 天');
 eq('当天到期文案', C.leftTextOf(ck({ rotatedAt: '2026-06-11', cycleDays: 180 }), TODAY), '今天到期');
 eq('剩余文案', C.leftTextOf(ck({ rotatedAt: '2026-06-17', cycleDays: 180 }), TODAY), '还剩 6 天');
-eq('没周期文案', C.leftTextOf(ck({ cycleDays: 0 }), TODAY), '没设周期');
+eq('未设轮换周期文案', C.leftTextOf(ck({ cycleDays: 0 }), TODAY), '未设轮换周期');
 eq('年龄按天', C.ageTextOf(30), '30 天');
 eq('年龄按年月', C.ageTextOf(400), '1 年 1 个月');
 

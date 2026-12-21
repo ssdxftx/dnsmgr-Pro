@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / Backup</div>
@@ -10,12 +11,12 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load(true)">
-          <RefreshOutline />{{ loading ? '加载中' : '刷新' }}
-        </button>
-        <button class="btn btn-primary" @click="openExport">
+        <AButton :loading="loading" :disabled="loading" @click="load(true)">
+          <RefreshOutline />{{ loading && loadedOnce ? '刷新中…' : '刷新' }}
+        </AButton>
+        <AButton variant="primary" :disabled="firstLoading || loadFailed" @click="openExport">
           <ArchiveOutline />立即备份
-        </button>
+        </AButton>
       </div>
     </div>
 
@@ -25,9 +26,9 @@
         <b>系统处于维护模式</b>
         <span>{{ data.restore.message || '恢复未完成，写入请求会被拒绝' }}</span>
       </div>
-      <button class="btn btn-sm" :disabled="data.restore.running || exiting" @click="exitMaint">
+      <AButton size="sm" :loading="exiting" :disabled="data.restore.running || exiting" @click="exitMaint">
         {{ exiting ? '处理中…' : '退出维护模式' }}
-      </button>
+      </AButton>
     </div>
     <div v-else-if="data?.restore.stage === 'failed' && !data.restore.ok" class="bk-maint soft">
       <WarningOutline />
@@ -37,7 +38,14 @@
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载备份与恢复统计">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b bk-m-kl" /></div>
+        <div class="v tnum"><span class="sk-b bk-m-kv" /></div>
+        <div class="d"><span class="sk-b bk-m-kd" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi accent">
         <div class="l"><CheckmarkCircleOutline />最近成功</div>
         <div class="v tnum">{{ kpi.lastAt ? dayWord(kpi.lastAt) : '—' }} <small>{{ kpi.lastTime }}</small></div>
@@ -60,6 +68,94 @@
       </div>
     </div>
 
+    <template v-if="firstLoading">
+      <div class="bk-grid" aria-busy="true" aria-label="正在加载备份与恢复数据">
+        <div class="bk-main">
+          <div class="card jb-card">
+            <div class="card-head">
+              <h3>备份作业</h3>
+              <span class="sub">正在读取最近的整站备份</span>
+              <div class="right"><span class="sk-b bk-m-chip" /></div>
+            </div>
+            <div class="jb-head">
+              <span>时间</span><span>方式</span><span>大小</span><span>目标</span>
+              <span class="h-costcol">耗时</span><span>状态</span><span />
+            </div>
+            <div v-for="n in 4" :key="n" class="jb-row jb-row--mirror">
+              <span class="jb-at"><span class="sk-b bk-m-jday" /><span class="sk-b bk-m-jtime" /></span>
+              <span class="jb-scope"><span class="sk-b bk-m-jchip" /><span class="sk-b bk-m-jnote" /></span>
+              <span class="jb-size"><span class="sk-b bk-m-jsize" /><i class="sk-b bk-m-jbar" :class="{ short: n > 2 }" /></span>
+              <span class="jb-target"><span class="sk-b bk-m-jtarget" /></span>
+              <span class="jb-cost"><span class="sk-b bk-m-jcost" /></span>
+              <span class="jb-status"><span class="sk-b bk-m-jstatus" /></span>
+              <span class="jb-act"><span class="sk-b bk-m-jact" /></span>
+            </div>
+            <span class="sk-b bk-m-jnoteline" />
+          </div>
+
+          <div class="card rs-card">
+            <div class="card-head">
+              <h3>校验与恢复</h3>
+              <span class="sub">正在读取可恢复点与校验能力</span>
+            </div>
+            <div v-for="n in 3" :key="n" class="rs-step rs-step--mirror">
+              <span class="rs-n">{{ n }}</span>
+              <div class="rs-body">
+                <span class="sk-b bk-m-rst" />
+                <span class="sk-b bk-m-rsline" :class="{ short: n > 1 }" />
+                <span class="sk-b bk-m-rsline" :class="{ short: n > 1 }" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="bk-side">
+          <div class="card ds-card">
+            <div class="card-head"><h3>存储目标</h3><span class="sub">正在读取远程目标</span></div>
+            <div v-for="n in 2" :key="n" class="ds ds--mirror">
+              <div class="ds-top">
+                <i class="bk-dot" />
+                <span class="sk-b bk-m-dsname" />
+                <span class="sk-b bk-m-dschip" />
+              </div>
+              <span class="sk-b bk-m-dsurl" />
+              <div class="ds-foot">
+                <span class="sk-b bk-m-dsmeta" />
+                <span class="sk-b bk-m-dsact" />
+              </div>
+            </div>
+          </div>
+          <div class="card sc-card">
+            <div class="card-head"><h3>计划</h3><span class="sub">正在读取备份计划</span></div>
+            <div v-for="n in 2" :key="n" class="sc-row sc-row--mirror">
+              <div class="sc-info">
+                <span class="sk-b bk-m-scname" />
+                <span class="sk-b bk-m-scline" />
+                <span class="sk-b bk-m-scline short" />
+              </div>
+              <div class="sc-side"><span class="sk-b bk-m-sctgl" /></div>
+            </div>
+          </div>
+          <div class="card key-card">
+            <div class="card-head"><h3>加密密钥</h3><span class="sub">文件 + 密钥，缺一不可</span></div>
+            <div class="key-state"><i class="bk-dot" /><span class="sk-b bk-m-keystate" /></div>
+            <span class="sk-b bk-m-keymeta" />
+            <span class="sk-b bk-m-keybtn" />
+          </div>
+        </aside>
+      </div>
+    </template>
+
+    <div v-else-if="loadFailed" class="card empty-state bk-loaderr">
+      <ArchiveOutline />
+      <b>备份与恢复数据加载失败</b>
+      <span>没有取到备份作业、存储目标、备份计划与密钥状态；此时不显示可触发的恢复入口，请检查服务后重试。</span>
+      <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load(true)">
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+
+    <template v-else>
     <div class="bk-grid">
       <div class="bk-main">
         <!-- 备份作业 -->
@@ -83,10 +179,7 @@
             <span />
           </div>
 
-          <div v-if="loading && !jobs.length" class="jb-sk">
-            <div v-for="n in 4" :key="n" class="sk" />
-          </div>
-          <div v-else-if="!jobs.length" class="empty-state sm">
+          <div v-if="!jobs.length" class="empty-state sm">
             <ArchiveOutline />
             <b>还没有整站备份</b>
             <span>点右上角「立即备份」，归档会加密写到本地备份目录。</span>
@@ -115,9 +208,18 @@
                 </span>
               </span>
               <span class="jb-act">
-                <button v-if="j.status === 'success' && j.file_name" class="linkbtn" @click="selectJob(j)">恢复</button>
-                <button v-if="j.status === 'success' && j.file_name" class="linkbtn" @click="download(j)"><DownloadOutline />下载</button>
-                <button class="linkbtn danger" @click="ask({ kind: 'deleteJob', job: j })">删除</button>
+                <button v-if="j.status === 'success' && j.file_name" class="linkbtn" :disabled="phase === 'verifying'" @click="selectJob(j)">恢复</button>
+                <button
+                  v-if="j.status === 'success' && j.file_name"
+                  class="linkbtn"
+                  :class="{ 'is-busy': downloadingId === j.id }"
+                  :disabled="downloadingId === j.id"
+                  :aria-busy="downloadingId === j.id ? 'true' : undefined"
+                  @click="download(j)"
+                >
+                  <DownloadOutline />下载
+                </button>
+                <button class="linkbtn danger" :disabled="actBusy" @click="ask({ kind: 'deleteJob', job: j })">删除</button>
               </span>
               <p v-if="j.error" class="jb-err"><WarningOutline />{{ j.error }}</p>
             </div>
@@ -148,14 +250,16 @@
               <div class="rs-t">
                 选择还原点
                 <em>只列成功的整站备份</em>
-                <button class="rs-up" @click="fileEl?.click()"><CloudUploadOutline />从文件恢复</button>
+                <button class="rs-up" :disabled="phase === 'verifying'" @click="fileEl?.click()"><CloudUploadOutline />从文件恢复</button>
               </div>
               <div class="rs-points">
                 <button
                   v-for="p in recoverable"
                   :key="p.id"
                   class="rp"
-                  :class="{ on: selJobId === p.id && !upFile }"
+                  :class="{ on: selJobId === p.id && !upFile, 'is-busy': phase === 'verifying' && selJobId === p.id && !upFile }"
+                  :disabled="phase === 'verifying' || phase === 'running'"
+                  :aria-busy="phase === 'verifying' && selJobId === p.id && !upFile ? 'true' : undefined"
                   @click="selectJob(p)"
                 >
                   <b>{{ splitAt(p.created_at).day }}</b>
@@ -256,9 +360,9 @@
                     <span>登录密码</span>
                     <input v-model="pwd" type="password" placeholder="恢复会重建账号与凭据" autocomplete="new-password" />
                   </label>
-                  <button class="btn btn-primary rs-go" :disabled="!gateOk || restoring" @click="doRestore">
+                  <AButton variant="primary" class="rs-go" :loading="restoring" :disabled="!gateOk || restoring" @click="doRestore">
                     <PlayOutline />{{ restoring ? '恢复中…' : mode === 'replace' ? '开始恢复' : '开始合并导入' }}
-                  </button>
+                  </AButton>
                 </div>
                 <p class="rs-gate-hint">{{ gateHint }}</p>
                 <div v-if="errMsg" class="fld-err">{{ errMsg }}</div>
@@ -288,7 +392,7 @@
                   {{ done.sessionInvalid ? '替换恢复会让全部登录会话失效，请重新登录后继续。' : '合并导入不会让登录会话失效，可以刷新列表查看结果。' }}
                 </p>
                 <div class="rs-done-a">
-                  <button v-if="done.sessionInvalid" class="btn btn-primary" @click="goLogin">重新登录</button>
+                  <AButton v-if="done.sessionInvalid" variant="primary" @click="goLogin">重新登录</AButton>
                   <button v-else class="linkbtn" @click="finishReset">刷新列表</button>
                   <button class="linkbtn" @click="gotoAudit">在审计日志里查看</button>
                 </div>
@@ -321,8 +425,13 @@
             <div class="ds-foot">
               <em>{{ d.last_test_at ? `${relTime(d.last_test_at)} · ${destStateMeta(destState(d)).label}` : destStateMeta(destState(d)).label }}</em>
               <span class="ds-acts">
-                <button class="linkbtn" :disabled="actBusy && act?.kind === 'testDest' && act.dest.id === d.id" @click="ask({ kind: 'testDest', dest: d })">
-                  {{ actBusy && act?.kind === 'testDest' && act.dest.id === d.id ? '测试中' : '测试连接' }}
+                <button
+                  class="linkbtn"
+                  :class="{ 'is-busy': actBusy && act?.kind === 'testDest' && act.dest.id === d.id }"
+                  :disabled="actBusy"
+                  @click="ask({ kind: 'testDest', dest: d })"
+                >
+                  测试连接
                 </button>
                 <button class="linkbtn" @click="openDest(d)">编辑</button>
                 <button class="linkbtn danger" @click="ask({ kind: 'deleteDest', dest: d })">删除</button>
@@ -344,7 +453,7 @@
           <div v-if="!schedules.length" class="ds-empty">还没有自动备份计划。</div>
           <div v-for="s in schedules" :key="s.id" class="sc-row">
             <div class="sc-info">
-              <b class="editable" @click="openSched(s)">{{ s.name }}</b>
+              <button type="button" class="editable" @click="openSched(s)">{{ s.name }}</button>
               <em>{{ schedFreq(s) }} {{ schedAt(s) }} · {{ schedRetention(s) }}{{ s.dest_id ? ' · 异地' : '' }}</em>
               <em class="nx">{{ s.enabled ? `下次 ${shortAt(s.next_run)}` : '已暂停，不会触发' }}</em>
               <em v-if="s.last_result" class="res" :class="{ bad: s.last_result !== '成功' }">上次：{{ s.last_result }}</em>
@@ -369,9 +478,9 @@
             <span v-else class="chip neutral">站点密钥</span>
           </div>
           <div class="key-meta">归档用 AES-256-GCM 加密；轮换后旧密钥保留最近 5 把，用于解密历史备份。</div>
-          <button class="btn key-act" :disabled="!data || data.key.managedByEnv" @click="ask({ kind: 'rotateKey' })">
+          <AButton class="key-act" :disabled="!data || data.key.managedByEnv" @click="ask({ kind: 'rotateKey' })">
             <RefreshOutline />{{ data?.key.configured ? '轮换密钥' : '生成密钥' }}
-          </button>
+          </AButton>
           <p v-if="data?.key.managedByEnv" class="key-note">
             当前密钥由环境变量 <code>DNSMGR_BACKUP_KEY</code> 托管，只能在服务端更换该变量并重启。
           </p>
@@ -381,6 +490,7 @@
         </div>
       </aside>
     </div>
+    </template>
 
     <!-- 立即备份 -->
     <AppModal
@@ -413,8 +523,10 @@
       </div>
       <template #foot>
         <span style="flex: 1" />
-        <button class="btn" :disabled="expBusy" @click="expOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="expBusy" @click="doExport">{{ expBusy ? '备份中…' : '开始备份' }}</button>
+        <AButton :disabled="expBusy" @click="expOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="expBusy" :disabled="expBusy" @click="doExport">
+          {{ expBusy ? '备份中…' : '开始备份' }}
+        </AButton>
       </template>
     </AppModal>
 
@@ -427,7 +539,7 @@
       :tone="actMeta.danger ? 'danger' : 'accent'"
       size="sm"
       @close="act = null"
-    >
+      :busy="actBusy">
       <p class="act-msg">{{ actMeta.message }}</p>
       <label class="bk-fld act-pw">
         <span>登录密码</span>
@@ -436,10 +548,15 @@
       <div v-if="actErr" class="fld-err">{{ actErr }}</div>
       <template #foot>
         <span style="flex: 1" />
-        <button class="btn" :disabled="actBusy" @click="act = null">取消</button>
-        <button class="btn" :class="actMeta.danger ? 'btn-danger' : 'btn-primary'" :disabled="actBusy" @click="runAct">
+        <AButton :disabled="actBusy" @click="act = null">取消</AButton>
+        <AButton
+          :variant="actMeta.danger ? 'danger' : 'primary'"
+          :loading="actBusy"
+          :disabled="actBusy"
+          @click="runAct"
+        >
           {{ actBusy ? '处理中…' : actMeta.confirmText }}
-        </button>
+        </AButton>
       </template>
     </AppModal>
 
@@ -502,8 +619,10 @@
       </div>
       <template #foot>
         <span style="flex: 1" />
-        <button class="btn" :disabled="destBusy" @click="destOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="destBusy" @click="saveDest">{{ destBusy ? '保存中…' : '保存' }}</button>
+        <AButton :disabled="destBusy" @click="destOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="destBusy" :disabled="destBusy" @click="saveDest">
+          {{ destBusy ? '保存中…' : '保存' }}
+        </AButton>
       </template>
     </AppModal>
 
@@ -570,12 +689,13 @@
       </div>
       <template #foot>
         <span style="flex: 1" />
-        <button class="btn" :disabled="schedBusy" @click="schedOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="schedBusy" @click="saveSched">{{ schedBusy ? '保存中…' : '保存' }}</button>
+        <AButton :disabled="schedBusy" @click="schedOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="schedBusy" :disabled="schedBusy" @click="saveSched">
+          {{ schedBusy ? '保存中…' : '保存' }}
+        </AButton>
       </template>
     </AppModal>
 
-    <div class="bk-toast" :class="{ show: !!hint }">{{ hint }}</div>
   </section>
 </template>
 
@@ -597,7 +717,10 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api, getToken } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   MODE_META,
   destEndpoint,
@@ -641,12 +764,15 @@ const MODES: RestoreMode[] = ['replace', 'merge'];
 
 const data = ref<BackupOverview | null>(null);
 const loading = ref(true);
-const hint = ref('');
-let hintTimer: number | undefined;
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
+const downloadingId = ref<number | null>(null);
+/** 成功类提示统一走全局 toast；失败场景在各调用点直接 appToast.error */
 function toast(text: string) {
-  hint.value = text;
-  window.clearTimeout(hintTimer);
-  hintTimer = window.setTimeout(() => (hint.value = ''), 2600);
+  appToast.ok(text);
 }
 
 const jobs = computed<BackupJob[]>(() => data.value?.jobs || []);
@@ -685,15 +811,26 @@ const kpi = computed(() => {
 });
 
 async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
     const res = await api<any>('GET', '/backup/overview', undefined, { cache: force ? false : 15000, force });
-    if (res?.code === 0 && res.data) data.value = res.data as BackupOverview;
-    else toast(res?.msg || '加载失败，稍后再试');
-  } catch {
-    toast('加载失败，稍后再试');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
+    if (!res?.data) throw new Error('备份数据格式异常');
+    data.value = res.data as BackupOverview;
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新备份概览失败：${e?.message || '当前显示的是上一次的结果'}`);
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -748,6 +885,8 @@ async function doExport() {
 
 /* ---------------- 下载 / 删除作业 ---------------- */
 async function download(j: BackupJob) {
+  if (downloadingId.value !== null) return;
+  downloadingId.value = j.id;
   try {
     const res = await fetch(`/api/backup/jobs/${j.id}/download`, {
       headers: { Authorization: 'Bearer ' + getToken() },
@@ -760,7 +899,7 @@ async function download(j: BackupJob) {
       } catch {
         /* ignore */
       }
-      toast(msg);
+      appToast.error(`备份 #${j.id} ${msg}`);
       return;
     }
     const blob = await res.blob();
@@ -770,9 +909,11 @@ async function download(j: BackupJob) {
     a.download = j.file_name || `dnsmgr-backup-${j.id}.dnsmgrbk`;
     a.click();
     URL.revokeObjectURL(url);
-    toast('已开始下载');
+    toast(`备份 #${j.id} 已开始下载`);
   } catch (e: any) {
-    toast(String(e?.message || '下载失败'));
+    appToast.error(`备份 #${j.id} 下载失败：${e?.message || '请稍后重试'}`);
+  } finally {
+    downloadingId.value = null;
   }
 }
 
@@ -870,7 +1011,7 @@ async function callVerify(job: BackupJob) {
   } catch (e: any) {
     phase.value = 'idle';
     selJobId.value = null;
-    toast(String(e?.message || '校验失败'));
+    appToast.error(`校验失败：${e?.message || '请检查归档后重试'}`);
   }
 }
 
@@ -914,11 +1055,11 @@ async function callVerifyFile(file: File) {
     const vr = verifyFromImport(res.data, file.name, file.size);
     checkRes.value = normalizeVerify(vr);
     phase.value = 'ready';
-    if (vr.scope !== 'site') toast('该文件不是整站备份，本页只支持恢复整站（site）归档');
+    if (vr.scope !== 'site') appToast.warn('该文件不是整站备份，本页只支持恢复整站（site）归档');
   } catch (e: any) {
     phase.value = 'idle';
     upFile.value = null;
-    toast(String(e?.message || '预检失败'));
+    appToast.error(`预检失败：${e?.message || '请检查文件后重试'}`);
   }
 }
 
@@ -928,7 +1069,7 @@ function onFile(e: Event) {
   input.value = '';
   if (!f) return;
   if (f.size > 200 * 1024 * 1024) {
-    toast('文件超过 200MB 上限');
+    appToast.error('文件超过 200MB 上限，请换用备份目录里的归档恢复');
     return;
   }
   upFile.value = f;
@@ -1060,7 +1201,7 @@ async function exitMaint() {
     toast('已退出维护模式');
     await load(true);
   } catch (e: any) {
-    toast(String(e?.message || '退出失败'));
+    appToast.error(`退出维护模式失败：${e?.message || '请稍后重试'}`);
   } finally {
     exiting.value = false;
   }
@@ -1176,7 +1317,7 @@ async function runAct() {
         act.value = null;
         actPw.value = '';
         await load(true);
-        toast(`测试失败：${text || '连接失败'}`);
+        appToast.error(`存储目标「${a.dest.name}」测试失败：${text || '连接失败'}`);
         return;
       }
       msg = res?.msg || '连接正常';
@@ -1312,9 +1453,10 @@ async function saveDest() {
       destErr.value = res?.msg || '保存失败';
       return;
     }
+    const destName = destEdit.value ? destEdit.value.name : name;
     destOpen.value = false;
     await load(true);
-    toast(destEdit.value ? '已保存' : '已新增存储目标');
+    toast(`存储目标「${destName}」${destEdit.value ? '已保存' : '已新增'}`);
   } catch (e: any) {
     destErr.value = String(e?.message || '保存失败');
   } finally {
@@ -1402,7 +1544,7 @@ async function saveSched() {
     }
     schedOpen.value = false;
     await load(true);
-    toast(schedEdit.value ? '已保存' : '已新增备份计划');
+    toast(`备份计划「${name}」${schedEdit.value ? '已保存' : '已新增'}`);
   } catch (e: any) {
     schedErr.value = String(e?.message || '保存失败');
   } finally {
@@ -1412,7 +1554,6 @@ async function saveSched() {
 
 onMounted(() => load());
 onBeforeUnmount(() => {
-  window.clearTimeout(hintTimer);
   stopStatusPoll();
 });
 </script>
@@ -1663,16 +1804,6 @@ onBeforeUnmount(() => {
   stroke: currentColor;
   fill: none;
   stroke-width: 1.6;
-}
-.jb-sk {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 20px 20px;
-}
-.jb-sk .sk {
-  height: 40px;
-  border-radius: 8px;
 }
 
 /* ---------------- 校验与恢复 ---------------- */
@@ -2300,10 +2431,23 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sc-info b.editable {
+.sc-info .editable {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
-.sc-info b.editable:hover {
+.sc-info .editable:hover {
   color: var(--accent);
 }
 .sc-info em {
@@ -2533,30 +2677,52 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
-/* ---------------- 提示 ---------------- */
-.bk-toast {
-  position: fixed;
-  right: 28px;
-  bottom: 28px;
-  z-index: 90;
-  max-width: 340px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.5);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text);
-  opacity: 0;
-  transform: translateY(8px);
-  pointer-events: none;
-  transition: opacity 0.2s var(--ease), transform 0.2s var(--ease);
+/* ---------------- 首次加载镜像骨架 ---------------- */
+.bk-m-kl, .bk-m-kv, .bk-m-kd, .bk-m-chip, .bk-m-jday, .bk-m-jtime, .bk-m-jchip,
+.bk-m-jnote, .bk-m-jsize, .bk-m-jbar, .bk-m-jtarget, .bk-m-jcost, .bk-m-jstatus,
+.bk-m-jact, .bk-m-jnoteline, .bk-m-rst, .bk-m-rsline, .bk-m-dsname, .bk-m-dschip,
+.bk-m-dsurl, .bk-m-dsmeta, .bk-m-dsact, .bk-m-scname, .bk-m-scline, .bk-m-sctgl,
+.bk-m-keystate, .bk-m-keymeta, .bk-m-keybtn {
+  display: block;
 }
-.bk-toast.show {
-  opacity: 1;
-  transform: none;
-}
+.bk-m-kl { width: 62px; height: 9px; }
+.bk-m-kv { width: 92px; height: 24px; margin-top: 4px; }
+.bk-m-kd { width: 74%; height: 9px; margin-top: 6px; }
+.bk-m-chip { width: 64px; height: 18px; border-radius: 999px; }
+.jb-head + .jb-row--mirror { border-top: 0; }
+.jb-row--mirror { pointer-events: none; min-height: 50px; }
+.bk-m-jday { width: 46px; height: 11px; }
+.bk-m-jtime { width: 38px; height: 9px; margin-top: 4px; }
+.bk-m-jchip { width: 60px; height: 18px; border-radius: 999px; }
+.bk-m-jnote { width: 34px; height: 8px; margin-top: 4px; }
+.bk-m-jsize { width: 52px; height: 11px; }
+.bk-m-jbar { width: 100%; height: 4px; border-radius: 3px; margin-top: 5px; }
+.bk-m-jbar.short { width: 62%; }
+.bk-m-jtarget { width: 84%; height: 10px; }
+.bk-m-jcost { width: 36px; height: 10px; }
+.bk-m-jstatus { width: 48px; height: 18px; border-radius: 5px; }
+.bk-m-jact { width: 68px; height: 10px; margin-left: auto; }
+.bk-m-jnoteline { width: 74%; height: 9px; margin: 0 20px 16px; }
+.rs-step--mirror { pointer-events: none; }
+.bk-m-rst { width: 120px; height: 13px; margin-bottom: 12px; }
+.bk-m-rsline { width: 88%; height: 10px; margin-bottom: 8px; }
+.bk-m-rsline.short { width: 62%; }
+.ds--mirror { pointer-events: none; }
+.bk-m-dsname { width: 72px; height: 12px; }
+.bk-m-dschip { width: 48px; height: 17px; border-radius: 999px; margin-left: auto; }
+.bk-m-dsurl { width: 100%; height: 9px; margin-top: 10px; }
+.bk-m-dsmeta { width: 92px; height: 9px; }
+.bk-m-dsact { width: 110px; height: 9px; }
+.sc-row--mirror { pointer-events: none; }
+.bk-m-scname { width: 96px; height: 12px; }
+.bk-m-scline { width: 84%; height: 9px; margin-top: 7px; }
+.bk-m-scline.short { width: 56%; }
+.bk-m-sctgl { width: 34px; height: 19px; border-radius: 999px; }
+.key-card .bk-m-keystate { width: 72px; height: 13px; }
+.key-card .bk-m-keymeta { width: 92%; height: 9px; margin: 12px 16px 0; }
+.bk-m-keybtn { width: calc(100% - 32px); height: 34px; border-radius: 9px; margin: 14px 16px 16px; }
+.bk-loaderr { padding: 44px 20px; }
+.bk-loaderr > svg { width: 26px; height: 26px; stroke: var(--text-3); fill: none; stroke-width: 1.6; }
 
 /* ---------------- 响应式 ---------------- */
 @media (max-width: 1240px) {

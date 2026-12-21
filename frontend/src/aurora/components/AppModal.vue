@@ -1,6 +1,6 @@
 <template>
   <div class="overlay show" @click.self="onMask">
-    <div v-sheet="tryClose" class="modal" :class="[size, `tone-${tone}`]" role="dialog" aria-modal="true">
+    <div v-sheet="tryClose" class="modal" :class="[size, `tone-${tone}`]" role="dialog" aria-modal="true" :aria-busy="busy ? 'true' : undefined">
       <div class="modal-head">
         <div v-if="icon" class="mi"><component :is="icon" /></div>
         <div style="min-width: 0">
@@ -12,7 +12,7 @@
       <div class="modal-body">
         <slot />
       </div>
-      <div v-if="$slots.foot" class="modal-foot">
+      <div v-if="$slots.foot" class="modal-foot" :class="{ 'is-submitting': busy }">
         <slot name="foot" />
       </div>
     </div>

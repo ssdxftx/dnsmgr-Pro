@@ -123,6 +123,10 @@ jobs:
       - name: Static UI contract
         run: cd frontend && npm run check:ui
 
+      # 阶段 14 起的 UI 打磨硬门禁：孤立缩写 / 骨架白名单 / 异步按钮 busy / 可点击元素按压 / 标签一致
+      - name: UI polish gate
+        run: cd frontend && npm run check:polish
+
       # 外壳那一层：提示/下拉/抽屉/打印/404 是否还只有一套
       - name: Shell consistency
         run: cd frontend && npm run check:shell

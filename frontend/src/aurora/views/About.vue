@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="about">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / About</div>
@@ -10,19 +11,92 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" @click="exportDiag"><DownloadOutline />导出诊断包</button>
-        <button class="btn" @click="copyVersion"><CopyOutline />复制版本信息</button>
-        <button
-          class="btn btn-primary"
-          :disabled="checkingUpdate || !isAdmin"
-          :title="isAdmin ? '' : '仅管理员可检查更新'"
+        <AButton :disabled="firstLoading || loadFailed" @click="exportDiag"><DownloadOutline />导出诊断包</AButton>
+        <AButton :disabled="firstLoading || loadFailed" @click="copyVersion"><CopyOutline />复制版本信息</AButton>
+        <AButton
+          variant="primary"
+          :loading="checkingUpdate"
+          :disabled="checkingUpdate || !isAdmin || firstLoading || loadFailed"
+          :title="isAdmin ? (firstLoading ? '正在读取后端信息' : '') : '仅管理员可检查更新'"
           @click="checkUpdate"
         >
           <RefreshOutline :class="{ spin: checkingUpdate }" />{{ checkingUpdate ? '检查中…' : '检查更新' }}
-        </button>
+        </AButton>
       </div>
     </div>
 
+    <template v-if="firstLoading">
+      <div class="kpi-row" aria-busy="true" aria-label="正在加载关于信息">
+        <div v-for="n in 4" :key="n" class="kpi">
+          <div class="l"><span class="sk-b ab-m-kl" /></div>
+          <div class="v tnum"><span class="sk-b ab-m-kv" /></div>
+          <div class="d"><span class="sk-b ab-m-kd" /></div>
+        </div>
+      </div>
+      <div class="ab-grid" aria-busy="true" aria-label="正在加载关于信息">
+        <div class="ab-main">
+          <div class="card ab-hero ab-hero--mirror">
+            <span class="sk-b ab-m-prod" />
+            <div class="ab-verline">
+              <span class="sk-b ab-m-ver" />
+              <span class="sk-b ab-m-chip" />
+              <span class="sk-b ab-m-chip sm" />
+            </div>
+            <span class="sk-b ab-m-desc" />
+            <span class="sk-b ab-m-desc short" />
+            <div class="ab-facts">
+              <div v-for="n in 4" :key="n">
+                <span class="sk-b ab-m-fl" />
+                <b class="sk-b ab-m-fv" />
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>更新检查</h3><span class="sub">正在读取检查结果</span></div>
+            <div class="ab-upd ab-upd--mirror">
+              <div class="ab-flow">
+                <div class="ab-flow-v"><span class="sk-b ab-m-fl" /><b class="sk-b ab-m-fv" /></div>
+                <span class="sk-b ab-m-arrow" />
+                <div class="ab-flow-v"><span class="sk-b ab-m-fl" /><b class="sk-b ab-m-fv" /></div>
+              </div>
+              <span class="sk-b ab-m-line" />
+              <span class="sk-b ab-m-line short" />
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>诊断信息</h3><span class="sub">正在读取运行环境</span></div>
+            <div class="ab-pre ab-pre--mirror">
+              <span v-for="n in 5" :key="n" class="sk-b ab-m-pre" :class="{ short: n > 3 }" />
+            </div>
+          </div>
+        </div>
+        <aside class="ab-side">
+          <div class="card">
+            <div class="card-head"><h3>运行环境</h3></div>
+            <div class="ab-kv ab-kv--mirror">
+              <div v-for="n in 6" :key="n"><span class="sk-b ab-m-kvk" /><b class="sk-b ab-m-kvv" /></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>资料</h3></div>
+            <div class="ab-lk ab-lk--mirror">
+              <a v-for="n in 4" :key="n" href="#" @click.prevent><span class="sk-b ab-m-lk" /></a>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </template>
+
+    <div v-else-if="loadFailed" class="card empty-state ab-loaderr">
+      <AlertCircleOutline />
+      <b>关于信息加载失败</b>
+      <span>没有取到后端返回的版本、运行环境与更新检查结果；请检查服务是否可用后重试。</span>
+      <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load()">
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+
+    <template v-else>
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><CubeOutline />当前版本</div>
@@ -175,13 +249,12 @@
         </div>
       </aside>
     </div>
-
-    <div class="ab-toast" :class="{ show: !!toastText }">{{ toastText }}</div>
+    </template>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import {
   AlertCircleOutline,
   ArrowUpCircleOutline,
@@ -198,6 +271,9 @@ import {
   TimeOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   EMPTY_ABOUT,
   buildDiagnostics,
@@ -213,6 +289,12 @@ import {
 const about = ref<AboutData>({ ...EMPTY_ABOUT });
 const updateInfo = ref<UpdateInfo | null>(null);
 const checkingUpdate = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const fe = { version: __APP_VERSION__, builtAt: __BUILD_TIME__ };
 
 // 后端只对管理员返回 node / platform / uptime；据此判断能否检查更新
@@ -225,12 +307,8 @@ const repoBase = computed(() =>
   (about.value.repo || 'https://github.com/ssdxftx/dnsmgr-Pro').replace(/\/+$/, ''),
 );
 
-const toastText = ref('');
-let toastTimer: number | undefined;
 function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2600);
+  appToast(t);
 }
 
 function writeClipboard(text: string, okMsg: string) {
@@ -238,20 +316,33 @@ function writeClipboard(text: string, okMsg: string) {
     navigator.clipboard
       .writeText(text)
       .then(() => toast(okMsg))
-      .catch(() => toast('浏览器不允许写入剪贴板，请手动选中'));
+      .catch(() => appToast.warn('浏览器不允许写入剪贴板，请手动选中'));
     return;
   }
-  toast('浏览器不支持剪贴板，请手动选中');
+  appToast.warn('浏览器不支持剪贴板，请手动选中');
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<any>('GET', '/about', { cache: false });
-    if (res?.code !== 0) return;
-    const d = res.data ?? res;
+    const res = await api<any>('GET', '/about', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
+    const d = res?.data ?? res;
     about.value = { ...EMPTY_ABOUT, ...d };
-  } catch {
-    toast('加载失败，检查后端是否可用');
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新关于信息失败：${e?.message || '请稍后重试'}`);
+    }
+  } finally {
+    loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -265,14 +356,15 @@ async function checkUpdate() {
   try {
     const res = await api<any>('POST', '/about/check-update', { force: 1 }, { cache: false });
     if (res?.code !== 0) {
-      toast(res?.msg || '检查更新失败');
+      appToast.error(res?.msg || '检查更新失败');
       return;
     }
     updateInfo.value = res.data as UpdateInfo;
     const label = updateLabel(updateInfo.value);
-    toast(updateInfo.value?.error ? `检查失败：${updateInfo.value.error}` : label.text);
+    if (updateInfo.value?.error) appToast.warn(`检查更新失败：${updateInfo.value.error}`);
+    else appToast.ok(label.text);
   } catch (e: any) {
-    toast(e?.message || '检查更新请求失败');
+    appToast.error(e?.message || '检查更新请求失败');
   } finally {
     checkingUpdate.value = false;
   }
@@ -306,8 +398,7 @@ function exportDiag() {
   toast('诊断包已导出');
 }
 
-onMounted(load);
-onBeforeUnmount(() => window.clearTimeout(toastTimer));
+onMounted(() => load());
 </script>
 
 <style scoped>
@@ -552,28 +643,39 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 .ab-lk a span {
   flex: 1;
 }
-.ab-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 28px;
-  transform: translate(-50%, 16px);
-  padding: 8px 16px;
-  border-radius: 999px;
-  background: var(--text);
-  color: var(--surface);
-  font-size: 12px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.18s, transform 0.18s;
-  z-index: 50;
-}
-.ab-toast.show {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
 .spin {
   animation: ab-spin 0.9s linear infinite;
 }
+
+/* 首次加载镜像骨架：与真实 KPI / 主栏三卡 / 侧栏两卡同结构 */
+.ab-m-kl, .ab-m-kv, .ab-m-kd, .ab-m-prod, .ab-m-ver, .ab-m-chip,
+.ab-m-desc, .ab-m-fl, .ab-m-fv, .ab-m-arrow, .ab-m-line, .ab-m-pre,
+.ab-m-kvk, .ab-m-kvv, .ab-m-lk {
+  display: block;
+}
+.ab-m-kl { width: 64px; height: 9px; }
+.ab-m-kv { width: 92px; height: 24px; margin-top: 4px; }
+.ab-m-kd { width: 72%; height: 9px; margin-top: 6px; }
+.ab-m-prod { width: 96px; height: 10px; }
+.ab-verline { min-height: 34px; }
+.ab-m-ver { width: 108px; height: 28px; border-radius: 7px; }
+.ab-m-chip { width: 64px; height: 18px; border-radius: 999px; }
+.ab-m-chip.sm { width: 82px; }
+.ab-m-desc { width: 88%; height: 10px; margin-top: 12px; }
+.ab-m-desc.short { width: 56%; margin-top: 6px; }
+.ab-facts > div { min-height: 30px; }
+.ab-m-fl { width: 46px; height: 8px; }
+.ab-m-fv { width: 74%; height: 11px; margin-top: 5px; }
+.ab-m-arrow { width: 16px; height: 10px; border-radius: 4px; }
+.ab-m-line { width: 100%; height: 11px; }
+.ab-m-line.short { width: 62%; }
+.ab-m-pre { width: 100%; height: 10px; margin-bottom: 7px; }
+.ab-m-pre.short { width: 68%; }
+.ab-m-kvk { width: 54px; height: 10px; }
+.ab-m-kvv { width: 72px; height: 10px; }
+.ab-m-lk { width: 62%; height: 11px; }
+.ab-loaderr { padding: 44px 20px; }
+.ab-loaderr > svg { width: 26px; height: 26px; stroke: var(--text-3); fill: none; stroke-width: 1.6; }
 @keyframes ab-spin {
   to {
     transform: rotate(360deg);

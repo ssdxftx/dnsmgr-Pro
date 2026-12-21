@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="preferences">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / Preferences</div>
@@ -10,23 +11,139 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="!dirtyCount || saving" @click="resetAll">
+        <AButton :disabled="!dirtyCount || saving || firstLoading || loadFailed" @click="resetAll">
           <ArrowUndoOutline />{{ dirtyCount ? `撤销 ${dirtyCount} 项` : '撤销' }}
-        </button>
-        <button class="btn btn-primary" :disabled="!dirtyCount || saving" @click="save">
+        </AButton>
+        <AButton
+          variant="primary"
+          :loading="saving"
+          :disabled="!dirtyCount || saving || firstLoading || loadFailed"
+          @click="save"
+        >
           <SaveOutline />{{ saving ? '保存中…' : '保存并同步' }}
-        </button>
+        </AButton>
       </div>
     </div>
 
     <transition name="pf-fade">
       <div v-if="savedTip" class="pf-banner">
         <CheckmarkCircleOutline />
-        <span>偏好已保存并同步到其他设备，审计 <code class="pf-audit" @click="goAudit">{{ '#' + savedTip.auditId }}</code>。</span>
+        <span>偏好已保存并同步到其他设备，审计 <button type="button" class="pf-audit" @click="goAudit">{{ '#' + savedTip.auditId }}</button>。</span>
         <button class="icon-btn" @click="savedTip = null"><CloseOutline /></button>
       </div>
     </transition>
 
+    <template v-if="firstLoading">
+      <div class="kpi-row" aria-busy="true" aria-label="正在加载个人偏好">
+        <div v-for="n in 4" :key="n" class="kpi">
+          <div class="l"><span class="sk-b pf-m-kl" /></div>
+          <div class="v tnum"><span class="sk-b pf-m-kv" /></div>
+          <div class="d"><span class="sk-b pf-m-kd" /></div>
+        </div>
+      </div>
+      <div class="pf-grid" aria-busy="true" aria-label="正在加载个人偏好">
+        <div class="pf-main">
+          <div class="card pf-card">
+            <div class="card-head"><h3>外观</h3><span class="sub">正在读取本机与服务端偏好</span></div>
+            <div class="pf-sec">
+              <div class="pf-label">主题</div>
+              <div class="theme-row">
+                <div v-for="n in 3" :key="n" class="theme pf-m-theme">
+                  <span class="sk-b pf-m-theme-sw" />
+                  <span class="sk-b pf-m-theme-name" />
+                  <span class="sk-b pf-m-theme-desc" />
+                </div>
+              </div>
+            </div>
+            <div class="pf-sec">
+              <div class="pf-label">列表密度</div>
+              <span class="sk-b pf-m-seg" />
+              <span class="sk-b pf-m-hint" />
+            </div>
+            <div class="pf-sec">
+              <div class="pf-label">减弱动效</div>
+              <div class="pf-row pf-row--mirror"><span class="sk-b pf-m-rowt" /><span class="sk-b pf-m-sw" /></div>
+              <span class="sk-b pf-m-hint" />
+            </div>
+          </div>
+          <div class="card pf-card">
+            <div class="card-head"><h3>语言与地区</h3><span class="sub">正在读取账号偏好</span></div>
+            <div class="pf-sec">
+              <div class="pf-label">界面语言</div>
+              <span class="sk-b pf-m-seg" />
+            </div>
+            <div class="pf-sec">
+              <div class="pf-label">时区</div>
+              <div class="tz-row"><span v-for="n in 4" :key="n" class="sk-b pf-m-tz" /></div>
+            </div>
+            <div class="pf-sec two">
+              <div><div class="pf-label">时间格式</div><span class="sk-b pf-m-seg" /></div>
+              <div><div class="pf-label">日期格式</div><span class="sk-b pf-m-seg" /></div>
+            </div>
+          </div>
+          <div class="card pf-card">
+            <div class="card-head"><h3>默认行为</h3><span class="sub">正在读取账号偏好</span></div>
+            <div class="pf-sec two">
+              <div><div class="pf-label">登录后打开</div><span class="sk-b pf-m-seg" /></div>
+              <div><div class="pf-label">每页条数</div><span class="sk-b pf-m-seg" /></div>
+            </div>
+            <div class="pf-sec">
+              <div class="pf-label">点击列表行</div>
+              <span class="sk-b pf-m-seg" />
+            </div>
+          </div>
+          <div class="card pf-card">
+            <div class="card-head"><h3>通知偏好</h3><span class="sub">正在读取账号偏好</span></div>
+            <div class="pf-sec">
+              <div v-for="n in 3" :key="n" class="pf-row pf-row--mirror">
+                <span class="pf-m-rowl"><span class="sk-b pf-m-rowt" /><span class="sk-b pf-m-rowd" /></span>
+                <span class="sk-b pf-m-sw" />
+              </div>
+            </div>
+            <div class="pf-sec">
+              <div class="pf-row pf-row--mirror"><span class="pf-m-rowl"><span class="sk-b pf-m-rowt" /><span class="sk-b pf-m-rowd" /></span><span class="sk-b pf-m-sw" /></div>
+            </div>
+          </div>
+        </div>
+        <aside class="pf-side">
+          <div class="card pf-preview">
+            <div class="card-head"><h3>实时预览</h3><span class="sub">正在读取偏好</span></div>
+            <div class="pv">
+              <div class="pv-head"><span class="sk-b pf-m-pvh" /><span class="sk-b pf-m-pvh" /><span class="sk-b pf-m-pvh" /><span class="sk-b pf-m-pvh" /></div>
+              <div v-for="n in 4" :key="n" class="pv-row"><span class="sk-b pf-m-pvn" /><span class="sk-b pf-m-pvt" /><span class="sk-b pf-m-pvv" /><span class="sk-b pf-m-pvm" /></div>
+            </div>
+            <span class="sk-b pf-m-pvtip" />
+          </div>
+          <div class="card pf-account">
+            <div class="pf-acc">
+              <div class="pf-av pf-m-av" />
+              <div class="pf-acc-t"><span class="sk-b pf-m-accn" /><span class="sk-b pf-m-acce" /></div>
+              <span class="sk-b pf-m-accr" />
+            </div>
+            <div class="pf-acc-meta"><span class="sk-b pf-m-accm" /></div>
+            <span class="sk-b pf-m-accbtn" />
+          </div>
+          <div class="card pf-note">
+            <h4>偏好存在哪</h4>
+            <ul>
+              <li v-for="n in 3" :key="n"><span class="sk-b pf-m-noteli" /></li>
+            </ul>
+            <span class="sk-b pf-m-note" />
+          </div>
+        </aside>
+      </div>
+    </template>
+
+    <div v-else-if="loadFailed" class="card empty-state pf-loaderr">
+      <AlertCircleOutline />
+      <b>个人偏好加载失败</b>
+      <span>没有取到服务端保存的语言、时区与通知偏好；当前不会显示可编辑的假默认值，请重试。</span>
+      <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load()">
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+
+    <template v-else>
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><LayersOutline />偏好项</div>
@@ -301,11 +418,7 @@
         </div>
       </aside>
     </div>
-
-
-    <transition name="pf-fade">
-      <div v-if="toastText" class="pf-toast">{{ toastText }}</div>
-    </transition>
+    </template>
   </section>
 </template>
 
@@ -313,6 +426,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
+  AlertCircleOutline,
   ArrowUndoOutline,
   CheckmarkCircleOutline,
   CloseOutline,
@@ -321,11 +435,15 @@ import {
   InformationCircleOutline,
   LanguageOutline,
   LayersOutline,
+  RefreshOutline,
   SaveOutline,
   ShieldCheckmarkOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
 import { applyMode } from '../../theme-mode';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   DEFAULTS,
   DENSITIES,
@@ -344,12 +462,17 @@ const baseline = ref<Prefs>({ ...DEFAULTS });
 const total = 16;
 const saving = ref(false);
 const savedTip = ref<{ auditId: number } | null>(null);
+let savedTipTimer: number | undefined;
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 /** 服务端最近一次保存偏好的时间。空表示这个账号从没存过 */
 const savedAt = ref('');
 /** 账号卡：从 /account/security 拿，不写死 */
 const account = ref({ name: '', email: '', role: '', joinedAt: '' });
-const toastText = ref('');
-let toastTimer = 0;
 
 const THEME_PREF_KEY = 'dnsmgr_theme_pref';
 
@@ -418,9 +541,10 @@ function setTheme(t: Prefs['theme']) {
 }
 
 function resetAll() {
+  if (saving.value) return;
   Object.assign(prefs, baseline.value);
   applyLocal();
-  toast('已撤销未保存的改动');
+  appToast('已撤销未保存的偏好改动');
 }
 
 function goAudit() {
@@ -435,52 +559,71 @@ function goSecurity() {
   router.push('/v2/account/security');
 }
 
-function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2400);
-}
-
 async function load() {
-  // 账号卡要真的用户名与角色，顺手一起拉——一次请求能拿到的别开第二次
-  api('GET', '/account/security', undefined, { cache: false })
-    .then((r: any) => {
-      const p = (r?.data ?? r)?.profile;
-      if (p) account.value = { name: p.name || p.username || '', email: p.email || '', role: p.role || '', joinedAt: p.joinedAt || '' };
-    })
-    .catch(() => undefined);
+  if (inflight.value) return;
+  inflight.value = true;
+  loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
+  try {
+    // 账号卡要真的用户名与角色，顺手一起拉——一次请求能拿到的别开第二次
+    api('GET', '/account/security', undefined, { cache: false })
+      .then((r: any) => {
+        const p = (r?.data ?? r)?.profile;
+        if (p) account.value = { name: p.name || p.username || '', email: p.email || '', role: p.role || '', joinedAt: p.joinedAt || '' };
+      })
+      .catch(() => undefined);
 
-  const res = await api('GET', '/preferences', undefined, { cache: false });
-  const d = res?.data ?? res;
-  savedAt.value = String(d?.savedAt || '');
-  if (d?.prefs) {
-    Object.assign(prefs, d.prefs);
-    baseline.value = { ...d.prefs };
-    // 服务端存的是账号级偏好；本机主题以浏览器为准，避免换账号把别人主题带过来
-    const local = localStorage.getItem(THEME_PREF_KEY) as Prefs['theme'] | null;
-    if (local) prefs.theme = local;
-    applyLocal();
+    const res = await api<any>('GET', '/preferences', undefined, { cache: false });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
+    const d = res?.data ?? res;
+    savedAt.value = String(d?.savedAt || '');
+    if (d?.prefs) {
+      Object.assign(prefs, d.prefs);
+      baseline.value = { ...d.prefs };
+      // 服务端存的是账号级偏好；本机主题以浏览器为准，避免换账号把别人主题带过来
+      const local = localStorage.getItem(THEME_PREF_KEY) as Prefs['theme'] | null;
+      if (local) prefs.theme = local;
+      applyLocal();
+    }
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新个人偏好失败：${e?.message || '请稍后重试'}`);
+    }
+  } finally {
+    loading.value = false;
+    inflight.value = false;
   }
 }
 
 async function save() {
+  if (saving.value || !dirtyCount.value) return;
   saving.value = true;
-  const res = await api('POST', '/preferences/save', { prefs: { ...prefs } }, { cache: false });
-  saving.value = false;
-  if (res?.code !== 0) {
-    toast(res?.msg || '保存失败，请重试');
-    return;
+  try {
+    const res: any = await api('POST', '/preferences/save', { prefs: { ...prefs } }, { cache: false });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '保存失败，请重试');
+    const d = res?.data ?? res;
+    baseline.value = { ...prefs };
+    savedAt.value = '刚刚';
+    savedTip.value = { auditId: d?.auditId || 0 };
+    document.querySelector('.viewport')?.scrollTo({ top: 0, behavior: 'smooth' });
+    window.clearTimeout(savedTipTimer);
+    savedTipTimer = window.setTimeout(() => (savedTip.value = null), 6000);
+    appToast.ok('偏好已保存并同步到其他设备');
+  } catch (e: any) {
+    appToast.error(`保存偏好失败：${e?.message || '请稍后重试'}`);
+  } finally {
+    saving.value = false;
   }
-  const d = res?.data ?? res;
-  baseline.value = { ...prefs };
-  savedAt.value = '刚刚';
-  savedTip.value = { auditId: d?.auditId || 0 };
-  document.querySelector('.viewport')?.scrollTo({ top: 0, behavior: 'smooth' });
-  window.setTimeout(() => (savedTip.value = null), 6000);
 }
 
-onMounted(load);
-onBeforeUnmount(() => window.clearTimeout(toastTimer));
+onMounted(() => load());
+onBeforeUnmount(() => {
+  window.clearTimeout(savedTipTimer);
+});
 </script>
 
 <style scoped>
@@ -930,7 +1073,14 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
   flex: 0 0 auto;
 }
 .pf-audit {
+  display: inline;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   font-family: var(--font-mono);
+  font-size: inherit;
+  line-height: inherit;
   color: var(--accent);
   cursor: pointer;
 }
@@ -940,20 +1090,45 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 .pf-banner .icon-btn {
   margin-left: auto;
 }
-.pf-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  z-index: 60;
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  box-shadow: var(--shadow-md);
-  font-size: 11px;
-  white-space: nowrap;
+/* 首次加载镜像骨架：与真实 KPI / 左栏四卡 / 右栏三卡同结构 */
+.pf-m-kl, .pf-m-kv, .pf-m-kd, .pf-m-theme-sw, .pf-m-theme-name, .pf-m-theme-desc,
+.pf-m-seg, .pf-m-hint, .pf-m-rowt, .pf-m-rowd, .pf-m-tz, .pf-m-sw,
+.pf-m-pvh, .pf-m-pvn, .pf-m-pvt, .pf-m-pvv, .pf-m-pvm, .pf-m-pvtip,
+.pf-m-accn, .pf-m-acce, .pf-m-accr, .pf-m-accm, .pf-m-accbtn, .pf-m-noteli, .pf-m-note {
+  display: block;
 }
+.pf-m-kl { width: 56px; height: 9px; }
+.pf-m-kv { width: 84px; height: 24px; margin-top: 4px; }
+.pf-m-kd { width: 74%; height: 9px; margin-top: 6px; }
+.pf-m-theme { pointer-events: none; }
+.pf-m-theme-sw { width: 100%; height: 24px; border-radius: 6px; }
+.pf-m-theme-name { width: 52px; height: 11px; }
+.pf-m-theme-desc { width: 86%; height: 9px; }
+.pf-m-seg { width: 190px; max-width: 100%; height: 30px; border-radius: 9px; margin: 4px 0; }
+.pf-m-hint { width: 72%; height: 9px; margin-top: 8px; }
+.pf-row--mirror { pointer-events: none; min-height: 34px; }
+.pf-m-rowl { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+.pf-m-rowt { width: 78px; height: 11px; }
+.pf-m-rowd { width: 62%; height: 9px; }
+.pf-m-sw { width: 34px; height: 19px; border-radius: 999px; flex: 0 0 auto; }
+.pf-m-tz { width: 100%; height: 42px; border-radius: 8px; }
+.pf-m-pvh { width: 100%; height: 8px; }
+.pf-m-pvn { width: 84%; height: 9px; }
+.pf-m-pvt { width: 26px; height: 9px; }
+.pf-m-pvv { width: 78%; height: 9px; }
+.pf-m-pvm { width: 44px; height: 9px; }
+.pf-m-pvtip { width: 58%; height: 9px; margin: 12px 14px; }
+.pf-m-av { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.pf-m-accn { width: 64px; height: 12px; }
+.pf-m-acce { width: 96px; height: 9px; margin-top: 5px; }
+.pf-m-accr { width: 38px; height: 18px; border-radius: 999px; flex: 0 0 auto; }
+.pf-m-accm { width: 108px; height: 9px; }
+.pf-m-accbtn { width: calc(100% - 28px); height: 30px; border-radius: 8px; margin: 0 14px 13px; }
+.pf-m-noteli { width: 88%; height: 9px; margin: 5px 0; }
+.pf-m-note { width: 70%; height: 9px; margin-top: 14px; }
+.pf-loaderr { padding: 44px 20px; }
+.pf-loaderr > svg { width: 26px; height: 26px; stroke: var(--text-3); fill: none; stroke-width: 1.6; }
+
 .pf-fade-enter-active,
 .pf-fade-leave-active {
   transition: opacity 0.2s, transform 0.2s;

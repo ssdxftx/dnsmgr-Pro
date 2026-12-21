@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="directory">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / Directory Sync</div>
@@ -10,14 +11,28 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="pulling" @click="openCfg"><SettingsOutline />连接与规则</button>
-        <button class="btn btn-primary" :disabled="pulling" @click="pull">
-          <RefreshOutline />{{ pulling ? '拉取中…' : '重新拉取' }}
-        </button>
+        <AButton :disabled="pulling || firstLoading || loadFailed" @click="openCfg">
+          <SettingsOutline />连接与规则
+        </AButton>
+        <AButton
+          variant="primary"
+          :loading="pulling"
+          :disabled="pulling || firstLoading || loadFailed"
+          @click="pull"
+        >
+          <RefreshOutline />重新拉取
+        </AButton>
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载目录同步统计">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b dt-m-klabel" /></div>
+        <div class="v"><span class="sk-b dt-m-kpi" /></div>
+        <div class="d"><span class="sk-b dt-m-kpid" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi accent">
         <div class="l"><PeopleOutline />已同步成员</div>
         <div class="v tnum">{{ ov.kpi.synced }}<small> / {{ ov.kpi.total }} 人</small></div>
@@ -45,10 +60,66 @@
       </div>
     </div>
 
-    <div class="dt-grid">
+    <div v-if="loadFailed" class="card empty-state dt-loaderr">
+      <WarningOutline />
+      <b>目录同步数据加载失败</b>
+      <span>没有取到目录差异、同步源与最近日志；在拿到最新差异前不要修改同步源，请检查网络或服务后重试。</span>
+      <AButton
+        size="sm"
+        variant="primary"
+        style="margin-top: 10px"
+        :loading="loading"
+        :disabled="loading"
+        @click="load(true)"
+      >
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+    <div v-else class="dt-grid">
       <div class="dt-main">
         <!-- 差异清单 -->
-        <div class="card dt-changes">
+        <div v-if="firstLoading" class="card dt-changes dt-changes--mirror" aria-busy="true" aria-label="正在加载本次目录差异">
+          <div class="card-head">
+            <span class="sk-b dt-m-head" />
+            <span class="sk-b dt-m-sub" />
+            <div class="right"><span class="sk-b dt-m-sel" /></div>
+          </div>
+          <div class="dt-tabs">
+            <span v-for="n in 4" :key="n" class="sk-b dt-m-tab" />
+          </div>
+          <div class="dt-tool">
+            <span class="sk-b dt-m-cbx" />
+            <span class="sk-b dt-m-tool" />
+          </div>
+          <div class="dt-list">
+            <div v-for="n in 3" :key="n" class="dt-row dt-row--mirror">
+              <span class="sk-b dt-m-cbx" />
+              <span class="sk-b dt-m-av" />
+              <div class="dt-who">
+                <span class="sk-b dt-m-name" />
+                <span class="sk-b dt-m-wsub" />
+              </div>
+              <div class="dt-move">
+                <span class="sk-b dt-m-from" />
+                <ArrowForwardOutline />
+                <span class="sk-b dt-m-to" />
+                <span class="sk-b dt-m-reason" />
+              </div>
+              <div class="dt-impact">
+                <span class="sk-b dt-m-imp" />
+              </div>
+              <span class="sk-b dt-m-more" />
+            </div>
+          </div>
+          <div class="dt-foot">
+            <div class="dt-foot-info">
+              <span class="sk-b dt-m-footinfo" />
+            </div>
+            <span class="sk-b dt-m-btn" />
+            <span class="sk-b dt-m-btn pri" />
+          </div>
+        </div>
+        <div v-else class="card dt-changes">
           <div class="card-head">
             <h3>本次差异</h3>
             <span class="sub">与 IdP 对过一遍，以下 {{ ov.changes.length }} 项等你决定</span>
@@ -166,15 +237,32 @@
               <template v-if="disableOn"><i /> <em class="danger">{{ disableOn }} 人停用</em></template>
               <template v-if="addOn"><i /> <em class="ok">{{ addOn }} 人建号</em></template>
             </div>
-            <button class="btn" :disabled="!selected.size || applying" @click="clearSel">清空</button>
-            <button class="btn btn-primary" :disabled="!selected.size || applying" @click="apply">
-              <PlayOutline />{{ applying ? '应用中…' : selected.size ? `应用 ${selected.size} 项` : '应用' }}
-            </button>
+            <AButton :disabled="!selected.size || applying" @click="clearSel">清空</AButton>
+            <AButton
+              variant="primary"
+              :loading="applying"
+              :disabled="!selected.size || applying"
+              @click="apply"
+            >
+              <PlayOutline />{{ selected.size ? `应用 ${selected.size} 项` : '应用' }}
+            </AButton>
           </div>
         </div>
 
         <!-- 同步计划 -->
-        <div class="card dt-plan">
+        <div v-if="firstLoading" class="card dt-plan dt-plan--mirror" aria-busy="true" aria-label="正在加载同步方式">
+          <div class="card-head">
+            <span class="sk-b dt-m-head" />
+            <span class="sk-b dt-m-sub" />
+          </div>
+          <div v-for="n in 3" :key="n" class="dt-prow">
+            <div class="dt-pl">
+              <span class="sk-b dt-m-pname" />
+              <span class="sk-b dt-m-pdesc" />
+            </div>
+          </div>
+        </div>
+        <div v-else class="card dt-plan">
           <div class="card-head">
             <h3>同步方式</h3>
             <span class="sub">首期只手动：拉取只发现差异，应用才写用户表</span>
@@ -205,6 +293,38 @@
 
       <!-- 右栏 -->
       <aside class="dt-side">
+        <template v-if="firstLoading">
+          <div class="card dt-m-sidecard" aria-busy="true" aria-label="正在加载同步源">
+            <div class="card-head">
+              <span class="sk-b dt-m-head" />
+              <span class="sk-b dt-m-sub" />
+            </div>
+            <div v-for="n in 2" :key="n" class="dt-m-sideblock">
+              <span class="sk-b dt-m-srcname" />
+              <span class="sk-b dt-m-srcline" />
+              <span class="sk-b dt-m-srcline short" />
+            </div>
+          </div>
+          <div class="card dt-m-sidecard" aria-busy="true" aria-label="正在加载角色规则">
+            <div class="card-head">
+              <span class="sk-b dt-m-head" />
+            </div>
+            <div v-for="n in 3" :key="n" class="dt-m-sideblock">
+              <span class="sk-b dt-m-srcline" />
+            </div>
+          </div>
+          <div class="card dt-m-sidecard" aria-busy="true" aria-label="正在加载同步日志">
+            <div class="card-head">
+              <span class="sk-b dt-m-head" />
+              <span class="sk-b dt-m-sub" />
+            </div>
+            <div v-for="n in 3" :key="n" class="dt-m-sideblock">
+              <span class="sk-b dt-m-srcname short" />
+              <span class="sk-b dt-m-srcline" />
+            </div>
+          </div>
+        </template>
+        <template v-else>
         <div class="card dt-sources">
           <div class="card-head">
             <h3>同步源</h3>
@@ -269,6 +389,7 @@
             每轮都会写入审计；失败的那一轮不会留下半截数据——要么整轮生效，要么一项不动。
           </p>
         </div>
+        </template>
       </aside>
     </div>
 
@@ -301,14 +422,11 @@
       </div>
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="cfgBusy" @click="cfgOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="cfgBusy" @click="saveCfg">{{ cfgBusy ? '保存中' : '保存配置' }}</button>
+        <AButton :disabled="cfgBusy" @click="cfgOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="cfgBusy" :disabled="cfgBusy" @click="saveCfg">保存配置</AButton>
       </template>
     </AppModal>
 
-    <transition name="dt-fade">
-      <div v-if="toastText" class="dt-toast">{{ toastText }}</div>
-    </transition>
   </section>
 </template>
 
@@ -333,7 +451,10 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   avatarGrad,
   KIND_META,
@@ -368,11 +489,15 @@ const cfg = reactive({ name: '', baseUrl: '', token: '', enabled: false, default
 const tab = ref<ChangeKind | 'all'>('all');
 const selected = ref(new Set<string>());
 const expanded = ref(new Set<string>());
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const applying = ref(false);
 const pulling = ref(false);
 const applied = ref<{ count: number; text: string; keep: string; auditId?: number } | null>(null);
-const toastText = ref('');
-let toastTimer = 0;
 
 const lastRun = computed(() => ov.runs[0]);
 const okSources = computed(() => ov.sources.filter((s) => s.status === 'ok').length);
@@ -425,37 +550,56 @@ function clearSel() {
   selected.value = new Set();
 }
 
-function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2600);
-}
-
 const router = useRouter();
 
 function goAudit() {
   router.push({ path: '/v2/audit', query: { kw: '目录同步' } });
 }
 
-async function load() {
-  const res = await api('GET', '/directory/overview', undefined, { cache: false });
-  const d = res?.data ?? res;
-  if (d?.changes) {
-    Object.assign(ov, d);
-    Object.assign(plan, d.plan);
-    selected.value = new Set(d.changes.filter((c: DirChange) => c.defaultOn).map((c: DirChange) => c.id));
+async function load(force = false): Promise<boolean> {
+  if (inflight.value) return false;
+  inflight.value = true;
+  loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
+  try {
+    const res = await api<any>('GET', '/directory/overview', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
+    const d = res?.data ?? res;
+    if (d?.changes) {
+      Object.assign(ov, d);
+      Object.assign(plan, d.plan);
+      selected.value = new Set(d.changes.filter((c: DirChange) => c.defaultOn).map((c: DirChange) => c.id));
+    }
+    loadedOnce.value = true;
+    loadError.value = false;
+    return true;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新目录差异失败：${e?.message || '请稍后重试'}`);
+    }
+    return false;
+  } finally {
+    loading.value = false;
+    inflight.value = false;
   }
 }
 
 async function pull() {
+  if (pulling.value) return;
   pulling.value = true;
   applied.value = null;
-  await load();
-  pulling.value = false;
-  const src = ov.sources[0];
-  if (!src) toast('尚未配置同步源，点「配置」填写 SCIM 地址与令牌');
-  else if (src.status === 'error') toast(`拉取失败：${src.note}`);
-  else toast(src.note || `已重新拉取，${ov.changes.length} 项待确认`);
+  try {
+    const ok = await load(true);
+    if (!ok) return;
+    const src = ov.sources[0];
+    if (!src) appToast.warn('尚未配置同步源，点「连接与规则」填写 SCIM 地址与令牌');
+    else if (src.status === 'error') appToast.error(`拉取目录失败：${src.note || '同步源返回错误'}`);
+    else appToast.ok(src.note || `已重新拉取，${ov.changes.length} 项待确认`);
+  } finally {
+    pulling.value = false;
+  }
 }
 
 function openCfg() {
@@ -470,6 +614,7 @@ function openCfg() {
 }
 
 async function saveCfg() {
+  if (cfgBusy.value) return;
   const groupMap = cfg.mapText
     .split(/\n+/)
     .map((l) => l.trim())
@@ -491,22 +636,23 @@ async function saveCfg() {
     });
     if (res?.code !== 0) throw new Error(res?.msg || '保存失败');
     cfgOpen.value = false;
-    toast(res?.msg || '同步源配置已保存');
-    await load();
+    appToast.ok(`同步源「${cfg.name.trim() || '未命名'}」配置已保存`);
+    await load(true);
   } catch (e: any) {
-    toast(e?.message || '保存失败');
+    appToast.error(`保存同步源配置失败：${e?.message || '请稍后重试'}`);
   } finally {
     cfgBusy.value = false;
   }
 }
 
 async function apply() {
+  if (applying.value || !selected.value.size) return;
   applying.value = true;
   const ids = Array.from(selected.value);
   try {
     const res = await api<any>('POST', '/directory/apply', { ids }, { cache: false });
     if (res?.code !== 0) {
-      toast(res?.msg || '应用失败，请重试');
+      appToast.error(`应用 ${ids.length} 项变更失败：${res?.msg || '请稍后重试'}`);
       return;
     }
     const d = res?.data ?? res;
@@ -522,10 +668,15 @@ async function apply() {
         ? `跳过 ${skippedList.length} 项：${skippedList.slice(0, 2).map((s) => s.reason).join('；')}${skippedList.length > 2 ? ' 等' : ''}`
         : `服务端记录：${res?.msg || '已写入审计'}`,
     };
-    toast(res?.msg || `已应用 ${ids.length} 项变更，写入审计`);
-    await load();
+    const appliedN = d?.applied ?? ids.length;
+    appToast.ok(
+      skippedList.length
+        ? `已应用 ${appliedN} 项目录变更，跳过 ${skippedList.length} 项（${skippedList[0]?.reason || '保留本地值'}）`
+        : `已应用 ${appliedN} 项目录变更，写入审计`,
+    );
+    await load(true);
   } catch (e: any) {
-    toast(e?.message || '应用失败，请重试');
+    appToast.error(`应用 ${ids.length} 项变更失败：${e?.message || '请稍后重试'}`);
   } finally {
     applying.value = false;
     // 结果条在卡片顶部，滚过去才能看到「跳过了哪几项」
@@ -533,8 +684,7 @@ async function apply() {
   }
 }
 
-onMounted(load);
-onBeforeUnmount(() => window.clearTimeout(toastTimer));
+onMounted(() => load());
 </script>
 
 <style scoped>
@@ -1249,30 +1399,44 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
   color: var(--accent);
 }
 
-.dt-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  z-index: 60;
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  box-shadow: var(--shadow-md);
-  font-size: 11px;
-  color: var(--text-1);
-  white-space: nowrap;
-}
-.dt-fade-enter-active,
-.dt-fade-leave-active {
-  transition: opacity 0.2s, transform 0.2s;
-}
-.dt-fade-enter-from,
-.dt-fade-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 6px);
-}
+/* ---------- 首屏镜像骨架 / 错误态 ---------- */
+.dt-m-klabel { display: inline-block; width: 56px; height: 10px; border-radius: 5px; }
+.dt-m-kpi { display: inline-block; width: 64px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.dt-m-kpid { display: inline-block; width: 76%; height: 9px; border-radius: 5px; margin-top: 3px; }
+.dt-m-head { display: inline-block; width: 84px; height: 12px; border-radius: 6px; }
+.dt-m-sub { display: inline-block; width: 118px; height: 9px; border-radius: 4px; margin-left: 8px; }
+.dt-m-sel { display: inline-block; width: 64px; height: 10px; border-radius: 5px; }
+.dt-changes--mirror .dt-tabs { display: flex; gap: 8px; padding: 0 16px 10px; }
+.dt-m-tab { width: 72px; height: 28px; border-radius: 8px; }
+.dt-changes--mirror .dt-tool { padding: 8px 16px; }
+.dt-m-cbx { width: 16px; height: 16px; border-radius: 4px; flex: 0 0 auto; }
+.dt-m-tool { width: 140px; height: 10px; border-radius: 5px; }
+.dt-row--mirror { cursor: default; }
+.dt-row--mirror:hover { background: transparent; }
+.dt-m-av { width: 32px; height: 32px; border-radius: 50%; flex: 0 0 auto; }
+.dt-m-name { display: block; width: 58%; height: 11px; border-radius: 5px; }
+.dt-m-wsub { display: block; width: 42%; height: 9px; border-radius: 4px; margin-top: 5px; }
+.dt-move .dt-m-from,
+.dt-move .dt-m-to { display: inline-block; width: 48px; height: 10px; border-radius: 4px; flex: 0 0 auto; }
+.dt-move .dt-m-reason { display: block; width: 74%; height: 8px; border-radius: 4px; margin-top: 5px; }
+.dt-m-imp { display: inline-block; width: 26px; height: 12px; border-radius: 4px; }
+.dt-m-more { width: 24px; height: 24px; border-radius: 7px; flex: 0 0 auto; }
+.dt-changes--mirror .dt-foot { align-items: center; }
+.dt-m-footinfo { display: inline-block; width: 150px; height: 10px; border-radius: 5px; }
+.dt-m-btn { width: 62px; height: 30px; border-radius: 8px; flex: 0 0 auto; }
+.dt-m-btn.pri { width: 92px; }
+.dt-m-pname { display: block; width: 36%; height: 11px; border-radius: 5px; }
+.dt-m-pdesc { display: block; width: 82%; height: 9px; border-radius: 4px; margin-top: 6px; }
+.dt-m-sideblock { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 0; }
+.dt-m-srcname { display: block; width: 42%; height: 11px; border-radius: 5px; }
+.dt-m-srcname.short { width: 28%; }
+.dt-m-srcline { display: block; width: 88%; height: 9px; border-radius: 4px; }
+.dt-m-srcline.short { width: 56%; }
+.dt-m-sidecard { padding-bottom: 14px; }
+.dt-loaderr { border-radius: var(--r-lg); padding: 46px 20px; }
+.dt-loaderr > svg { width: 26px; height: 26px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: .85; }
+.dt-loaderr b { font-size: 13.5px; color: var(--text); }
+.dt-loaderr span { font-size: 12px; color: var(--text-3); line-height: 1.6; max-width: 460px; }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1240px) {

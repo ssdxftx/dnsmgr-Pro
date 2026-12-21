@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="overview">
+    <TopProgress :active="loading && !!p" label="正在刷新总览" />
     <div class="db">
       <div class="page-head">
         <div>
@@ -8,20 +9,88 @@
           <p>{{ lead }}</p>
         </div>
         <div class="page-actions">
-          <button class="btn" :disabled="loading" @click="load">
-            <RefreshOutline />{{ loading ? '刷新中' : '刷新' }}
-          </button>
-          <button class="btn btn-primary" @click="router.push('/v2/incidents')">
+          <AButton :loading="loading" @click="load">
+            <RefreshOutline />刷新
+          </AButton>
+          <AButton variant="primary" @click="router.push('/v2/incidents')">
             <AddOutline />记录事故
-          </button>
+          </AButton>
         </div>
       </div>
 
-      <!-- 骨架 -->
-      <div v-if="loading && !p" class="db-skel">
-        <div class="db-sk-brief" />
-        <div class="db-sk-grid"><i v-for="n in 4" :key="n" /></div>
-        <div class="db-sk-main" />
+      <!-- 首屏镜像骨架：与加载完成后的结构一致（结论条 / 四格 / 时间轴 + 侧栏 / 底部两卡） -->
+      <div v-if="loading && !p" class="db-mirror" aria-busy="true" aria-label="正在加载总览数据">
+        <div class="sk-b db-m-brief" />
+        <div class="db-quad">
+          <div class="card db-m-health">
+            <div class="sk-b db-m-ring" />
+            <div class="db-m-lines">
+              <div class="sk-b db-m-line w40" />
+              <div class="sk-b db-m-line w60" />
+              <div class="sk-b db-m-line w80" />
+            </div>
+          </div>
+          <div v-for="n in 3" :key="n" class="card db-m-stat">
+            <div class="sk-b db-m-line w50" />
+            <div class="sk-b db-m-num" />
+            <div class="sk-b db-m-line w70" />
+            <div v-if="n === 3" class="sk-b db-m-bar" />
+            <div v-else class="sk-b db-m-line w40 db-m-gap" />
+          </div>
+        </div>
+        <div class="db-main">
+          <div class="card db-m-tl">
+            <div class="db-m-head">
+              <div class="sk-b db-m-line w25" />
+              <div class="sk-b db-m-line w15" />
+            </div>
+            <div class="db-m-bars">
+              <i v-for="n in 24" :key="n" class="sk-b" :style="{ height: 22 + ((n * 37) % 60) + '%' }" />
+            </div>
+            <div class="db-m-events">
+              <div v-for="n in 6" :key="n" class="db-m-ev">
+                <i class="sk-b db-m-dot" />
+                <div class="sk-b db-m-line" :class="n % 2 ? 'w70' : 'w55'" />
+              </div>
+            </div>
+          </div>
+          <div class="db-side">
+            <div class="card db-m-panel">
+              <div class="db-m-head"><div class="sk-b db-m-line w45" /></div>
+              <div v-for="n in 3" :key="n" class="db-m-todo">
+                <div class="sk-b db-m-tag" />
+                <div class="db-m-lines">
+                  <div class="sk-b db-m-line w80" />
+                  <div class="sk-b db-m-line w45" />
+                </div>
+              </div>
+            </div>
+            <div class="card db-m-quick">
+              <div class="sk-b db-m-line w45" />
+              <div class="sk-b db-m-num" />
+              <div class="sk-b db-m-line w65" />
+            </div>
+          </div>
+        </div>
+        <div class="db-bottom">
+          <div class="card db-m-panel">
+            <div class="db-m-head"><div class="sk-b db-m-line w30" /></div>
+            <div class="db-m-assets">
+              <div v-for="n in 4" :key="n" class="db-m-asset">
+                <div class="sk-b db-m-num" />
+                <div class="sk-b db-m-line w55" />
+              </div>
+            </div>
+            <div class="sk-b db-m-note" />
+          </div>
+          <div class="card db-m-panel">
+            <div class="db-m-head"><div class="sk-b db-m-line w30" /></div>
+            <div v-for="n in 5" :key="n" class="db-m-act">
+              <div class="sk-b db-m-line db-m-who" />
+              <div class="sk-b db-m-line" :class="n % 2 ? 'w70' : 'w55'" />
+            </div>
+          </div>
+        </div>
       </div>
 
       <template v-else-if="p">
@@ -89,11 +158,11 @@
             </div>
             <div v-if="p.now.incidents.top" class="db-stat-top">{{ p.now.incidents.top.title }}</div>
           </button>
-          <!-- 事故复盘还没有表。显示 0 会让人以为「今天没出事」，所以显示「未接入」 -->
+          <!-- 事故维度暂未纳入总览时显示「未接入」；显示 0 会让人以为「今天没出事」 -->
           <button v-else class="card db-stat db-na" @click="router.push('/v2/incidents')">
             <div class="db-stat-h"><ShieldOutline />未恢复的事故</div>
             <div class="db-stat-n tnum">—</div>
-            <div class="db-stat-d">事故复盘还没有表，这一项未接入</div>
+            <div class="db-stat-d">事故数据暂未纳入总览，点击查看事故复盘</div>
           </button>
 
           <button v-if="p.now.oncall.available" class="card db-stat" @click="router.push('/v2/oncall')">
@@ -108,7 +177,7 @@
           <button v-else class="card db-stat db-na" @click="router.push('/v2/oncall')">
             <div class="db-stat-h"><PersonOutline />现在值班</div>
             <div class="db-stat-n db-stat-name">—</div>
-            <div class="db-stat-d">值班表还没有，这一项未接入</div>
+            <div class="db-stat-d">值班数据暂未纳入总览，点击查看值班表</div>
           </button>
         </div>
 
@@ -177,7 +246,7 @@
               <div class="db-quick-d">
                 {{
                   !p.now.approvals.available
-                    ? '审批单还没有表，这一项未接入'
+                    ? '审批数据暂未纳入总览，点击查看变更审批'
                     : p.now.approvals.soonest
                       ? `最早一张 ${Math.max(1, Math.round(p.now.approvals.soonest.expireInSec / 3600))} 小时后失效`
                       : '没有待批的变更'
@@ -233,15 +302,16 @@
       <div v-else class="db-fail">
         <WarningOutline />
         <b>汇总数据暂时取不到</b>
-        <span>可能后端还没提供 <code>/api/dashboard/pulse</code>。其它页面不受影响。</span>
-        <button class="btn" @click="load">重试</button>
+        <span>请确认后端服务正常后重试；其它页面不受影响。</span>
+        <AButton :loading="loading" @click="load">重试</AButton>
       </div>
     </div>
+    <div v-if="toastText" class="db-toast" :class="toastTone" role="status" aria-live="polite">{{ toastText }}</div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   AddOutline,
@@ -255,6 +325,8 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import {
   briefOf,
   dateLineOf,
@@ -272,9 +344,23 @@ import {
 
 const router = useRouter();
 
-const loading = ref(false);
+const loading = ref(true);
 const p = ref<Pulse | null>(null);
 const loadedAt = ref(new Date());
+let inflight = false;
+
+const toastText = ref('');
+const toastTone = ref<'ok' | 'danger'>('ok');
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+function toast(text: string, tone: 'ok' | 'danger' = 'ok') {
+  toastText.value = text;
+  toastTone.value = tone;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastText.value = ''), 2800);
+}
+onBeforeUnmount(() => {
+  if (toastTimer) clearTimeout(toastTimer);
+});
 
 const dateLine = computed(() => dateLineOf(loadedAt.value));
 const greeting = computed(() => greetingOf(new Date().getHours()));
@@ -311,7 +397,7 @@ const assets = computed(() => {
     { n: c.domains, label: '域名', to: '/v2/domains' },
     { n: c.sites, label: '站点', to: '/v2/sites' },
     { n: c.certs, label: '证书', to: '/v2/certificates' },
-    { n: c.accounts, label: '账户', to: '/v2/providers' },
+    { n: c.accounts, label: '解析账户', to: '/v2/providers' },
   ];
 });
 
@@ -320,23 +406,28 @@ function kindLabel(k: string) {
 }
 
 async function load() {
+  if (inflight) return;
+  inflight = true;
   loading.value = true;
+  const keep = '刷新失败，当前显示的是上一次的数据';
   try {
-    const res = await api<any>('GET', '/dashboard/pulse');
-    if (res && res.code !== 0) {
-      p.value = null;
+    const res = await api<any>('GET', '/dashboard/pulse', undefined, { cache: false });
+    if (res && res.code !== undefined && res.code !== 0) {
+      // 刷新失败保留旧数据并提示；首次失败（无旧数据）交给下方空态显示
+      if (p.value) toast(keep, 'danger');
       return;
     }
     const d = res?.data ?? res;
     if (d && d.health) {
       p.value = d as Pulse;
       loadedAt.value = new Date();
-    } else {
-      p.value = null;
+    } else if (p.value) {
+      toast(keep, 'danger');
     }
   } catch {
-    p.value = null;
+    if (p.value) toast(keep, 'danger');
   } finally {
+    inflight = false;
     loading.value = false;
   }
 }
@@ -1015,50 +1106,188 @@ onMounted(load);
   white-space: nowrap;
 }
 
-/* ============ 骨架 / 失败 ============ */
-.db-sk-brief {
+/* ============ 首屏镜像骨架 / 失败 ============ */
+.db-mirror {
+  display: flex;
+  flex-direction: column;
+}
+.db-m-brief {
   height: 58px;
   border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: var(--surface);
   margin-bottom: 14px;
 }
-.db-sk-grid {
+.db-m-health {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+.db-m-ring {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.db-m-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.db-m-line {
+  height: 10px;
+  border-radius: 5px;
+}
+.db-m-line.w15 { width: 15%; }
+.db-m-line.w20 { width: 20%; }
+.db-m-line.w25 { width: 25%; }
+.db-m-line.w30 { width: 30%; }
+.db-m-line.w40 { width: 40%; }
+.db-m-line.w45 { width: 45%; }
+.db-m-line.w50 { width: 50%; }
+.db-m-line.w55 { width: 55%; }
+.db-m-line.w60 { width: 60%; }
+.db-m-line.w65 { width: 65%; }
+.db-m-line.w70 { width: 70%; }
+.db-m-line.w80 { width: 80%; }
+.db-m-num {
+  width: 58px;
+  height: 23px;
+  border-radius: 7px;
+  margin: 9px 0 8px;
+}
+.db-m-gap {
+  margin-top: 8px;
+}
+.db-m-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 14px 16px;
+  height: 100%;
+  min-width: 0;
+}
+.db-m-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 2px;
+  margin-top: 12px;
+}
+.db-m-tl {
+  min-width: 0;
+  padding-bottom: 16px;
+}
+.db-m-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px 0;
+}
+.db-m-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 96px;
+  margin: 16px 20px 0;
+}
+.db-m-bars i {
+  flex: 1;
+  min-width: 0;
+  border-radius: 3px 3px 0 0;
+}
+.db-m-events {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin: 22px 20px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.db-m-ev {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.db-m-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.db-m-ev .db-m-line {
+  flex: 1;
+  min-width: 0;
+}
+.db-m-ev .db-m-line.w70 { flex: 0 0 66%; width: 66%; }
+.db-m-ev .db-m-line.w55 { flex: 0 0 52%; width: 52%; }
+.db-m-panel {
+  padding-bottom: 16px;
+}
+.db-m-todo {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 13px 16px 0;
+}
+.db-m-todo .db-m-lines {
+  gap: 7px;
+}
+.db-m-tag {
+  width: 30px;
+  height: 14px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.db-m-quick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 14px 16px;
+}
+.db-m-quick .db-m-num {
+  margin: 11px 0 9px;
+}
+.db-m-assets {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: 8px;
+  padding: 14px 20px 10px;
 }
-.db-sk-grid i {
-  height: 108px;
-  border-radius: var(--r-md);
+.db-m-asset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
   border: 1px solid var(--line);
-  background: var(--surface);
+  border-radius: 9px;
 }
-.db-sk-main {
-  height: 380px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: var(--surface);
+.db-m-asset .db-m-num {
+  width: 40px;
+  height: 20px;
+  margin: 0;
 }
-.db-skel > * {
-  background-image: linear-gradient(
-    100deg,
-    transparent 20%,
-    color-mix(in srgb, var(--text) 4%, transparent) 40%,
-    transparent 60%
-  );
-  background-size: 240% 100%;
-  animation: db-shine 1.5s linear infinite;
+.db-m-note {
+  height: 10px;
+  border-radius: 5px;
+  margin: 6px 20px 0;
+  width: calc(100% - 40px);
 }
-@keyframes db-shine {
-  from {
-    background-position: 140% 0;
-  }
-  to {
-    background-position: -40% 0;
-  }
+.db-m-act {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px 0;
 }
+.db-m-act .db-m-who {
+  flex: 0 0 44px;
+  width: 44px;
+}
+.db-m-act .db-m-line.w70 { flex: 1; width: auto; }
+.db-m-act .db-m-line.w55 { flex: 1; width: auto; }
+
 .db-fail {
   display: flex;
   flex-direction: column;
@@ -1083,9 +1312,28 @@ onMounted(load);
   font-size: 11.5px;
   color: var(--text-3);
 }
-.db-fail code {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+.db-fail .btn {
+  margin-top: 10px;
+}
+.db-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 90;
+  padding: 9px 16px;
+  border-radius: 99px;
+  font-size: 12px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(12px);
+  animation: a-fade-up var(--dur-2, 220ms) ease-out;
+}
+.db-toast.danger {
+  border-color: color-mix(in srgb, var(--danger) 34%, transparent);
+  color: var(--danger);
 }
 
 /* ============ 响应式 ============ */
@@ -1114,6 +1362,9 @@ onMounted(load);
   }
 }
 @media (max-width: 720px) {
+  .db-toast {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
   /* 手机上一行放不下「标题 + 计数 + 图例」：标题被挤成两行（今天的时间/轴），图例还占着宽度 */
   .db-tl .card-head {
     flex-wrap: wrap;

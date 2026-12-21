@@ -411,7 +411,7 @@ export function riskOf(p: SchedulePlan, conflicts: Map<number, { message: string
     if (!p.recordinfoOk) {
       rows.push({
         key: 'recordinfo',
-        label: '记录信息（Line / TTL）',
+        label: '解析记录信息（Line / TTL）',
         state: 'danger',
         note: p.recordinfoBad || 'recordinfo 里缺 Line 或 TTL，到点执行会直接失败并停用',
       });

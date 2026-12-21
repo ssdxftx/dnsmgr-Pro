@@ -81,6 +81,7 @@ runCheck('P3 接口自检', 'npm', ['run', 'check:p3-api', '--silent'], 'backend
 runCheck('前端类型检查', 'npx', ['vue-tsc', '--noEmit'], 'frontend');
 runCheck('前端 i18n 检查', 'npm', ['run', 'check:i18n', '--silent'], 'frontend');
 runCheck('前端静态 UI 检查', 'npm', ['run', 'check:ui', '--silent'], 'frontend');
+runCheck('前端 UI 打磨门禁', 'npm', ['run', 'check:polish', '--silent'], 'frontend');
 runCheck('前端外壳一致性检查', 'npm', ['run', 'check:shell', '--silent'], 'frontend');
 runCheck('前端接口契约检查', 'npm', ['run', 'check:api', '--silent'], 'frontend');
 runCheck('前端逻辑断言', 'npm', ['run', 'test:logic', '--silent'], 'frontend');

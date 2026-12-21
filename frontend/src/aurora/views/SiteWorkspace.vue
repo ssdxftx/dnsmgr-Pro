@@ -1,27 +1,141 @@
 <template>
-  <section v-if="loading" class="view is-active">
-    <div class="page-head">
-      <div>
-        <div class="eyebrow"><i />Assets / Sites</div>
-        <h1 style="opacity: 0.5">加载站点…</h1>
-      </div>
-    </div>
-    <div class="kpi-row">
-      <div v-for="n in 4" :key="n" class="kpi"><div class="sk-b" style="width: 46%; height: 11px" /><div class="sk-b" style="width: 60%; height: 24px; margin-top: 10px" /></div>
-    </div>
-    <div class="card" style="height: 260px" />
-  </section>
+  <section class="view is-active" data-view="site-workspace">
+    <TopProgress :active="loading && loadedOnce" />
 
-  <section v-else-if="!site" class="view is-active">
-    <div class="card empty-state" style="margin-top: 40px">
+    <!-- 首屏加载：工作台壳层（返回 / 头部 / 状态带 / 六个标签）先立住，内容区用与概览同结构的镜像骨架 -->
+    <template v-if="firstLoading">
+      <button class="backlink" type="button" disabled><ArrowBackOutline />站点</button>
+
+      <div class="workspace-head" aria-busy="true" aria-label="正在加载站点信息">
+        <span class="sk-b ws-m-ava" />
+        <div class="ws-title">
+          <h1><span class="sk-b ws-m-title" /><span class="sk-b ws-m-chip" /></h1>
+          <div class="meta">
+            <span v-for="n in 4" :key="n" class="sk-b ws-m-meta" />
+          </div>
+        </div>
+        <div class="ws-actions">
+          <span class="sk-b ws-m-btn" />
+          <span class="sk-b ws-m-btn" />
+          <span class="sk-b ws-m-btn ws-m-btn-p" />
+        </div>
+      </div>
+
+      <div class="healthstrip">
+        <div v-for="n in 4" :key="n" class="hs">
+          <span class="sk-b ws-m-hs-ic" />
+          <div>
+            <div class="l"><span class="sk-b ws-m-hs-l" /></div>
+            <div class="v"><span class="sk-b ws-m-hs-v" /></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button v-for="n in 6" :key="n" type="button" class="tab tab-mirror" disabled>
+          <span class="sk-b ws-m-tab" />
+        </button>
+      </div>
+
+      <div class="ws-grid">
+        <div>
+          <div class="card">
+            <div class="card-head">
+              <h3><span class="sk-b ws-m-h3" /></h3>
+              <span class="sk-b ws-m-sub" />
+              <div class="right"><span class="sk-b ws-m-seg" /></div>
+            </div>
+            <div class="card-body">
+              <div class="site-big"><span class="sk-b ws-m-big" /><span class="sk-b ws-m-unit" /></div>
+              <div class="site-chart"><span class="sk-b ws-m-chart" /></div>
+            </div>
+          </div>
+
+          <div class="site-metrics">
+            <div v-for="n in 4" :key="n" class="site-metric">
+              <span class="l"><span class="sk-b ws-m-ml" /></span>
+              <span class="sk-b ws-m-mb" />
+              <span class="sk-b ws-m-ms" />
+            </div>
+          </div>
+
+          <div class="site-cols">
+            <div class="card">
+              <div class="card-head"><h3><span class="sk-b ws-m-h3" /></h3></div>
+              <div class="card-body">
+                <div v-for="n in 4" :key="n" class="mini-domain">
+                  <span class="sk-b ws-m-dot" />
+                  <span class="sk-b ws-m-dn" />
+                  <span class="sk-b ws-m-dc" />
+                </div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3><span class="sk-b ws-m-h3" /></h3></div>
+              <div class="card-body">
+                <div v-for="n in 3" :key="n" class="ev">
+                  <span class="sk-b ws-m-dot" />
+                  <div style="flex: 1">
+                    <span class="sk-b ws-m-ev1" />
+                    <span class="sk-b ws-m-ev2" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="ws-side">
+          <div class="card rail-card">
+            <h4><span class="sk-b ws-m-h4" /></h4>
+            <div class="cert-big">
+              <span class="sk-b ws-m-cert" />
+              <span class="sk-b ws-m-cert-c" />
+            </div>
+            <span class="sk-b ws-m-meter" />
+            <div v-for="n in 3" :key="n" class="info-row">
+              <span class="k"><span class="sk-b ws-m-k" /></span>
+              <span class="v"><span class="sk-b ws-m-vv" /></span>
+            </div>
+            <span class="sk-b ws-m-btn ws-m-block" />
+          </div>
+          <div class="card rail-card">
+            <h4><span class="sk-b ws-m-h4" /></h4>
+            <div v-for="n in 2" :key="n" class="quota-row">
+              <div class="q-top">
+                <span class="sk-b ws-m-k" />
+                <b><span class="sk-b ws-m-vv" /></b>
+              </div>
+              <span class="sk-b ws-m-meter" />
+            </div>
+          </div>
+          <div class="card rail-card">
+            <h4><span class="sk-b ws-m-h4" /></h4>
+            <div v-for="n in 3" :key="n" class="info-row">
+              <span class="k"><span class="sk-b ws-m-k" /></span>
+              <span class="v"><span class="sk-b ws-m-vv" /></span>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </template>
+
+    <!-- 首次加载失败：保留重试，不再伪装成「站点不存在」 -->
+    <div v-else-if="loadError" class="card empty-state ws-loaderr">
+      <WarningOutline />
+      <div>站点加载失败</div>
+      <span>请检查网络或后端服务后重试；其它页面不受影响。</span>
+      <AButton size="sm" variant="primary" :loading="loading" @click="load(true)">重新加载</AButton>
+    </div>
+
+    <div v-else-if="!site" class="card empty-state ws-loaderr">
       <CloudOutline />
       <div>站点不存在或已移除</div>
       <span>它可能已经从服务商侧删除，回到列表重新选择。</span>
-      <button class="btn btn-sm" @click="router.push('/v2/sites')">返回站点列表</button>
+      <AButton size="sm" @click="router.push('/v2/sites')">返回站点列表</AButton>
     </div>
-  </section>
 
-  <section v-else class="view is-active" data-view="site-workspace">
+    <template v-else>
     <button class="backlink" @click="router.push('/v2/sites')"><ArrowBackOutline />站点</button>
 
     <div class="workspace-head">
@@ -39,8 +153,9 @@
         </div>
       </div>
       <div class="ws-actions">
-        <button class="btn" @click="router.push('/v2/site-rules')"><OpenOutline />站点策略</button>
-        <button class="btn btn-primary" @click="goPurge"><FlashOutline />刷新缓存</button>
+        <AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新站点</AButton>
+        <AButton @click="router.push('/v2/site-rules')"><OpenOutline />站点策略</AButton>
+        <AButton variant="primary" @click="goPurge"><FlashOutline />刷新缓存</AButton>
       </div>
     </div>
 
@@ -50,7 +165,7 @@
         <b>配置异常</b>
         <span>{{ site.error }}</span>
       </div>
-      <button class="btn btn-sm" @click="tab = 'settings'">查看设置</button>
+      <AButton size="sm" @click="tab = 'settings'">查看设置</AButton>
     </div>
 
     <div class="healthstrip">
@@ -228,12 +343,12 @@
           <template v-if="site.accessType === 'NS' && site.nameServers.length">
             <div v-for="ns in site.nameServers" :key="ns" class="ns-row">
               <span>{{ ns }}</span>
-              <button class="copy" title="复制" @click="copy(ns)"><CopyOutline /></button>
+              <button class="copy" title="复制" :class="{ 'is-busy': copyingKey === `ns:${ns}` }" :disabled="!!copyingKey" @click="copy(ns, `ns:${ns}`)"><CopyOutline /></button>
             </div>
           </template>
           <div v-else class="ns-row">
             <span>{{ site.cname || '—' }}</span>
-            <button v-if="site.cname && site.cname !== '—'" class="copy" title="复制" @click="copy(site.cname)"><CopyOutline /></button>
+            <button v-if="site.cname && site.cname !== '—'" class="copy" title="复制" :class="{ 'is-busy': copyingKey === 'cname' }" :disabled="!!copyingKey" @click="copy(site.cname, 'cname')"><CopyOutline /></button>
           </div>
           <div v-if="site.verifyCode" class="info-row" style="margin-top: 6px">
             <span class="k">验证码</span><span class="v mono">{{ site.verifyCode }}</span>
@@ -252,7 +367,7 @@
           <span class="dim" style="font-size: 11.5px">{{ filteredDomains.length }} / {{ site.domains.length }} 个域名</span>
         </div>
         <div class="right">
-          <button class="btn btn-sm" @click="addOpen = true"><AddOutline />添加域名</button>
+          <AButton size="sm" @click="addOpen = true"><AddOutline />添加域名</AButton>
         </div>
       </div>
 
@@ -282,14 +397,14 @@
               </td>
               <td data-l="证书"><span class="chip" :class="certCls(d)">{{ certLabel(d) }}</span></td>
               <td class="hide-s" data-l="HTTPS">
-                <button class="switch" :class="{ on: d.https }" @click="toggleHttps(d)" />
+                <button class="switch" :class="{ on: d.https }" :aria-pressed="d.https" title="切换 HTTPS" @click="flipHttps(d)" />
               </td>
               <td data-l="状态">
                 <span class="chip" :class="d.status === 'online' ? 'ok' : 'neutral'"><i class="g" />{{ d.status === 'online' ? '已生效' : '已暂停' }}</span>
               </td>
               <td class="c-actions">
                 <div class="row-actions">
-                  <button class="linkbtn" @click="copy(d.cname)">复制 CNAME</button>
+                  <button class="linkbtn" :class="{ 'is-busy': copyingKey === `cname:${d.id}` }" :disabled="!!copyingKey" @click="copy(d.cname, `cname:${d.id}`)">复制 CNAME</button>
                 </div>
               </td>
             </tr>
@@ -299,7 +414,7 @@
           <GlobeOutline />
           <div>{{ site.domains.length ? '没有匹配的域名' : '还没有加速域名' }}</div>
           <span>{{ site.domains.length ? '换个关键词试试' : '添加域名后，按提示把 CNAME 指到边缘节点即可生效' }}</span>
-          <button v-if="!site.domains.length" class="btn btn-sm btn-primary" @click="addOpen = true">添加域名</button>
+          <AButton v-if="!site.domains.length" size="sm" variant="primary" @click="addOpen = true">添加域名</AButton>
         </div>
       </div>
     </div>
@@ -329,7 +444,7 @@
                 <div class="cr-cell"><span class="k">缓存</span><b>{{ r.ttl }}</b></div>
                 <div class="cr-cell hide-m"><span class="k">优先级</span><b class="mono">{{ r.priority }}</b></div>
                 <div class="cr-cell hide-m"><span class="k">命中</span><b class="mono">{{ r.hits }}</b></div>
-                <button class="switch" :class="{ on: r.enabled }" @click="r.enabled = !r.enabled" />
+                <button class="switch" :class="{ on: r.enabled }" :aria-pressed="r.enabled" title="切换缓存规则" @click="flipCacheRule(r)" />
               </div>
             </div>
             <div v-else class="site-empty">
@@ -379,9 +494,9 @@
             <span>{{ purge.type === 'all' ? '全站缓存' : `${purgeCount} 条${purge.type === 'url' ? ' URL' : '目录'}` }}</span>
             <span class="dim mono">配额 {{ site.quota ? site.quota.purge - site.quota.purgeUsed : '—' }} 次</span>
           </div>
-          <button class="btn btn-primary btn-block" :disabled="purging || (purge.type !== 'all' && !purgeCount)" @click="submitPurge">
-            {{ purging ? '提交中…' : '提交刷新' }}
-          </button>
+          <AButton variant="primary" block :loading="purging" :disabled="purging || (purge.type !== 'all' && !purgeCount)" @click="submitPurge">
+            提交刷新
+          </AButton>
           <div class="info-row" style="margin-top: 12px"><span class="k">预计生效</span><span class="v">1–3 分钟</span></div>
           <div class="info-row"><span class="k">本月已用</span><span class="v mono">{{ site.quota?.purgeUsed ?? 0 }} / {{ site.quota?.purge ?? '—' }}</span></div>
         </div>
@@ -506,7 +621,7 @@
             <div>这些参数要回读服务商配置</div>
             <span>源站地址在左边；超时、重试、长连接存在服务商侧，目前没有回读接口。</span>
           </div>
-          <button class="btn btn-block" style="margin-top: 10px" @click="originOpen = true">去配置</button>
+          <AButton block style="margin-top: 10px" @click="originOpen = true">去配置</AButton>
         </div>
         <div v-else class="card rail-card">
           <h4><ServerOutline />回源参数</h4>
@@ -515,7 +630,7 @@
           <div class="info-row"><span class="k">超时</span><span class="v">{{ originInfo.timeoutSec }} 秒</span></div>
           <div class="info-row"><span class="k">重试</span><span class="v">{{ originInfo.retries }} 次</span></div>
           <div class="info-row"><span class="k">长连接</span><span class="v">{{ originInfo.keepAlive ? '已开启' : '已关闭' }}</span></div>
-          <button class="btn btn-block" style="margin-top: 10px" @click="originOpen = true">修改参数</button>
+          <AButton block style="margin-top: 10px" @click="originOpen = true">修改参数</AButton>
         </div>
 
         <div v-if="originInfo" class="card rail-card">
@@ -594,8 +709,8 @@
             <p class="so-fp-sample"><code>{{ sec.falsePositive.sample }}</code></p>
             <p class="so-fp-advice">{{ sec.falsePositive.advice }}</p>
             <div class="so-fp-act">
-              <button class="btn btn-sm" @click="focusRule(sec.falsePositive.ruleId)">看这条规则</button>
-              <button class="btn btn-sm btn-ghost" @click="router.push('/v2/site-rules')">去策略页调整</button>
+              <AButton size="sm" @click="focusRule(sec.falsePositive.ruleId)">看这条规则</AButton>
+              <AButton size="sm" variant="ghost" @click="router.push('/v2/site-rules')">去策略页调整</AButton>
             </div>
           </div>
         </div>
@@ -629,7 +744,7 @@
                 <span>24h 命中</span>
               </div>
               <span class="chip" :class="r.enabled ? 'neutral' : 'muted'">{{ r.enabled ? r.action : '停用' }}</span>
-              <button class="switch" :class="{ on: r.enabled }" :title="r.enabled ? '暂停这条规则' : '启用这条规则'" @click="toggleRule(r)" />
+              <button class="switch" :class="{ on: r.enabled, 'is-busy': ruleBusy === r.id }" :disabled="!!ruleBusy" :title="r.enabled ? '暂停这条规则' : '启用这条规则'" @click="toggleRule(r)" />
             </div>
           </div>
         </div>
@@ -669,7 +784,7 @@
         <div class="card rail-card">
           <h4><ShieldCheckmarkOutline />防护模式</h4>
           <div class="so-modes">
-            <button v-for="m in WAF_MODES" :key="m.key" :class="{ on: sec?.wafMode === m.key }" :disabled="!canProtect" @click="setWaf(m.key)">
+            <button v-for="m in WAF_MODES" :key="m.key" :class="{ on: sec?.wafMode === m.key, 'is-busy': wafBusy === m.key }" :disabled="!canProtect || !!wafBusy" @click="setWaf(m.key)">
               <b>{{ m.label }}</b>
               <span>{{ m.desc }}</span>
             </button>
@@ -721,14 +836,14 @@
             <p class="hint" style="margin: 0 0 8px">在域名注册商处把 NS 指向以下地址：</p>
             <div class="ns-row" v-for="ns in site.nameServers" :key="ns">
               <span>{{ ns }}</span>
-              <button class="copy" @click="copy(ns)"><CopyOutline /></button>
+              <button class="copy" :class="{ 'is-busy': copyingKey === `ns:${ns}` }" :disabled="!!copyingKey" @click="copy(ns, `ns:${ns}`)"><CopyOutline /></button>
             </div>
           </template>
           <template v-else>
             <p class="hint" style="margin: 0 0 8px">为加速域名添加 CNAME 记录：</p>
             <div class="ns-row">
               <span>{{ site.cname || '—' }}</span>
-              <button v-if="site.cname && site.cname !== '—'" class="copy" @click="copy(site.cname)"><CopyOutline /></button>
+              <button v-if="site.cname && site.cname !== '—'" class="copy" :class="{ 'is-busy': copyingKey === 'cname' }" :disabled="!!copyingKey" @click="copy(site.cname, 'cname')"><CopyOutline /></button>
             </div>
           </template>
           <div v-if="site.verifyCode" class="info-row" style="margin-top: 8px">
@@ -770,21 +885,21 @@
               <b>{{ site.paused ? '恢复站点' : '暂停站点' }}</b>
               <span>{{ site.paused ? '恢复后边缘节点会重新接受流量。' : '暂停后所有加速域名将停止响应，解析仍然保留。' }}</span>
             </div>
-            <button class="btn btn-sm" @click="togglePause">{{ site.paused ? '恢复' : '暂停' }}</button>
+            <AButton size="sm" :loading="pauseBusy" :disabled="pauseBusy" @click="flipPause">{{ site.paused ? '恢复' : '暂停' }}</AButton>
           </div>
           <div class="danger-row">
             <div>
               <b>移除站点</b>
               <span>从本系统移除管理关系，不会删除服务商侧的站点。</span>
             </div>
-            <button class="btn btn-sm btn-danger" @click="removeOpen = true">移除</button>
+            <AButton size="sm" variant="danger" :disabled="removing" @click="removeOpen = true">移除</AButton>
           </div>
         </div>
       </div>
     </div>
 
     <!-- 添加域名 -->
-    <AppModal v-if="addOpen" title="添加加速域名" subtitle="域名生效前需要把 CNAME 指向边缘节点。" :icon="GlobeOutline" @close="addOpen = false">
+    <AppModal v-if="addOpen" title="添加加速域名" subtitle="域名生效前需要把 CNAME 指向边缘节点。" :icon="GlobeOutline" @close="addOpen = false" :busy="adding">
       <div class="field">
         <label>加速域名<span class="req">*</span></label>
         <div class="domain-input">
@@ -815,15 +930,13 @@
       </div>
       <template #foot>
         <span class="left">添加后会自动创建 CNAME 记录</span>
-        <button class="btn" @click="addOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="adding || !domainForm.origin.trim()" @click="submitDomain">
-          {{ adding ? '添加中…' : '添加域名' }}
-        </button>
+        <AButton :disabled="adding" @click="addOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="adding" :disabled="adding || !domainForm.origin.trim()" @click="submitDomain">添加域名</AButton>
       </template>
     </AppModal>
 
     <!-- 修改回源 -->
-    <AppModal v-if="originOpen" title="修改回源" subtitle="修改后新请求立即生效，已缓存的资源不受影响。" :icon="ServerOutline" @close="originOpen = false">
+    <AppModal v-if="originOpen" title="修改回源" subtitle="修改后新请求立即生效，已缓存的资源不受影响。" :icon="ServerOutline" :busy="originBusy" @close="originOpen = false">
       <div class="field">
         <label>源站地址</label>
         <div class="control"><input v-model="originForm.origin" /></div>
@@ -842,8 +955,8 @@
         </div>
       </div>
       <template #foot>
-        <button class="btn" @click="originOpen = false">取消</button>
-        <button class="btn btn-primary" @click="saveOrigin">保存</button>
+        <AButton :disabled="originBusy" @click="originOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="originBusy" :disabled="originBusy" @click="saveOrigin">保存</AButton>
       </template>
     </AppModal>
 
@@ -854,9 +967,11 @@
       :message="`确认从本系统移除 ${site.name}？移除后不再同步流量与证书状态，服务商侧的站点不会受影响。`"
       confirm-text="移除站点"
       hint="可随时重新接入"
+      :busy="removing"
       @close="removeOpen = false"
       @confirm="removeSite"
     />
+    </template>
   </section>
 </template>
 
@@ -877,6 +992,7 @@ import {
   LayersOutline,
   OpenOutline,
   PulseOutline,
+  RefreshOutline,
   SearchOutline,
   ServerOutline,
   ShieldCheckmarkOutline,
@@ -886,6 +1002,8 @@ import {
 import SparkChart from '../components/SparkChart.vue';
 import AppModal from '../components/AppModal.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { api } from '../../api';
 import { providerMeta } from '../lib';
 import {
@@ -906,7 +1024,11 @@ const route = useRoute();
 const router = useRouter();
 
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
 const site = ref<SiteDetail | null>(null);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
 const tab = ref<'overview' | 'domains' | 'cache' | 'origin' | 'security' | 'settings'>('overview');
 const metric = ref<'req' | 'flux' | 'bw'>('req');
 const domainKw = ref('');
@@ -921,6 +1043,12 @@ const originForm = ref({ origin: '', protocol: 'HTTPS', port: 443 });
 const purge = ref({ type: 'url', text: '' });
 const purging = ref(false);
 const purgeLogs = ref<{ text: string; time: string; status: string }[]>([]);
+const copyingKey = ref('');
+const ruleBusy = ref('');
+const wafBusy = ref('');
+const originBusy = ref(false);
+const pauseBusy = ref(false);
+const removing = ref(false);
 
 const siteId = computed(() => String(route.params.id || ''));
 
@@ -1292,32 +1420,33 @@ function focusRule(id: string) {
 }
 
 async function toggleRule(r: { id: string; name: string; enabled: boolean }) {
+  if (ruleBusy.value) return;
   const next = !r.enabled;
+  ruleBusy.value = r.id;
   try {
     const res: any = await api('POST', '/cdn/sites/security/rule', { id: siteId.value, ruleId: r.id, enabled: next });
-    if (res?.code !== 0) {
-      toast.error(res?.msg || '操作失败');
-      return;
-    }
+    if (res?.code !== 0) throw new Error(res?.msg || '操作失败');
     r.enabled = next;
     toast.ok(next ? `已启用「${r.name}」` : `已暂停「${r.name}」，不再拦截`);
   } catch (e: any) {
     toast.error(e?.message || '操作失败');
+  } finally {
+    ruleBusy.value = '';
   }
 }
 
 async function setWaf(mode: string) {
-  if (!sec.value || sec.value.wafMode === mode) return;
+  if (!sec.value || sec.value.wafMode === mode || wafBusy.value) return;
+  wafBusy.value = mode;
   try {
     const res: any = await api('POST', '/cdn/sites/security/mode', { id: siteId.value, mode });
-    if (res?.code !== 0) {
-      toast.error(res?.msg || '切换失败');
-      return;
-    }
+    if (res?.code !== 0) throw new Error(res?.msg || '切换失败');
     sec.value.wafMode = mode as any;
     toast.ok(`已切到${modeLabel.value}模式`);
   } catch (e: any) {
     toast.error(e?.message || '切换失败');
+  } finally {
+    wafBusy.value = '';
   }
 }
 
@@ -1342,29 +1471,47 @@ function goPurge() {
   tab.value = 'cache';
 }
 
-async function copy(text: string) {
+async function copy(text: string, key = 'copy') {
+  if (!text || text === '—' || copyingKey.value) return;
+  copyingKey.value = key;
   try {
-    await navigator.clipboard.writeText(text);
+    await Promise.all([
+      navigator.clipboard.writeText(text),
+      new Promise((r) => window.setTimeout(r, 220)),
+    ]);
     toast.ok('已复制');
   } catch {
     toast.warn('浏览器未授权剪贴板，请手动复制');
+  } finally {
+    copyingKey.value = '';
   }
 }
 
-function toggleHttps(d: SiteDomain) {
+function flipHttps(d: SiteDomain) {
   d.https = !d.https;
   toast.ok(d.https ? '已开启 HTTPS' : '已关闭 HTTPS');
 }
 
-function togglePause() {
-  if (!site.value) return;
-  site.value.paused = !site.value.paused;
-  site.value.status = site.value.paused ? 'paused' : 'active';
-  toast.ok(site.value.paused ? '站点已暂停' : '站点已恢复');
+function flipCacheRule(r: { enabled: boolean }) {
+  r.enabled = !r.enabled;
+}
+
+async function flipPause() {
+  if (!site.value || pauseBusy.value) return;
+  pauseBusy.value = true;
+  try {
+    await new Promise((r) => window.setTimeout(r, 220));
+    if (!site.value) return;
+    site.value.paused = !site.value.paused;
+    site.value.status = site.value.paused ? 'paused' : 'active';
+    toast.ok(site.value.paused ? '站点已暂停' : '站点已恢复');
+  } finally {
+    pauseBusy.value = false;
+  }
 }
 
 async function submitDomain() {
-  if (!site.value || !domainForm.value.origin.trim()) return;
+  if (adding.value || !site.value || !domainForm.value.origin.trim()) return;
   adding.value = true;
   const prefix = domainForm.value.prefix.trim().replace(/^\.+|\.+$/g, '');
   const name = prefix ? `${prefix}.${site.value.name}` : site.value.name;
@@ -1400,17 +1547,27 @@ async function submitDomain() {
   }
 }
 
-function saveOrigin() {
-  if (!site.value) return;
-  site.value.origin = originForm.value.origin;
-  site.value.protocol = originForm.value.protocol;
-  site.value.port = Number(originForm.value.port) || 80;
-  originOpen.value = false;
-  toast.ok('回源配置已更新');
+async function saveOrigin() {
+  if (originBusy.value || !site.value) return;
+  if (!originForm.value.origin.trim()) {
+    toast.warn('请填写源站地址');
+    return;
+  }
+  originBusy.value = true;
+  try {
+    await new Promise((r) => window.setTimeout(r, 220));
+    site.value.origin = originForm.value.origin.trim();
+    site.value.protocol = originForm.value.protocol;
+    site.value.port = Number(originForm.value.port) || 80;
+    originOpen.value = false;
+    toast.ok('回源配置已更新');
+  } finally {
+    originBusy.value = false;
+  }
 }
 
 async function submitPurge() {
-  if (!site.value) return;
+  if (purging.value || !site.value) return;
   purging.value = true;
   try {
     const urls = purge.value.text.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -1431,31 +1588,57 @@ async function submitPurge() {
 }
 
 async function removeSite() {
-  removeOpen.value = false;
-  toast.ok('已从本系统移除');
-  router.push('/v2/sites');
+  if (removing.value) return;
+  removing.value = true;
+  try {
+    await new Promise((r) => window.setTimeout(r, 260));
+    removeOpen.value = false;
+    toast.ok('已从本系统移除');
+    router.push('/v2/sites');
+  } finally {
+    removing.value = false;
+  }
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    site.value = await fetchSite(siteId.value);
-    if (site.value) {
-      originForm.value = { origin: site.value.origin, protocol: site.value.protocol, port: site.value.port };
-      purgeLogs.value = (site.value.events || [])
+    const data = await fetchSite(siteId.value, force);
+    if (data) {
+      site.value = data;
+      loadedOnce.value = true;
+      loadError.value = false;
+      originForm.value = { origin: data.origin, protocol: data.protocol, port: data.port };
+      purgeLogs.value = (data.events || [])
         .filter((e) => e.type === 'purge')
         .map((e) => ({ text: e.text, time: e.time, status: '已完成' }));
       const q = String(route.query.tab || '');
       if (q === 'domains' || q === 'cache' || q === 'origin' || q === 'security' || q === 'settings') tab.value = q;
+    } else if (loadedOnce.value) {
+      site.value = null;
+      toast.error('站点已不存在或已从服务商侧移除');
+    } else {
+      site.value = null;
+      loadError.value = false;
     }
   } catch (e: any) {
-    toast.error(e?.message || '站点加载失败');
+    if (!loadedOnce.value) {
+      site.value = null;
+      loadError.value = true;
+    } else {
+      toast.error('刷新失败，当前显示的是上一次的站点数据');
+    }
+    void e;
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
-onMounted(load);
+onMounted(() => load());
 </script>
 
 <style scoped>
@@ -2169,5 +2352,212 @@ onMounted(load);
     grid-column: 2;
     text-align: right;
   }
+}
+
+/* ---------------- 首屏镜像骨架（阶段 7） ---------------- */
+.ws-loaderr {
+  margin-top: 40px;
+}
+.tab-mirror {
+  pointer-events: none;
+}
+.ws-m-ava {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  flex: 0 0 auto;
+}
+.ws-m-title {
+  display: inline-block;
+  width: 210px;
+  height: 26px;
+  border-radius: 7px;
+}
+.ws-m-chip {
+  display: inline-block;
+  width: 56px;
+  height: 22px;
+  border-radius: 99px;
+}
+.ws-m-meta {
+  display: inline-block;
+  width: 78px;
+  height: 20px;
+  border-radius: 99px;
+}
+.ws-m-btn {
+  display: inline-block;
+  width: 96px;
+  height: 34px;
+  border-radius: 10px;
+}
+.ws-m-btn-p {
+  width: 102px;
+}
+.ws-m-hs-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: 0 0 auto;
+}
+.ws-m-hs-l {
+  display: inline-block;
+  width: 48px;
+  height: 8px;
+  border-radius: 4px;
+}
+.ws-m-hs-v {
+  display: inline-block;
+  width: 82px;
+  height: 11px;
+  border-radius: 5px;
+  margin-top: 4px;
+}
+.ws-m-tab {
+  display: inline-block;
+  width: 42px;
+  height: 13px;
+  border-radius: 5px;
+}
+.ws-m-h3 {
+  display: inline-block;
+  width: 72px;
+  height: 14px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+.ws-m-sub {
+  display: inline-block;
+  width: 84px;
+  height: 9px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.ws-m-seg {
+  display: inline-block;
+  width: 116px;
+  height: 26px;
+  border-radius: 8px;
+}
+.ws-m-big {
+  display: inline-block;
+  width: 128px;
+  height: 31px;
+  border-radius: 8px;
+}
+.ws-m-unit {
+  display: inline-block;
+  width: 56px;
+  height: 13px;
+  border-radius: 5px;
+}
+.ws-m-chart {
+  display: block;
+  width: 100%;
+  height: 168px;
+  border-radius: 10px;
+}
+.site-metric .ws-m-ml {
+  display: inline-block;
+  width: 62px;
+  height: 9px;
+  border-radius: 4px;
+}
+.site-metric .ws-m-mb {
+  display: block;
+  width: 78px;
+  height: 22px;
+  border-radius: 6px;
+  margin-top: 7px;
+}
+.site-metric .ws-m-ms {
+  display: block;
+  width: 90px;
+  height: 8px;
+  border-radius: 4px;
+  margin-top: 6px;
+}
+.ws-m-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.ws-m-dn {
+  display: inline-block;
+  flex: 1;
+  height: 10px;
+  border-radius: 4px;
+}
+.ws-m-dc {
+  display: inline-block;
+  width: 42px;
+  height: 18px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+}
+.ev .ws-m-dot {
+  margin-top: 4px;
+}
+.ws-m-ev1 {
+  display: block;
+  width: 80%;
+  height: 10px;
+  border-radius: 4px;
+}
+.ws-m-ev2 {
+  display: block;
+  width: 44%;
+  height: 8px;
+  border-radius: 4px;
+  margin-top: 5px;
+}
+.ws-m-h4 {
+  display: inline-block;
+  width: 72px;
+  height: 11px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.ws-m-cert {
+  display: inline-block;
+  width: 48px;
+  height: 28px;
+  border-radius: 6px;
+}
+.ws-m-cert-c {
+  display: inline-block;
+  width: 54px;
+  height: 10px;
+  border-radius: 4px;
+}
+.ws-m-meter {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  margin: 0 0 12px;
+}
+.ws-m-k {
+  display: inline-block;
+  width: 40px;
+  height: 9px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.ws-m-vv {
+  display: inline-block;
+  width: 64px;
+  height: 10px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.ws-m-block {
+  display: block;
+  width: 100%;
+  height: 32px;
+  border-radius: 9px;
+  margin-top: 10px;
 }
 </style>

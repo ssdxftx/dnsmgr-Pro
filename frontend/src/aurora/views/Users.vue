@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / Access</div>
@@ -10,14 +11,23 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load()">
-          <RefreshOutline />{{ loading ? '加载中' : '刷新' }}
-        </button>
-        <button class="btn btn-primary" @click="openInvite"><PersonAddOutline />邀请用户</button>
+        <AButton :loading="loading" :disabled="loading" @click="load(true)">
+          <RefreshOutline />{{ loading && loadedOnce ? '刷新中…' : '刷新' }}
+        </AButton>
+        <AButton variant="primary" :disabled="firstLoading || loadFailed" @click="openInvite">
+          <PersonAddOutline />邀请用户
+        </AButton>
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载用户与权限统计">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b us-m-kl" /></div>
+        <div class="v tnum"><span class="sk-b us-m-kv" /></div>
+        <div class="d"><span class="sk-b us-m-kd" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi accent">
         <div class="l"><PeopleOutline />成员</div>
         <div class="v tnum">{{ data?.kpi.members ?? '—' }}</div>
@@ -40,6 +50,67 @@
       </div>
     </div>
 
+    <template v-if="firstLoading">
+      <div class="us-grid" aria-busy="true" aria-label="正在加载成员列表与角色">
+        <div class="card us-card">
+          <div class="card-head">
+            <h3>成员</h3>
+            <span class="sk-b us-m-chip" />
+            <span class="sk-b us-m-chip sm" />
+            <div class="right">
+              <div class="input us-search"><SearchOutline /><input placeholder="搜名字或邮箱" disabled /></div>
+            </div>
+          </div>
+          <div class="card-body us-body">
+            <div v-for="n in 5" :key="n" class="us-row us-row--mirror">
+              <span class="us-ava us-m-ava" />
+              <span class="us-id"><span class="sk-b us-m-name" /><span class="sk-b us-m-mail" /></span>
+              <span class="sk-b us-m-role" />
+              <span class="sk-b us-m-2fa" />
+              <span class="us-last"><span class="sk-b us-m-last" /><span class="sk-b us-m-last2" /></span>
+              <span class="sk-b us-m-status" />
+              <span class="sk-b us-m-chev" />
+            </div>
+          </div>
+        </div>
+        <aside class="role-col">
+          <div class="card role-card">
+            <div class="card-head"><h3>角色</h3><span class="sub">按权限分级</span></div>
+            <div class="card-body role-body">
+              <div v-for="n in 3" :key="n" class="rc rc--mirror">
+                <div class="rc-top"><i class="rc-dot" /><span class="sk-b us-m-rcname" /><span class="sk-b us-m-rcnt" /></div>
+                <span class="sk-b us-m-rcdesc" />
+                <div class="rc-people"><span v-for="i in 3" :key="i" class="sk-b us-m-rcava" /></div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <div class="card mx-card mx-card--mirror" aria-busy="true" aria-label="正在加载权限矩阵">
+        <div class="card-head">
+          <h3>权限矩阵</h3>
+          <span class="sub">正在加载角色与权限</span>
+        </div>
+        <div class="mx-mirror">
+          <div v-for="n in 7" :key="n" class="mx-row--mirror">
+            <span class="sk-b us-m-mxlabel" :class="{ group: n === 3 || n === 6 }" />
+            <span v-for="c in 3" :key="c" class="sk-b us-m-mxcell" />
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <div v-else-if="loadFailed" class="card empty-state us-loaderr">
+      <PeopleOutline />
+      <b>用户与权限数据加载失败</b>
+      <span>没有取到成员列表、角色与权限矩阵；此时不显示空的成员列表，请检查服务后重试。</span>
+      <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load(true)">
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+
+    <template v-else>
     <div class="us-grid">
       <div class="card us-card">
         <div class="card-head">
@@ -55,13 +126,9 @@
         </div>
 
         <div class="card-body us-body">
-          <div v-if="loading && !users.length" class="us-skeleton">
-            <div v-for="n in 5" :key="n" class="sk-row"><span class="sk-a" /><span class="sk-b" /></div>
-          </div>
-
-          <div v-else-if="!filtered.length" class="us-empty">
+          <div v-if="!filtered.length" class="us-empty">
             <PeopleOutline />
-            <div>没有匹配的成员</div>
+            <div>{{ users.length ? '没有匹配的成员' : '还没有成员' }}</div>
           </div>
 
           <div v-else class="us-list">
@@ -180,6 +247,8 @@
       </div>
     </div>
 
+    </template>
+
     <!-- 成员详情 -->
     <AppModal
       v-if="sel"
@@ -190,7 +259,7 @@
       size="lg"
 
       @close="sel = null"
-    >
+      :busy="saving">
       <div class="ud-top">
         <span class="us-ava big" :style="{ background: avatarGrad(sel.id) }">{{ initial(sel.name) }}</span>
         <div class="ud-who">
@@ -231,9 +300,9 @@
       </div>
       <div v-if="draftRole !== sel.role" class="role-save">
         <span>角色将从「{{ roleMeta(sel.role).name }}」改为「{{ roleMeta(draftRole).name }}」，保存后立即生效。</span>
-        <button class="btn btn-primary btn-sm" :disabled="saving" @click="saveRole">
+        <AButton variant="primary" size="sm" :loading="saving" :disabled="saving" @click="saveRole">
           {{ saving ? '保存中…' : '保存角色' }}
-        </button>
+        </AButton>
       </div>
 
       <div class="ud-pwd">
@@ -251,7 +320,17 @@
       </div>
 
       <h4 class="ud-h">最近操作</h4>
-      <div v-if="recentLoading" class="ud-recent-skeleton" />
+      <div v-if="recentLoading && !recentError" class="ud-recent" aria-busy="true" aria-label="正在加载最近操作">
+        <div v-for="n in 3" :key="n" class="ur-row ur-row--mirror">
+          <i class="ur-dot" />
+          <span class="sk-b us-m-ursum" />
+          <span class="sk-b us-m-urt" />
+        </div>
+      </div>
+      <div v-else-if="recentError" class="ud-empty">
+        {{ recentError }}
+        <AButton size="sm" style="margin-left: 8px" :loading="recentLoading" :disabled="recentLoading" @click="sel && loadRecent(sel)">重试</AButton>
+      </div>
       <div v-else-if="recent.length" class="ud-recent">
         <button v-for="e in recent" :key="e.id" class="ur-row" @click="gotoAudit(sel)">
           <i class="ur-dot" :class="e.result === 1 ? 'ok' : 'bad'" />
@@ -263,17 +342,17 @@
       <div v-else class="ud-empty">这个账号近期没有产生可记录的写操作。</div>
 
       <template #foot>
-        <button class="btn" @click="sel = null">关闭</button>
-        <button
+        <AButton :disabled="saving" @click="sel = null">关闭</AButton>
+        <AButton
           v-if="!sel.pending && sel.id !== meId && sel.role !== 'owner'"
-          class="btn"
-          :class="sel.status ? 'btn-danger' : ''"
+          :variant="sel.status ? 'danger' : 'default'"
+          :loading="saving"
           :disabled="saving"
           @click="toggleStatus"
         >
           <PersonRemoveOutline v-if="sel.status" /><CheckmarkCircleOutline v-else />
           {{ sel.status ? '停用账号' : '重新启用' }}
-        </button>
+        </AButton>
       </template>
     </AppModal>
 
@@ -286,7 +365,7 @@
       size="md"
       :mask-closable="!inviting"
       @close="closeInvite"
-    >
+      :busy="inviting">
       <template v-if="inviteStep === 'form'">
         <label class="iv-label">邮箱</label>
         <div class="input iv-input">
@@ -334,19 +413,19 @@
         <label class="iv-label">邀请链接</label>
         <div class="iv-link">
           <code>{{ inviteLink }}</code>
-          <button class="btn btn-sm" @click="copyLink"><CopyOutline />{{ copied ? '已复制' : '复制' }}</button>
+          <AButton size="sm" :disabled="!inviteLink" @click="copyLink"><CopyOutline />{{ copied ? '已复制' : '复制' }}</AButton>
         </div>
       </template>
 
       <template #foot>
         <template v-if="inviteStep === 'form'">
-          <button class="btn" :disabled="inviting" @click="closeInvite">取消</button>
-          <button class="btn btn-primary" :disabled="inviting" @click="submitInvite">
+          <AButton :disabled="inviting" @click="closeInvite">取消</AButton>
+          <AButton variant="primary" :loading="inviting" :disabled="inviting" @click="submitInvite">
             {{ inviting ? '发送中…' : '发送邀请' }}
-          </button>
+          </AButton>
         </template>
         <template v-else>
-          <button class="btn btn-primary" @click="closeInvite">完成</button>
+          <AButton variant="primary" @click="closeInvite">完成</AButton>
         </template>
       </template>
     </AppModal>
@@ -354,7 +433,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   PersonAddOutline,
@@ -373,7 +452,10 @@ import {
   AlertCircleOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   roleMeta,
   avatarGrad,
@@ -393,6 +475,11 @@ import {
 const router = useRouter();
 
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const users = ref<DirUser[]>([]);
 const meId = ref(0);
 const confirmPwd = ref('');
@@ -414,6 +501,7 @@ const draftRole = ref<RoleKey>('viewer');
 const saving = ref(false);
 const recent = ref<any[]>([]);
 const recentLoading = ref(false);
+const recentError = ref('');
 
 const inviteOpen = ref(false);
 const inviteStep = ref<'form' | 'done'>('form');
@@ -426,30 +514,41 @@ const inviteLink = ref('');
 const invitedEmail = ref('');
 const invitedRole = ref<RoleKey>('viewer');
 const copied = ref(false);
+let copiedTimer: number | undefined;
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<UsersOverview>('GET', '/users/overview', undefined, { cache: false });
-    const payload = (res as any)?.data ?? res;
-    if (payload?.users) {
-      meId.value = Number(payload.me || 0);
-      users.value = payload.users;
-      roles.value = payload.roles || [];
-      matrix.value = payload.matrix || [];
-      kpi.value = payload.kpi;
-      if (sel.value) {
-        const fresh = users.value.find((u) => u.id === sel.value!.id);
-        if (fresh) {
-          sel.value = fresh;
-          draftRole.value = fresh.role;
-        }
+    const res = await api<any>('GET', '/users/overview', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
+    const payload = res?.data ?? res;
+    if (!payload?.users) throw new Error('用户数据格式异常');
+    meId.value = Number(payload.me || 0);
+    users.value = payload.users;
+    roles.value = payload.roles || [];
+    matrix.value = payload.matrix || [];
+    kpi.value = payload.kpi;
+    if (sel.value) {
+      const fresh = users.value.find((u) => u.id === sel.value!.id);
+      if (fresh) {
+        sel.value = fresh;
+        draftRole.value = fresh.role;
       }
     }
-  } catch {
-    /* 保留上一份 */
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新用户与权限失败：${e?.message || '当前显示的是上一次的结果'}`);
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -463,20 +562,24 @@ function openUser(u: DirUser) {
 }
 
 async function loadRecent(u: DirUser) {
+  if (recentLoading.value) return;
   recentLoading.value = true;
   try {
     const res = await api<any>('GET', '/audit/logs', { kw: u.name, pagesize: 4 }, { cache: false });
-    const payload = (res as any)?.data ?? res;
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '读取失败');
+    const payload = res?.data ?? res;
     recent.value = (payload?.list || []).slice(0, 4);
-  } catch {
+    recentError.value = '';
+  } catch (e: any) {
     recent.value = [];
+    recentError.value = `「${u.name}」最近操作读取失败：${e?.message || '请稍后重试'}`;
   } finally {
     recentLoading.value = false;
   }
 }
 
 async function saveRole() {
-  if (!sel.value) return;
+  if (!sel.value || saving.value) return;
   actionErr.value = '';
   saving.value = true;
   try {
@@ -492,7 +595,9 @@ async function saveRole() {
       return;
     }
     confirmPwd.value = '';
-    await load();
+    const changed = sel.value.name;
+    const roleName = roleMeta(draftRole.value).name;
+    await load(true);
     if (sel.value) {
       const fresh = users.value.find((u) => u.id === sel.value!.id);
       if (fresh) {
@@ -500,15 +605,17 @@ async function saveRole() {
         draftRole.value = fresh.role;
       }
     }
+    appToast.ok(`「${changed}」的角色已改为「${roleName}」，立即生效`);
   } catch (e: any) {
     actionErr.value = e?.message || '网络异常，请稍后再试';
+    appToast.error(`保存角色失败：${actionErr.value}`);
   } finally {
     saving.value = false;
   }
 }
 
 async function toggleStatus() {
-  if (!sel.value) return;
+  if (!sel.value || saving.value) return;
   actionErr.value = '';
   saving.value = true;
   try {
@@ -524,13 +631,17 @@ async function toggleStatus() {
       return;
     }
     confirmPwd.value = '';
-    await load();
+    const who = sel.value.name;
+    const nextState = next === 0 ? '已停用' : '已重新启用';
+    await load(true);
     if (sel.value) {
       const fresh = users.value.find((u) => u.id === sel.value!.id);
       if (fresh) sel.value = fresh;
     }
+    appToast.ok(`「${who}」${nextState}，登录状态已同步`);
   } catch (e: any) {
     actionErr.value = e?.message || '网络异常，请稍后再试';
+    appToast.error(`更新账号状态失败：${actionErr.value}`);
   } finally {
     saving.value = false;
   }
@@ -576,21 +687,27 @@ async function submitInvite() {
     inviteLink.value = payload?.link || '';
     invitePwd.value = '';
     inviteStep.value = 'done';
-    await load();
+    appToast.ok(`已向 ${email} 发出邀请，链接 72 小时内有效`);
+    await load(true);
   } catch {
     inviteError.value = '网络异常，请稍后再试';
+    appToast.error(`向 ${email} 发送邀请失败：${inviteError.value}`);
   } finally {
     inviting.value = false;
   }
 }
 
 async function copyLink() {
+  if (!inviteLink.value) return;
   try {
     await navigator.clipboard.writeText(inviteLink.value);
     copied.value = true;
-    setTimeout(() => (copied.value = false), 1800);
+    window.clearTimeout(copiedTimer);
+    copiedTimer = window.setTimeout(() => (copied.value = false), 1800);
+    appToast.ok('邀请链接已复制');
   } catch {
     copied.value = false;
+    appToast.warn('浏览器不允许写剪贴板，请手动选中邀请链接');
   }
 }
 
@@ -599,7 +716,8 @@ function gotoAudit(u: DirUser) {
   router.push(`/v2/audit?kw=${encodeURIComponent(u.name)}`);
 }
 
-onMounted(load);
+onMounted(() => load());
+onBeforeUnmount(() => window.clearTimeout(copiedTimer));
 </script>
 
 <style scoped>
@@ -782,23 +900,45 @@ onMounted(load);
   opacity: 1;
   stroke: var(--accent);
 }
-.us-skeleton {
-  padding: 6px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+/* 首次加载镜像骨架：KPI / 5 行成员 / 3 张角色卡 / 权限矩阵 7 行 */
+.us-m-kl, .us-m-kv, .us-m-kd, .us-m-chip, .us-m-ava, .us-m-name, .us-m-mail,
+.us-m-role, .us-m-2fa, .us-m-last, .us-m-last2, .us-m-status, .us-m-chev,
+.us-m-rcname, .us-m-rcnt, .us-m-rcdesc, .us-m-rcava, .us-m-mxlabel, .us-m-mxcell,
+.us-m-ursum, .us-m-urt {
+  display: block;
 }
-.sk-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.sk-a {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-}
+.us-m-kl { width: 56px; height: 9px; }
+.us-m-kv { width: 84px; height: 24px; margin-top: 4px; }
+.us-m-kd { width: 74%; height: 9px; margin-top: 6px; }
+.us-m-chip { width: 34px; height: 18px; border-radius: 999px; }
+.us-m-chip.sm { width: 62px; }
+.us-row--mirror { pointer-events: none; cursor: default; min-height: 54px; }
+.us-row--mirror:hover { background: transparent; }
+.us-m-ava { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.us-m-name { width: 68px; height: 12px; margin-top: 2px; }
+.us-m-mail { width: 100px; height: 9px; margin-top: 6px; }
+.us-m-role { width: 46px; height: 18px; border-radius: 5px; align-self: center; }
+.us-m-2fa { width: 52px; height: 10px; }
+.us-m-last { width: 72px; height: 10px; }
+.us-m-last2 { width: 54px; height: 8px; margin-top: 6px; }
+.us-m-status { width: 36px; height: 16px; border-radius: 5px; }
+.us-m-chev { width: 12px; height: 12px; }
+.role-card .us-m-chip { width: 46px; }
+.rc--mirror { pointer-events: none; }
+.us-m-rcname { width: 48px; height: 12px; }
+.us-m-rcnt { width: 30px; height: 9px; margin-left: auto; }
+.us-m-rcdesc { width: 86%; height: 9px; margin-top: 8px; }
+.us-m-rcava { width: 18px; height: 18px; border-radius: 6px; flex: 0 0 auto; }
+.mx-mirror { padding: 6px 20px 14px; display: flex; flex-direction: column; gap: 2px; }
+.mx-row--mirror { display: grid; grid-template-columns: minmax(0, 1.6fr) 22% 22% 22%; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.us-m-mxlabel { width: 46%; height: 11px; }
+.us-m-mxlabel.group { width: 34%; height: 9px; }
+.us-m-mxcell { width: 18px; height: 18px; border-radius: 6px; margin: 0 auto; }
+.us-loaderr { padding: 44px 20px; }
+.us-loaderr > svg { width: 26px; height: 26px; stroke: var(--text-3); fill: none; stroke-width: 1.6; }
+.ur-row--mirror { pointer-events: none; cursor: default; }
+.us-m-ursum { flex: 1; height: 10px; }
+.us-m-urt { width: 42px; height: 8px; }
 
 
 .us-empty {
@@ -1301,13 +1441,6 @@ onMounted(load);
 .ur-more:hover {
   color: var(--accent);
 }
-.ud-recent-skeleton {
-  height: 96px;
-  border-radius: 10px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--text) 5%, transparent), color-mix(in srgb, var(--text) 9%, transparent), color-mix(in srgb, var(--text) 5%, transparent));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s infinite;
-}
 .ud-empty {
   padding: 14px;
   border: 1px dashed var(--line-2);
@@ -1481,8 +1614,21 @@ onMounted(load);
   .us-last {
     grid-area: last;
   }
-  .us-chev {
+  .us-chev,
+  .us-m-chev {
     grid-area: chev;
+  }
+  .us-row--mirror .us-m-role {
+    grid-area: role;
+  }
+  .us-row--mirror .us-m-2fa,
+  .us-row--mirror .us-m-status {
+    display: none;
+  }
+  .us-row--mirror {
+    grid-template-areas:
+      'ava id role chev'
+      'ava last last last';
   }
   .role-body {
     grid-template-columns: 1fr;

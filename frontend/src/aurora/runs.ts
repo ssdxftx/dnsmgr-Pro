@@ -40,7 +40,7 @@ export const RUN_GROUP: Record<RunGroup, { label: string; tone: string; short: s
   task: { label: '调度任务', tone: '#2be8b0', short: '任务' },
   cert: { label: '证书', tone: '#7cc0ff', short: '证书' },
   cdn: { label: 'CDN', tone: '#f472b6', short: 'CDN' },
-  dns: { label: '解析', tone: '#a78bfa', short: '解析' },
+  dns: { label: '解析记录', tone: '#a78bfa', short: '解析记录' },
   monitor: { label: '监测', tone: '#ffc46b', short: '监测' },
   other: { label: '其它', tone: '#8b94a7', short: '其它' },
 };
@@ -129,6 +129,9 @@ export function statusMeta(s: string) {
 
 export async function fetchRuns(tasks?: TaskVM[]): Promise<RunVM[]> {
   const res = await api<any>('GET', '/jobs', { limit: 200 });
+  if (res && typeof res === 'object' && 'code' in res && Number(res.code) !== 0) {
+    throw new Error(res.msg || '运行记录加载失败');
+  }
   const map = new Map<string, TaskVM>();
   for (const t of tasks || []) map.set(`${t.kind}-${t.id}`, t);
   return rowsOf(res).map((r: any) => adaptRun(r, map));

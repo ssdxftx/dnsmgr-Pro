@@ -1,6 +1,7 @@
 <template>
   <section class="view is-active" data-view="site-rules">
   <div class="sr">
+    <TopProgress :active="loading && loadedOnce" />
     <!-- 风险带 -->
     <div v-if="crit" class="sr-alert" :class="crit.tone">
       <component :is="crit.icon" />
@@ -9,7 +10,7 @@
         <span :title="crit.desc">{{ crit.desc }}</span>
       </div>
       <div class="sr-alert-a">
-        <button class="btn btn-sm" @click="crit.act">{{ crit.actText }}</button>
+        <AButton size="sm" :loading="crit.actText === '重新下发' && applying" :disabled="crit.actText === '重新下发' && applying" @click="crit.act">{{ crit.actText }}</AButton>
       </div>
     </div>
 
@@ -20,51 +21,89 @@
         <p>强制 HTTPS、缓存多久——同一件事以前要在每个厂商控制台各配一遍。首期只做这两类规则，一处定义、逐站点下发到现有 CDN 站点，并告诉你哪个站点没落地。</p>
       </div>
       <div class="page-actions">
-        <button class="btn" @click="openSim"><PlayOutline />模拟请求</button>
-        <button class="btn btn-primary" @click="openCreate"><AddOutline />新建策略</button>
+        <AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新列表</AButton>
+        <AButton :loading="applying" :disabled="applying || firstLoading || !policies.length" @click="applyAll"><CloudUploadOutline />重新下发</AButton>
+        <AButton :disabled="firstLoading" @click="openSim"><PlayOutline />模拟请求</AButton>
+        <AButton variant="primary" :disabled="firstLoading" @click="openCreate"><AddOutline />新建策略</AButton>
       </div>
     </div>
 
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><LayersOutline />策略总数</div>
-        <div class="v tnum">{{ policies.length }}</div>
-        <div class="d">{{ enabledCount }} 条启用 · {{ policies.length - enabledCount }} 条停用</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b sr-m-kpi" /><template v-else>{{ policies.length }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b sr-m-kd" /><template v-else>{{ enabledCount }} 条启用 · {{ policies.length - enabledCount }} 条停用</template></div>
       </div>
       <div class="kpi">
         <div class="l"><CheckmarkCircleOutline />覆盖生效</div>
-        <div class="v tnum">{{ cov.pct }}<small>%</small></div>
-        <div class="d">{{ cov.ok }}/{{ cov.total }} 组合已生效</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b sr-m-kpi" /><template v-else>{{ cov.pct }}<small>%</small></template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b sr-m-kd" /><template v-else>{{ cov.ok }}/{{ cov.total }} 组合已生效</template></div>
       </div>
       <div class="kpi">
         <div class="l"><GitCompareOutline />规则冲突</div>
-        <div class="v tnum" :style="{ color: conflicts.length ? 'var(--danger)' : undefined }">{{ conflicts.length }}</div>
-        <div class="d">{{ conflicts.length ? '两条规则在同一站点互相抵消' : '没有发现互相抵消的规则' }}</div>
+        <div class="v tnum" :style="{ color: !firstLoading && conflicts.length ? 'var(--danger)' : undefined }"><span v-if="firstLoading" class="sk-b sr-m-kpi" /><template v-else>{{ conflicts.length }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b sr-m-kd" /><template v-else>{{ conflicts.length ? '两条规则在同一站点互相抵消' : '没有发现互相抵消的规则' }}</template></div>
       </div>
       <div class="kpi">
         <div class="l"><WarningOutline />下发失败</div>
-        <div class="v tnum" :style="{ color: fails.length ? 'var(--warn)' : undefined }">{{ fails.length }}</div>
-        <div class="d">{{ fails.length ? '厂商拒绝或站点未就绪' : '所有变更都已落地' }}</div>
+        <div class="v tnum" :style="{ color: !firstLoading && fails.length ? 'var(--warn)' : undefined }"><span v-if="firstLoading" class="sk-b sr-m-kpi" /><template v-else>{{ fails.length }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b sr-m-kd" /><template v-else>{{ fails.length ? '厂商拒绝或站点未就绪' : '所有变更都已落地' }}</template></div>
       </div>
     </div>
 
     <div class="sr-bar">
       <div class="seg sr-seg">
-        <button :class="{ on: !group }" @click="group = ''">全部 <em>{{ policies.length }}</em></button>
+        <button :class="{ on: !group }" @click="group = ''">
+          全部 <em><span v-if="firstLoading" class="sk-b sr-m-em" /><template v-else>{{ policies.length }}</template></em>
+        </button>
         <button v-for="g in GROUPS" :key="g.key" :class="{ on: group === g.key }" @click="group = g.key">
-          {{ g.short }} <em>{{ countOf(g.key) }}</em>
+          {{ g.short }} <em><span v-if="firstLoading" class="sk-b sr-m-em" /><template v-else>{{ countOf(g.key) }}</template></em>
         </button>
       </div>
       <div class="sr-search">
         <SearchOutline />
         <input v-model="kw" placeholder="搜策略名或路径" />
-        <button v-if="kw" title="清除" @click="kw = ''"><CloseOutline /></button>
+        <button v-if="kw" class="sr-clear" type="button" title="清除" @click="kw = ''"><CloseOutline /></button>
       </div>
     </div>
 
+    <!-- 首次加载失败：不能掉进「没有匹配的策略」空态 -->
+    <div v-if="loadError && !policies.length" class="card sr-empty sr-loaderr">
+      <WarningOutline />
+      <b>站点策略加载失败</b>
+      <span>请检查网络或后端服务后重试；页面不会把失败显示成「没有策略」。</span>
+      <AButton size="sm" variant="primary" :loading="loading" @click="load(true)">重新加载</AButton>
+    </div>
+
+    <template v-else>
     <!-- 规则列表 -->
-    <div v-if="loading" class="sr-skel">
-      <div v-for="i in 6" :key="i" class="sr-sk" />
+    <div v-if="firstLoading" class="sr-list" aria-busy="true" aria-label="正在加载站点策略">
+      <div v-for="i in 6" :key="i" class="sr-rule sr-m-row">
+        <span class="sr-m-ico sk-b" />
+        <div class="sr-main">
+          <div class="sr-title">
+            <span class="sk-b sr-m-title" />
+            <span class="sk-b sr-m-pri" />
+          </div>
+          <div class="sr-flow">
+            <span class="sk-b sr-m-if" />
+            <span class="sk-b sr-m-cond" />
+            <span class="sr-tail">
+              <span class="sk-b sr-m-arrow" />
+              <span class="sk-b sr-m-then" />
+              <span class="sk-b sr-m-act" />
+            </span>
+          </div>
+        </div>
+        <div class="sr-side">
+          <div class="sr-dots">
+            <span v-for="d in 6" :key="d" class="sr-m-dot sk-b" />
+          </div>
+          <span class="sk-b sr-m-cover" />
+          <span class="sk-b sr-m-hits" />
+        </div>
+        <span class="sr-m-sw sk-b" />
+      </div>
     </div>
 
     <div v-else-if="!filtered.length" class="card sr-empty">
@@ -77,10 +116,14 @@
       <article
         v-for="pol in filtered"
         :key="pol.id"
-        v-row
-            class="sr-rule"
+        class="sr-rule"
+        role="button"
+        tabindex="0"
+        :aria-label="`查看策略 ${pol.name}`"
         :class="[`g-${pol.group}`, { off: !pol.enabled, bad: statusOf(pol).tone === 'danger' }]"
         @click="openDetail(pol)"
+        @keydown.enter="openDetail(pol)"
+        @keydown.space.prevent="openDetail(pol)"
       >
         <div class="sr-idx">
           <component :is="GROUP_ICON[pol.group]" />
@@ -132,7 +175,9 @@
 
         <button
           class="sr-switch"
-          :class="{ on: pol.enabled }"
+          :class="{ on: pol.enabled, 'is-busy': toggleBusy === pol.id }"
+          :disabled="!!toggleBusy || applying"
+          :aria-pressed="pol.enabled"
           :title="pol.enabled ? '停用' : '启用'"
           @click.stop="toggle(pol)"
         >
@@ -141,8 +186,48 @@
       </article>
     </div>
 
-    <!-- 覆盖率矩阵 -->
-    <div v-if="matrix.length" class="card sr-matrix">
+    <!-- 覆盖矩阵：首屏用同表头 / 同网格的镜像骨架，不空等 -->
+    <div v-if="firstLoading" class="card sr-matrix sr-matrix-mirror" aria-busy="true" aria-label="正在加载覆盖矩阵">
+      <div class="card-head">
+        <h3>覆盖矩阵</h3>
+        <span class="sub">正在汇总策略与站点覆盖情况…</span>
+        <div class="right">
+          <span class="sr-lg"><i class="synced" />已生效</span>
+          <span class="sr-lg"><i class="syncing" />下发中</span>
+          <span class="sr-lg"><i class="failed" />失败</span>
+          <span class="sr-lg"><i class="missing" />未覆盖</span>
+        </div>
+      </div>
+      <div class="card-body sr-mx-body">
+        <div class="sr-mx-scroll">
+          <table class="sr-mx">
+            <thead>
+              <tr>
+                <th class="sr-mx-name">策略</th>
+                <th v-for="n in 4" :key="n">
+                  <span class="sk-b sr-m-th" />
+                  <em class="sk-b sr-m-th2" />
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in 5" :key="r">
+                <td class="sr-mx-name"><span class="sk-b sr-m-name" /></td>
+                <td v-for="c in 4" :key="c"><span class="sk-b sr-m-cell" /></td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td class="sr-mx-name"><span class="sk-b sr-m-name" /></td>
+                <td v-for="c in 4" :key="c"><span class="sk-b sr-m-sum" /></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="matrix.length" class="card sr-matrix">
       <div class="card-head">
         <h3>覆盖矩阵</h3>
         <span class="sub">列看站点缺了哪条，行看策略漏了哪个站点</span>
@@ -187,11 +272,13 @@
         </div>
       </div>
     </div>
+    </template>
 
     <!-- 详情抽屉 -->
     <AuroraDrawer
       v-if="detail"
       :show="true"
+      :busy="!!toggleBusy || delBusy"
       :meta="`${GROUP_META[detail.group].label} · 优先级 P${detail.priority}`"
       :title="detail.name"
       :accent="GROUP_META[detail.group].color"
@@ -220,9 +307,9 @@
             </div>
           </div>
 
-          <!-- 影响面 -->
+          <!-- 影响范围 -->
           <div class="sr-block sr-impact" :class="impactTone">
-            <h4>影响面</h4>
+            <h4>影响范围</h4>
             <p>{{ impactText }}</p>
           </div>
 
@@ -280,14 +367,14 @@
               <b>{{ otherName(c) }}</b>
               <span>{{ c.reason }}</span>
             </div>
-            <button class="btn btn-sm" @click="goFix">查看并处理</button>
+            <AButton size="sm" @click="goFix">查看并处理</AButton>
           </div>
 
       <template #foot>
-        <button class="btn btn-danger" @click="askDelete"><TrashOutline />删除</button>
+        <AButton variant="danger" :loading="delBusy" :disabled="delBusy || !!toggleBusy" @click="askDelete"><TrashOutline />删除</AButton>
         <span class="sr-foot-spacer" />
-        <button class="btn" @click="toggle(detail)">{{ detail.enabled ? '停用' : '启用' }}</button>
-        <button class="btn btn-primary" @click="openEdit(detail)"><CreateOutline />编辑</button>
+        <AButton :loading="toggleBusy === detail.id" :disabled="!!toggleBusy || delBusy" @click="toggle(detail)">{{ detail.enabled ? '停用' : '启用' }}</AButton>
+        <AButton variant="primary" :disabled="delBusy || !!toggleBusy" @click="openEdit(detail)"><CreateOutline />编辑</AButton>
       </template>
     </AuroraDrawer>
 
@@ -403,10 +490,8 @@
 
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="saveBusy" @click="showEdit = false">取消</button>
-        <button class="btn btn-primary" :disabled="saveBusy" @click="save">
-          {{ saveBusy ? '保存中' : '保存并下发' }}
-        </button>
+        <AButton :disabled="saveBusy" @click="showEdit = false">取消</AButton>
+        <AButton variant="primary" :loading="saveBusy" :disabled="saveBusy" @click="save">保存并下发</AButton>
       </template>
     </AppModal>
 
@@ -427,8 +512,8 @@
       <p class="sr-deltext sub">如果只是想暂时关掉，用「停用」——配置会保留，随时能开回来。</p>
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="delBusy" @click="deleting = null">取消</button>
-        <button class="btn btn-danger" :disabled="delBusy" @click="doDelete">{{ delBusy ? '删除中' : '确认删除' }}</button>
+        <AButton :disabled="delBusy" @click="deleting = null">取消</AButton>
+        <AButton variant="danger" :loading="delBusy" :disabled="delBusy" @click="doDelete">确认删除</AButton>
       </template>
     </AppModal>
 
@@ -461,12 +546,12 @@
             <span class="sr-proto">GET</span>
             <input v-model="simPath" placeholder="/assets/app.js" @keyup.enter="runSim" />
           </div>
-          <button class="btn btn-primary" @click="runSim"><PlayOutline />模拟</button>
+          <AButton variant="primary" :disabled="!simSite" @click="runSim"><PlayOutline />模拟</AButton>
         </div>
 
         <div class="sr-samples">
           <span>试试：</span>
-          <button v-for="s in SAMPLES" :key="s.path" @click="applySample(s)">{{ s.label }}</button>
+          <button v-for="s in SAMPLES" :key="s.path" type="button" :disabled="!simSite" @click="applySample(s)">{{ s.label }}</button>
         </div>
 
         <div v-if="simDone" class="sr-simout">
@@ -497,11 +582,10 @@
 
       <template #foot>
         <span class="left" />
-        <button class="btn" @click="showSim = false">关闭</button>
+        <AButton @click="showSim = false">关闭</AButton>
       </template>
     </AppModal>
 
-    <div v-if="toastText" class="sr-toast" :class="toastTone">{{ toastText }}</div>
   </div>
   </section>
 </template>
@@ -516,12 +600,14 @@ import {
   CheckmarkCircleOutline,
   ChevronDownOutline,
   CloseOutline,
+  CloudUploadOutline,
   CreateOutline,
   FlashOutline,
   GitCompareOutline,
   LayersOutline,
   LockClosedOutline,
   PlayOutline,
+  RefreshOutline,
   SearchOutline,
   ServerOutline,
   ShieldCheckmarkOutline,
@@ -530,7 +616,10 @@ import {
 } from '@vicons/ionicons5';
 import AppModal from '../components/AppModal.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { api } from '../../api';
+import { toast as appToast } from '../toast';
 import { vSheet } from '../sheet';
 import {
   ACTION_META,
@@ -585,12 +674,18 @@ const GROUPS: { key: PolicyGroup; label: string; short: string }[] = [
 ];
 
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const applying = ref(false);
+const toggleBusy = ref(0);
 const policies = ref<Policy[]>([]);
 const sites = ref<PolicySite[]>([]);
 const failures = ref<Record<string, string>>({});
 const group = ref<'' | PolicyGroup>('');
 const kw = ref('');
 const detail = ref<Policy | null>(null);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
 
 const enabledCount = computed(() => policies.value.filter((p) => p.enabled).length);
 
@@ -752,63 +847,86 @@ const SUPPORTED_ACTION_META = {
 
 /* ---------------- 数据 ---------------- */
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<any>('GET', '/site-rules/overview', undefined, { cache: false });
+    const res = await api<any>('GET', '/site-rules/overview', undefined, { cache: false, force });
+    if (res?.code && res.code !== 0) throw new Error(res.msg || '站点策略加载失败');
     const d = res?.data ?? res;
     policies.value = d?.policies || [];
     sites.value = d?.sites || [];
     failures.value = d?.failures || {};
-  } catch {
-    toast('加载失败，检查后端是否可用', 'danger');
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+      policies.value = [];
+      sites.value = [];
+      failures.value = {};
+    } else {
+      toast('刷新失败，当前显示的是上一次的策略数据', 'danger');
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
   if (detail.value) {
     detail.value = policies.value.find((p) => p.id === detail.value!.id) || null;
   }
 }
 
-onMounted(load);
+onMounted(() => load());
 
-/* ---------------- 提示 ---------------- */
+/* ---------------- 提示（统一走全局 toast） ---------------- */
 
-const toastText = ref('');
-const toastTone = ref('ok');
-let toastTimer: any = null;
 function toast(text: string, tone = 'ok') {
-  toastText.value = text;
-  toastTone.value = tone;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastText.value = ''), 2600);
+  if (tone === 'danger') appToast.error(text);
+  else if (tone === 'warn') appToast.warn(text);
+  else appToast.ok(text);
 }
 
 /* ---------------- 启停 ---------------- */
 
 async function toggle(p: Policy) {
+  if (toggleBusy.value || applying.value) return;
   const next = !p.enabled;
-  p.enabled = next;
+  toggleBusy.value = p.id;
   try {
     const res = await api<any>('POST', '/site-rules/toggle', { id: p.id, enabled: next });
     if (res?.code && res.code !== 0) throw new Error(res.msg || '操作失败');
     toast(res?.msg || (next ? `已启用「${p.name}」` : `已停用「${p.name}」`));
-    setTimeout(load, 600);
-  } catch {
-    p.enabled = !next;
-    toast('操作失败，状态已回滚', 'danger');
+    await load();
+  } catch (e: any) {
+    toast(e?.message || '操作失败，状态未改变', 'danger');
+  } finally {
+    toggleBusy.value = 0;
   }
 }
 
 async function applyAll() {
+  if (applying.value) return;
+  applying.value = true;
   try {
     const res = await api<any>('POST', '/site-rules/apply', {});
     if (res?.code && res.code !== 0) throw new Error(res.msg || '下发失败');
-    await load();
+    await load(true);
     const d = res?.data ?? res;
-    toast(res?.msg || `下发完成：成功 ${d?.synced || 0}，失败 ${d?.failed || 0}，不适用 ${d?.na || 0}`, d?.failed ? 'warn' : 'ok');
+    const synced = Number(d?.synced ?? d?.fixed ?? 0);
+    const failed = Number(d?.failed ?? 0);
+    const na = Number(d?.na ?? 0);
+    if (synced) {
+      toast(`已下发 ${synced} 个站点${failed ? `，失败 ${failed} 个` : ''}${na ? `，不适用 ${na} 个` : ''}`);
+    } else {
+      toast(res?.msg || '没有需要重新下发的站点', 'warn');
+    }
   } catch (e: any) {
     toast(e?.message || '下发失败', 'danger');
+  } finally {
+    applying.value = false;
   }
 }
 
@@ -997,6 +1115,7 @@ function toggleSite(id: string) {
 }
 
 async function save() {
+  if (saveBusy.value) return;
   errors.name = !form.name.trim() ? '给策略起个名字' : undefined;
   if (errors.name) return toast('还有必填项没填', 'warn');
   if (form.scope === 'sites' && !form.siteIds.length) return toast('选「指定站点」时至少勾一个', 'warn');
@@ -1039,7 +1158,7 @@ function askDelete() {
 }
 
 async function doDelete() {
-  if (!deleting.value) return;
+  if (!deleting.value || delBusy.value) return;
   delBusy.value = true;
   try {
     const res = await api<any>('POST', '/site-rules/delete', { id: deleting.value.id });
@@ -1049,8 +1168,8 @@ async function doDelete() {
     detail.value = null;
     await load();
     toast(res?.msg || `已删除「${name}」`);
-  } catch {
-    toast('删除失败', 'danger');
+  } catch (e: any) {
+    toast(e?.message || '删除失败', 'danger');
   } finally {
     delBusy.value = false;
   }
@@ -1581,22 +1700,168 @@ function runSim() {
   background: var(--accent);
 }
 
-/* ---------- 骨架 / 空态 ---------- */
-.sr-skel {
+/* ---------- 首屏镜像骨架（阶段 7） / 空态 ---------- */
+.sr-rule[role='button']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.sr-loaderr {
+  margin-top: 4px;
+}
+.sr-matrix-mirror {
+  pointer-events: none;
+}
+.sr-m-row {
+  cursor: default;
+  pointer-events: none;
+}
+.sr-m-row::before {
+  background: var(--line-2);
+  opacity: 0.55;
+}
+.sr-m-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.sr-m-row .sr-main {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.sr-m-row .sr-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sr-m-title {
+  display: inline-block;
+  width: 42%;
+  height: 13px;
+  border-radius: 5px;
+}
+.sr-m-pri {
+  display: inline-block;
+  width: 26px;
+  height: 13px;
+  border-radius: 4px;
+}
+.sr-m-row .sr-flow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.sr-m-if,
+.sr-m-then {
+  display: inline-block;
+  width: 24px;
+  height: 15px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+.sr-m-cond {
+  display: inline-block;
+  width: 96px;
+  height: 9px;
+  border-radius: 4px;
+}
+.sr-m-row .sr-tail {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  margin-left: auto;
 }
-.sr-sk {
-  height: 74px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: linear-gradient(90deg, var(--surface) 0%, color-mix(in srgb, var(--text) 3%, var(--surface)) 50%, var(--surface) 100%);
-  background-size: 200% 100%;
-  animation: sr-shine 1.4s linear infinite;
+.sr-m-arrow {
+  display: inline-block;
+  width: 12px;
+  height: 8px;
+  border-radius: 3px;
 }
-@keyframes sr-shine {
-  to { background-position: -200% 0; }
+.sr-m-act {
+  display: inline-block;
+  width: 92px;
+  height: 18px;
+  border-radius: 5px;
+}
+.sr-side .sr-m-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.sr-m-cover {
+  display: block;
+  width: 100%;
+  height: 9px;
+  border-radius: 4px;
+  margin-top: 7px;
+}
+.sr-m-hits {
+  display: block;
+  width: 34px;
+  height: 9px;
+  border-radius: 4px;
+  margin: 7px 0 0 auto;
+}
+.sr-m-sw {
+  width: 36px;
+  height: 20px;
+  border-radius: 99px;
+  justify-self: center;
+}
+.sr-m-kpi {
+  display: inline-block;
+  width: 44px;
+  height: 26px;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+.sr-m-kd {
+  display: inline-block;
+  width: 72%;
+  height: 9px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.sr-m-em {
+  display: inline-block;
+  width: 12px;
+  height: 8px;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+.sr-m-th {
+  display: block;
+  width: 44px;
+  height: 8px;
+  border-radius: 4px;
+  margin: 0 auto;
+}
+.sr-m-th2 {
+  display: block;
+  width: 28px;
+  height: 7px;
+  border-radius: 3px;
+  margin: 4px auto 0;
+}
+.sr-m-name {
+  display: inline-block;
+  width: 72%;
+  height: 10px;
+  border-radius: 4px;
+}
+.sr-m-cell {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+.sr-m-sum {
+  display: inline-block;
+  width: 26px;
+  height: 9px;
+  border-radius: 4px;
 }
 .sr-empty {
   display: flex;
@@ -2477,38 +2742,6 @@ function runSim() {
   text-overflow: ellipsis;
 }
 
-/* ---------- toast ---------- */
-.sr-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 9px 16px;
-  border-radius: 99px;
-  font-size: 12px;
-  color: var(--text);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  border: 1px solid var(--line-2);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(12px);
-  animation: sr-rise 0.22s ease-out;
-}
-.sr-toast.danger {
-  border-color: color-mix(in srgb, var(--danger) 34%, transparent);
-  color: var(--danger);
-}
-.sr-toast.warn {
-  border-color: color-mix(in srgb, var(--warn) 34%, transparent);
-  color: var(--warn);
-}
-@keyframes sr-rise {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 8px);
-  }
-}
-
 /* ---------- 响应式 ---------- */
 @media (max-width: 1180px) {
   .sr-rule {
@@ -2666,9 +2899,6 @@ function runSim() {
   .sr-simbar > .btn-primary {
     flex: 1 1 100%;
     order: 4;
-  }
-  .sr-toast {
-    bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }
 

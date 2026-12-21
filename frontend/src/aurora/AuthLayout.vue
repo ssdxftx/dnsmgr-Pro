@@ -26,10 +26,32 @@
     </section>
 
     <section class="auth2-side">
-      <div class="auth2-tools">
-        <button type="button" class="auth2-tool" :class="{ on: locale === 'zh-CN' }" @click="setLocale('zh-CN')">中文</button>
-        <button type="button" class="auth2-tool" :class="{ on: locale === 'en-US' }" @click="setLocale('en-US')">EN</button>
-        <button type="button" class="auth2-tool" :title="mode === 'dark' ? '浅色' : '深色'" @click="toggleTheme">
+      <div class="auth2-tools" role="group" aria-label="语言与主题">
+        <button
+          type="button"
+          class="auth2-tool"
+          :class="{ on: locale === 'zh-CN' }"
+          :aria-pressed="locale === 'zh-CN'"
+          @click="setLocale('zh-CN')"
+        >
+          中文
+        </button>
+        <button
+          type="button"
+          class="auth2-tool"
+          :class="{ on: locale === 'en-US' }"
+          :aria-pressed="locale === 'en-US'"
+          @click="setLocale('en-US')"
+        >
+          EN
+        </button>
+        <button
+          type="button"
+          class="auth2-tool"
+          :title="mode === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
+          :aria-label="mode === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
+          @click="toggleTheme"
+        >
           <SunnyOutline v-if="mode === 'dark'" />
           <MoonOutline v-else />
         </button>
@@ -52,6 +74,7 @@ import { GlobeOutline, MoonOutline, SunnyOutline } from '@vicons/ionicons5';
 import { useI18n } from 'vue-i18n';
 import { useLocale } from '../composables/useLocale';
 import { mountAuroraCss, releaseAuroraCss } from './inject';
+import { applyMode, readMode, type ThemeMode } from '../theme-mode';
 import AuthAnnouncement from './AuthAnnouncement.vue';
 import ToastHost from './components/ToastHost.vue';
 
@@ -69,11 +92,12 @@ const platforms = computed(() => String(t('auth.platforms') || '').split(',').fi
 // 只摆一行：入口页不需要展示全部 32 家，摆满了像广告
 const shownPlatforms = computed(() => platforms.value.slice(0, 7));
 
-const THEME_KEY = 'dnsmgr_aurora_theme';
-const mode = ref<'dark' | 'light'>((localStorage.getItem(THEME_KEY) as 'dark' | 'light') || 'dark');
+/* 主题与壳层共用同一份来源：applyMode 同时写 <html data-theme> 与本地存储 */
+const mode = ref<ThemeMode>(readMode());
 function toggleTheme() {
-  mode.value = mode.value === 'dark' ? 'light' : 'dark';
-  localStorage.setItem(THEME_KEY, mode.value);
+  const next: ThemeMode = mode.value === 'dark' ? 'light' : 'dark';
+  mode.value = next;
+  applyMode(next);
 }
 
 /* 三个数字：从 0 数上去。尊重「减少动效」的系统设置 */

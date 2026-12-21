@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="deploy-accounts">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Providers / Deploy Credentials</div>
@@ -10,11 +11,12 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="verifyingAll" @click="verifyAll">
-          <ShieldCheckmarkOutline />
-          {{ verifyingAll ? `验证中 ${verifyDone}/${accounts.length}` : '验证全部' }}
-        </button>
-        <button class="btn btn-primary" @click="openCreate"><AddOutline />新建账户</button>
+        <span v-if="verifyingAll" class="da-verify-live" role="status" aria-live="polite">验证中 {{ verifyDone }}/{{ accounts.length }}</span>
+        <AButton :loading="loading" @click="load"><RefreshOutline />刷新列表</AButton>
+        <AButton :loading="verifyingAll" :disabled="verifyingAll || firstLoading" @click="verifyAll">
+          <ShieldCheckmarkOutline />验证全部
+        </AButton>
+        <AButton variant="primary" :disabled="verifyingAll" @click="openCreate"><AddOutline />新建账户</AButton>
       </div>
     </div>
 
@@ -33,33 +35,38 @@
 
     <div class="kpi-row">
       <div class="kpi accent">
-        <div class="l"><KeyOutline />账户</div>
-        <div class="v tnum">{{ accounts.length }}<small> 套</small></div>
-        <div class="d">{{ enabledCount }} 套启用<span class="wide-only"> · {{ typeCount }} 类凭据</span></div>
+        <div class="l"><KeyOutline />部署账户</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b da-m-kpi" /><template v-else>{{ accounts.length }}<small> 套</small></template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b da-m-kd" /><template v-else>{{ enabledCount }} 套启用<span class="wide-only"> · {{ typeCount }} 类凭据</span></template></div>
       </div>
       <div class="kpi" :class="{ 'kpi-danger': (health.expired || 0) + (health.invalid || 0) > 0 }">
         <div class="l"><ShieldCheckmarkOutline />凭据可用</div>
-        <div class="v tnum">{{ healthyCount }}<small> / {{ accounts.length }}</small></div>
-        <div class="d">{{ health.ok || 0 }} 正常 · {{ health.expiring || 0 }} 快到期 · {{ (health.expired || 0) + (health.invalid || 0) }} 异常</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b da-m-kpi" /><template v-else>{{ healthyCount }}<small> / {{ accounts.length }}</small></template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b da-m-kd" /><template v-else>{{ health.ok || 0 }} 正常 · {{ health.expiring || 0 }} 快到期 · {{ (health.expired || 0) + (health.invalid || 0) }} 异常</template></div>
       </div>
       <div class="kpi">
         <div class="l"><CloudUploadOutline />覆盖部署</div>
-        <div class="v tnum">{{ taskCovered }}<small> 个任务</small></div>
-        <div class="d">影响 {{ certsCovered }} 张证书的推送</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b da-m-kpi" /><template v-else>{{ taskCovered }}<small> 个任务</small></template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b da-m-kd" /><template v-else>影响 {{ certsCovered }} 张证书的推送</template></div>
       </div>
       <div class="kpi">
         <div class="l"><TimeOutline />最近验证</div>
-        <div class="v tnum da-sm">{{ lastVerified }}</div>
-        <div class="d">{{ unverifiedCount ? `${unverifiedCount} 套还没验证过` : '全部账户都验证过' }}</div>
+        <div class="v tnum da-sm"><span v-if="firstLoading" class="sk-b da-m-kpi" /><template v-else>{{ lastVerified }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b da-m-kd" /><template v-else>{{ unverifiedCount ? `${unverifiedCount} 套还没验证过` : '全部账户都验证过' }}</template></div>
       </div>
     </div>
 
     <div class="da-bar">
-      <div class="seg da-seg">
-        <button :class="{ on: typeFilter === 'all' }" @click="typeFilter = 'all'">全部 {{ accounts.length }}</button>
-        <button v-for="t in TYPES" :key="t" :class="{ on: typeFilter === t }" @click="typeFilter = t">
-          {{ TYPE_META[t].short }} {{ typeCounts[t] || 0 }}
-        </button>
+      <div class="seg da-seg" :aria-busy="firstLoading ? 'true' : undefined">
+        <template v-if="firstLoading">
+          <span v-for="n in 5" :key="n" class="sk-b da-m-pill" />
+        </template>
+        <template v-else>
+          <button :class="{ on: typeFilter === 'all' }" @click="typeFilter = 'all'">全部 {{ accounts.length }}</button>
+          <button v-for="t in TYPES" :key="t" :class="{ on: typeFilter === t }" @click="typeFilter = t">
+            {{ TYPE_META[t].short }} {{ typeCounts[t] || 0 }}
+          </button>
+        </template>
       </div>
       <div class="da-search">
         <SearchOutline />
@@ -67,25 +74,66 @@
       </div>
     </div>
 
-    <div v-if="loading" class="da-skel">
-      <div v-for="i in 4" :key="i" class="da-skel-card" />
+    <div v-if="firstLoading" class="da-grid da-mirror" aria-busy="true" aria-label="正在加载部署账户">
+      <article v-for="i in 4" :key="i" class="da-card da-m-card">
+        <header>
+          <span class="da-ico sk-b da-m-ico" />
+          <div class="da-id">
+            <b><span class="sk-b da-m-name" /></b>
+            <span class="sk-b da-m-target" />
+          </div>
+          <span class="sk-b da-m-chip" />
+        </header>
+        <div class="da-cred">
+          <span class="sk-b da-m-k" />
+          <span class="sk-b da-m-v" />
+        </div>
+        <div class="da-exp">
+          <div class="da-exp-top">
+            <span class="sk-b da-m-exp" />
+            <span class="sk-b da-m-date" />
+          </div>
+          <div class="da-bar-bg"><span class="sk-b da-m-bar" style="width: 42%" /></div>
+        </div>
+        <footer>
+          <span class="sk-b da-m-use" />
+          <span class="sk-b da-m-ago" />
+        </footer>
+        <div class="da-ops">
+          <span class="sk-b da-m-btn" />
+          <span class="sk-b da-m-btn" />
+          <span class="sk-b da-m-ic" />
+        </div>
+      </article>
     </div>
 
-    <div v-else-if="!filtered.length" class="card da-empty">
+    <div v-else-if="loadError && !loadedOnce" class="card da-empty da-loaderr">
+      <AlertCircleOutline />
+      <b>部署账户加载失败</b>
+      <span>请检查后端服务后重试；其它页面不受影响。</span>
+      <AButton variant="primary" :loading="loading" @click="load">重新加载</AButton>
+    </div>
+
+    <div v-else-if="!filtered.length" class="card da-empty da-loaderr">
       <KeyOutline />
       <b>{{ accounts.length ? '没有匹配的账户' : '还没有部署账户' }}</b>
       <span>{{ accounts.length ? '换个关键词，或切到「全部」' : '先把宝塔面板或云厂商密钥加进来，部署任务才有地方推证书' }}</span>
-      <button v-if="!accounts.length" class="btn btn-primary btn-sm" @click="openCreate">新建账户</button>
+      <AButton v-if="!accounts.length" variant="primary" @click="openCreate">新建账户</AButton>
     </div>
 
     <div v-else class="da-grid">
       <article
         v-for="a in filtered"
         :key="a.id"
+        role="button"
+        tabindex="0"
         v-row
-            class="da-card"
+        class="da-card"
         :class="healthOf(a)"
+        :aria-label="`查看 ${a.name} 的部署账户详情`"
         @click="openDetail(a)"
+        @keydown.enter="openDetail(a)"
+        @keydown.space.prevent="openDetail(a)"
       >
         <header>
           <span class="da-ico" :class="tm(a.type).tone">
@@ -117,17 +165,50 @@
           <span class="da-verify">{{ agoText(a.verifiedAt) }}</span>
         </footer>
 
-        <div class="da-ops" @click.stop>
-          <button class="btn btn-sm" :disabled="busyId === a.id" @click="testOne(a)">
-            <PlayOutline />{{ busyId === a.id ? '验证中' : '测试连接' }}
+        <div class="da-ops">
+          <AButton size="sm" :loading="busyId === a.id" :disabled="busyId === a.id || verifyingAll" @click.stop="testOne(a)">
+            <PlayOutline />测试连接
+          </AButton>
+          <AButton size="sm" :disabled="verifyingAll" @click.stop="openRotate(a)">
+            <SwapHorizontalOutline />轮换
+          </AButton>
+          <button class="icon-btn" type="button" title="编辑" aria-label="编辑账户" :disabled="verifyingAll" @click.stop="openEdit(a)">
+            <CreateOutline />
           </button>
-          <button class="btn btn-sm" @click="openRotate(a)"><SwapHorizontalOutline />轮换</button>
-          <button class="icon-btn" title="编辑" @click="openEdit(a)"><CreateOutline /></button>
         </div>
       </article>
     </div>
 
-    <div class="da-lower">
+    <div v-if="firstLoading" class="da-lower da-m-lower" aria-hidden="true">
+      <div class="card">
+        <div class="card-head">
+          <span class="sk-b da-m-lh" />
+          <span class="sk-b da-m-ls" />
+        </div>
+        <div class="da-todo">
+          <div v-for="n in 3" :key="n" class="da-m-todo">
+            <span class="sk-b da-m-lt" />
+            <span class="sk-b da-m-ld" />
+            <span class="sk-b da-m-lr" />
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <span class="sk-b da-m-lh" />
+          <span class="sk-b da-m-ls" />
+        </div>
+        <div class="da-logs">
+          <div v-for="n in 4" :key="n" class="da-m-log">
+            <span class="sk-b da-m-lt" />
+            <span class="sk-b da-m-ld" />
+            <span class="sk-b da-m-lr" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="!loadError || loadedOnce" class="da-lower">
       <div class="card">
         <div class="card-head">
           <h3>需要处理</h3>
@@ -173,7 +254,7 @@
       </div>
     </div>
 
-    <!-- 详情抽屉：凭据本身、验证四步、影响面、轮换历史 -->
+    <!-- 详情抽屉：凭据本身、验证四步、影响范围、轮换历史 -->
     <AuroraDrawer
       v-if="detail"
       :show="true"
@@ -219,9 +300,9 @@
           <div class="da-sec">
             <h4>
               最近一次验证
-              <button class="btn btn-sm da-sec-act" :disabled="busyId === detail.id" @click="testOne(detail)">
-                <PlayOutline />{{ busyId === detail.id ? '验证中' : '重新验证' }}
-              </button>
+              <AButton size="sm" class="da-sec-act" :loading="busyId === detail.id" :disabled="busyId === detail.id || verifyingAll" @click="testOne(detail)">
+                <PlayOutline />重新验证
+              </AButton>
             </h4>
             <div v-if="detail.steps?.length" class="da-steps">
               <div v-for="(s, i) in detail.steps" :key="i" class="da-step" :class="{ bad: !s.ok }">
@@ -267,14 +348,16 @@
               停用后引用它的任务不再执行；有任务在用时不允许删除，先把任务改绑到别的账户。
             </p>
             <div class="da-danger-ops">
-              <button class="btn btn-sm" @click="toggleStatus(detail)">{{ detail.status ? '停用账户' : '重新启用' }}</button>
-              <button class="btn btn-sm btn-danger" :disabled="detail.tasks.length > 0" @click="askDelete(detail)">删除</button>
+              <AButton size="sm" :loading="statusBusy === detail.id" :disabled="!!statusBusy || busyId === detail.id" @click="toggleStatus(detail)">
+                {{ detail.status ? '停用账户' : '重新启用' }}
+              </AButton>
+              <AButton size="sm" variant="danger" :disabled="detail.tasks.length > 0 || !!statusBusy" @click="askDelete(detail)">删除</AButton>
             </div>
           </div>
       <template #foot>
-        <button class="btn" @click="detail = null">关闭</button>
-        <button class="btn" @click="openRotate(detail)"><SwapHorizontalOutline />轮换</button>
-        <button class="btn btn-primary" @click="openEdit(detail)"><CreateOutline />编辑</button>
+        <AButton :disabled="!!statusBusy || !!busyId" @click="detail = null">关闭</AButton>
+        <AButton :disabled="!!statusBusy || busyId === detail.id" @click="openRotate(detail)"><SwapHorizontalOutline />轮换</AButton>
+        <AButton variant="primary" :disabled="!!statusBusy || busyId === detail.id" @click="openEdit(detail)"><CreateOutline />编辑</AButton>
       </template>
     </AuroraDrawer>
 
@@ -327,10 +410,8 @@
 
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="saveBusy" @click="showEdit = false">取消</button>
-        <button class="btn btn-primary" :disabled="saveBusy" @click="saveAccount">
-          {{ saveBusy ? '保存中…' : editing ? '保存' : '保存并验证' }}
-        </button>
+        <AButton :disabled="saveBusy" @click="showEdit = false">取消</AButton>
+        <AButton variant="primary" :loading="saveBusy" :disabled="saveBusy" @click="saveAccount">{{ editing ? '保存' : '保存并验证' }}</AButton>
       </template>
     </AppModal>
 
@@ -369,13 +450,9 @@
 
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="rotateBusy" @click="showRotate = false">取消</button>
-        <button class="btn" :disabled="rotateBusy || !rotateFilled" @click="testRotate">
-          {{ rotateTesting ? '验证中…' : '只验证' }}
-        </button>
-        <button class="btn btn-primary" :disabled="rotateBusy || !rotateTested" @click="doRotate">
-          {{ rotateBusy ? '切换中…' : '验证并切换' }}
-        </button>
+        <AButton :disabled="rotateAnyBusy" @click="showRotate = false">取消</AButton>
+        <AButton :loading="rotateTesting" :disabled="rotateAnyBusy || !rotateFilled" @click="testRotate">只验证</AButton>
+        <AButton variant="primary" :loading="rotateBusy" :disabled="rotateAnyBusy || !rotateTested" @click="doRotate">验证并切换</AButton>
       </template>
     </AppModal>
 
@@ -396,19 +473,15 @@
       </p>
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="deleteBusy" @click="deleting = null">取消</button>
-        <button class="btn btn-danger" :disabled="deleteBusy" @click="doDelete">{{ deleteBusy ? '删除中…' : '确认删除' }}</button>
+        <AButton :disabled="deleteBusy" @click="deleting = null">取消</AButton>
+        <AButton variant="danger" :loading="deleteBusy" :disabled="deleteBusy" @click="doDelete">确认删除</AButton>
       </template>
     </AppModal>
-
-    <transition name="da-fade">
-      <div v-if="toastText" class="da-toast">{{ toastText }}</div>
-    </transition>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   AddOutline,
@@ -422,6 +495,7 @@ import {
   KeyOutline,
   LinkOutline,
   PlayOutline,
+  RefreshOutline,
   SearchOutline,
   ShieldCheckmarkOutline,
   SwapHorizontalOutline,
@@ -429,6 +503,9 @@ import {
   TrashOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import { toast } from '../toast';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
 import AppModal from '../components/AppModal.vue';
 import SchemaForm from '../components/SchemaForm.vue';
@@ -467,32 +544,39 @@ const logs = ref<any[]>([]);
 const certsCovered = ref(0);
 const taskCovered = ref(0);
 const loading = ref(true);
+/** 首次加载失败给错误态；已有列表时刷新保留旧内容 */
+const loadedOnce = ref(false);
+const loadError = ref(false);
+let inflight = false;
+const firstLoading = computed(() => loading.value && !loadedOnce.value);
 const typeFilter = ref<'all' | CredType>('all');
 const kw = ref('');
 const busyId = ref(0);
+const statusBusy = ref(0);
 const verifyingAll = ref(false);
 const verifyDone = ref(0);
-const toastText = ref('');
-let toastTimer = 0;
 
-function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2600);
-}
-
-function load() {
+async function load() {
+  if (inflight) return;
+  inflight = true;
   loading.value = true;
-  return api('GET', '/deploy-accounts/overview', undefined, { cache: false })
-    .then((res) => {
-      const d = res?.data ?? res;
-      accounts.value = d?.accounts || [];
-      logs.value = d?.logs || [];
-      certsCovered.value = d?.certsCovered || 0;
-      taskCovered.value = d?.coverage?.tasks || 0;
-    })
-    .catch(() => toast('加载失败，请刷新重试'))
-    .finally(() => (loading.value = false));
+  try {
+    const res = await api<any>('GET', '/deploy-accounts/overview', undefined, { cache: false });
+    if (res?.code !== 0) throw new Error(res?.msg || '部署账户加载失败');
+    const d = res?.data ?? res;
+    accounts.value = d?.accounts || [];
+    logs.value = d?.logs || [];
+    certsCovered.value = d?.certsCovered || 0;
+    taskCovered.value = d?.coverage?.tasks || 0;
+    loadError.value = false;
+    loadedOnce.value = true;
+  } catch {
+    loadError.value = true;
+    if (loadedOnce.value) toast.error('刷新失败，当前显示的是上一次的部署账户');
+  } finally {
+    loading.value = false;
+    inflight = false;
+  }
 }
 
 const enabledCount = computed(() => accounts.value.filter((a) => Number(a.status) === 1).length);
@@ -636,47 +720,62 @@ function taskTone(state: string) {
 }
 
 async function testOne(a: DeployAccount) {
-  if (busyId.value) return;
+  if (busyId.value || verifyingAll.value) return;
   busyId.value = a.id;
-  const res = await api('POST', `/deploy-accounts/${a.id}/test`, {}, { cache: false });
-  busyId.value = 0;
-  if (res?.code !== 0) return toast(res?.msg || '验证请求失败');
-  const d = res?.data ?? res;
-  a.verifiedAt = d?.verifiedAt || a.verifiedAt;
-  a.verifyOk = !!d?.ok;
-  a.steps = d?.steps || a.steps;
-  logs.value.unshift({
-    at: d?.verifiedAt || '',
-    title: a.name,
-    detail: d?.ok ? `验证通过 · ${d?.steps?.length || 2} 步全部通过` : `验证失败 · ${res?.msg || '认证被拒'}`,
-    tone: d?.ok ? 'ok' : 'danger',
-  });
-  toast(res?.msg || (d?.ok ? '连接正常' : '验证失败'));
+  try {
+    const res = await api<any>('POST', `/deploy-accounts/${a.id}/test`, {}, { cache: false });
+    if (res?.code !== 0) {
+      toast.error(res?.msg || '验证请求失败');
+      return;
+    }
+    const d = res?.data ?? res;
+    a.verifiedAt = d?.verifiedAt || a.verifiedAt;
+    a.verifyOk = !!d?.ok;
+    a.steps = d?.steps || a.steps;
+    logs.value.unshift({
+      at: d?.verifiedAt || '',
+      title: a.name,
+      detail: d?.ok ? `验证通过 · ${d?.steps?.length || 2} 步全部通过` : `验证失败 · ${res?.msg || '认证被拒'}`,
+      tone: d?.ok ? 'ok' : 'danger',
+    });
+    if (d?.ok) toast.ok(res?.msg || '连接正常');
+    else toast.warn(res?.msg || '验证失败');
+  } catch {
+    toast.error('验证请求没有完成，请检查网络后重试');
+  } finally {
+    busyId.value = 0;
+  }
 }
 
 async function verifyAll() {
   if (verifyingAll.value) return;
   verifyingAll.value = true;
   verifyDone.value = 0;
-  for (const a of accounts.value) {
-    if (Number(a.status) !== 1) {
-      verifyDone.value += 1;
-      continue;
-    }
-    await api('POST', `/deploy-accounts/${a.id}/test`, {}, { cache: false }).then((res) => {
-      const d = res?.data ?? res;
-      if (res?.code === 0) {
-        a.verifiedAt = d?.verifiedAt || a.verifiedAt;
-        a.verifyOk = !!d?.ok;
-        a.steps = d?.steps || a.steps;
+  try {
+    for (const a of accounts.value) {
+      if (Number(a.status) !== 1) {
+        verifyDone.value += 1;
+        continue;
       }
-    });
-    verifyDone.value += 1;
-    await new Promise((r) => window.setTimeout(r, 160));
+      try {
+        const res = await api<any>('POST', `/deploy-accounts/${a.id}/test`, {}, { cache: false });
+        const d = res?.data ?? res;
+        if (res?.code === 0) {
+          a.verifiedAt = d?.verifiedAt || a.verifiedAt;
+          a.verifyOk = !!d?.ok;
+          a.steps = d?.steps || a.steps;
+        }
+      } catch {
+        /* 单套连接失败不阻断整批，继续下一套 */
+      }
+      verifyDone.value += 1;
+      await new Promise((r) => window.setTimeout(r, 160));
+    }
+    await load();
+    toast.ok(`${verifyDone.value} 套凭据验证完成`);
+  } finally {
+    verifyingAll.value = false;
   }
-  verifyingAll.value = false;
-  await load();
-  toast(`${verifyDone.value} 套凭据验证完成`);
 }
 
 /* ---------------- 新建 / 编辑 ---------------- */
@@ -747,31 +846,40 @@ function validate() {
 }
 
 async function saveAccount() {
-  if (!validate()) return toast('还有必填项没填');
+  if (saveBusy.value) return;
+  if (!validate()) return toast.warn('还有必填项没填');
   saveBusy.value = true;
-  const config: Record<string, string> = {};
-  fields.value.forEach((f) => {
-    if (f.key === 'expireAt') return;
-    if (f.when && !f.when(form)) return;
-    config[f.key] = String(form[f.key] ?? '');
-  });
-  const payload = {
-    id: editing.value?.id || 0,
-    type: form.type,
-    name: form.name,
-    remark: form.remark,
-    expireAt: form.expireAt,
-    config,
-  };
-  const res = await api('POST', '/deploy-accounts/save', payload, { cache: false });
-  saveBusy.value = false;
-  if (res?.code !== 0) return toast(res?.msg || '保存失败');
-  const isNew = !editing.value;
-  showEdit.value = false;
-  editing.value = null;
-  detail.value = null;
-  await load();
-  toast(res?.msg || (isNew ? '已创建' : '已保存'));
+  try {
+    const config: Record<string, string> = {};
+    fields.value.forEach((f) => {
+      if (f.key === 'expireAt') return;
+      if (f.when && !f.when(form)) return;
+      config[f.key] = String(form[f.key] ?? '');
+    });
+    const payload = {
+      id: editing.value?.id || 0,
+      type: form.type,
+      name: form.name,
+      remark: form.remark,
+      expireAt: form.expireAt,
+      config,
+    };
+    const res = await api<any>('POST', '/deploy-accounts/save', payload, { cache: false });
+    if (res?.code !== 0) {
+      toast.error(res?.msg || '保存失败');
+      return;
+    }
+    const isNew = !editing.value;
+    showEdit.value = false;
+    editing.value = null;
+    detail.value = null;
+    await load();
+    toast.ok(res?.msg || (isNew ? '已创建' : '已保存'));
+  } catch {
+    toast.error('保存请求没有完成，请重试');
+  } finally {
+    saveBusy.value = false;
+  }
 }
 
 /* ---------------- 轮换 ---------------- */
@@ -783,6 +891,7 @@ const rotateResult = ref<{ ok: boolean; steps: any[] } | null>(null);
 const rotateTested = ref(false);
 const rotateTesting = ref(false);
 const rotateBusy = ref(false);
+const rotateAnyBusy = computed(() => rotateTesting.value || rotateBusy.value);
 
 const rotateSchema = computed(() =>
   rotating.value ? rotateFields(rotating.value.type, rotating.value.config.auth) : [],
@@ -811,7 +920,7 @@ function openRotate(a: DeployAccount) {
 }
 
 async function testRotate() {
-  if (!rotating.value) return;
+  if (!rotating.value || rotateAnyBusy.value) return;
   const key = rotateSecretKey.value;
   if (!String(rotateForm[key] || '').trim()) {
     rotateErrors.value = { [key]: '先填新凭据' };
@@ -819,36 +928,54 @@ async function testRotate() {
   }
   rotateErrors.value = {};
   rotateTesting.value = true;
-  const res = await api(
-    'POST',
-    `/deploy-accounts/${rotating.value.id}/test-new`,
-    { config: { ...rotateForm }, expireAt: rotateForm.expireAt },
-    { cache: false },
-  );
-  rotateTesting.value = false;
-  if (res?.code !== 0) return toast(res?.msg || '验证失败');
-  const d = res?.data ?? res;
-  rotateResult.value = { ok: !!d?.ok, steps: d?.steps || [] };
-  rotateTested.value = !!d?.ok;
-  toast(d?.ok ? '新凭据可用，可以切换' : '新凭据验证未通过，先别切换');
+  rotateResult.value = null;
+  try {
+    const res = await api<any>(
+      'POST',
+      `/deploy-accounts/${rotating.value.id}/test-new`,
+      { config: { ...rotateForm }, expireAt: rotateForm.expireAt },
+      { cache: false },
+    );
+    if (res?.code !== 0) {
+      toast.error(res?.msg || '验证失败');
+      return;
+    }
+    const d = res?.data ?? res;
+    rotateResult.value = { ok: !!d?.ok, steps: d?.steps || [] };
+    rotateTested.value = !!d?.ok;
+    if (d?.ok) toast.ok('新凭据可用，可以切换');
+    else toast.warn('新凭据验证未通过，先别切换');
+  } catch {
+    toast.error('验证请求没有完成，请重试');
+  } finally {
+    rotateTesting.value = false;
+  }
 }
 
 async function doRotate() {
-  if (!rotating.value || !rotateTested.value) return;
+  if (!rotating.value || !rotateTested.value || rotateAnyBusy.value) return;
   rotateBusy.value = true;
-  const res = await api(
-    'POST',
-    `/deploy-accounts/${rotating.value.id}/rotate`,
-    { config: { ...rotateForm }, expireAt: rotateForm.expireAt },
-    { cache: false },
-  );
-  rotateBusy.value = false;
-  if (res?.code !== 0) return toast(res?.msg || '轮换失败');
-  showRotate.value = false;
-  detail.value = null;
-  rotating.value = null;
-  await load();
-  toast(res?.msg || '已轮换');
+  try {
+    const res = await api<any>(
+      'POST',
+      `/deploy-accounts/${rotating.value.id}/rotate`,
+      { config: { ...rotateForm }, expireAt: rotateForm.expireAt },
+      { cache: false },
+    );
+    if (res?.code !== 0) {
+      toast.error(res?.msg || '轮换失败');
+      return;
+    }
+    showRotate.value = false;
+    detail.value = null;
+    rotating.value = null;
+    await load();
+    toast.ok(res?.msg || '已轮换');
+  } catch {
+    toast.error('轮换请求没有完成，请重试');
+  } finally {
+    rotateBusy.value = false;
+  }
 }
 
 /* ---------------- 停用 / 删除 ---------------- */
@@ -856,11 +983,22 @@ const deleting = ref<DeployAccount | null>(null);
 const deleteBusy = ref(false);
 
 async function toggleStatus(a: DeployAccount) {
-  const res = await api('POST', `/deploy-accounts/${a.id}/toggle`, {}, { cache: false });
-  if (res?.code !== 0) return toast(res?.msg || '操作失败');
-  a.status = Number(res?.data?.status ?? (a.status ? 0 : 1));
-  await load();
-  toast(res?.msg || (a.status ? '已启用' : '已停用'));
+  if (statusBusy.value) return;
+  statusBusy.value = a.id;
+  try {
+    const res = await api<any>('POST', `/deploy-accounts/${a.id}/toggle`, {}, { cache: false });
+    if (res?.code !== 0) {
+      toast.error(res?.msg || '操作失败');
+      return;
+    }
+    a.status = Number(res?.data?.status ?? (a.status ? 0 : 1));
+    toast.ok(res?.msg || (a.status ? '已启用' : '已停用'));
+    await load();
+  } catch {
+    toast.error('操作请求没有完成，请重试');
+  } finally {
+    statusBusy.value = 0;
+  }
 }
 
 function askDelete(a: DeployAccount) {
@@ -868,18 +1006,24 @@ function askDelete(a: DeployAccount) {
 }
 
 async function doDelete() {
-  if (!deleting.value) return;
+  if (!deleting.value || deleteBusy.value) return;
   deleteBusy.value = true;
-  const res = await api('POST', `/deploy-accounts/${deleting.value.id}/delete`, {}, { cache: false });
-  deleteBusy.value = false;
-  if (res?.code !== 0) {
+  try {
+    const res = await api<any>('POST', `/deploy-accounts/${deleting.value.id}/delete`, {}, { cache: false });
+    if (res?.code !== 0) {
+      deleting.value = null;
+      toast.error(res?.msg || '删除失败');
+      return;
+    }
     deleting.value = null;
-    return toast(res?.msg || '删除失败');
+    detail.value = null;
+    await load();
+    toast.ok('已删除');
+  } catch {
+    toast.error('删除请求没有完成，请重试');
+  } finally {
+    deleteBusy.value = false;
   }
-  deleting.value = null;
-  detail.value = null;
-  await load();
-  toast('已删除');
 }
 
 /* ---------------- 详情 ---------------- */
@@ -896,9 +1040,6 @@ function goTask(_t?: { id: number }) {
 }
 
 onMounted(load);
-onBeforeUnmount(() => {
-  window.clearTimeout(toastTimer);
-});
 </script>
 
 <style scoped>
@@ -1269,24 +1410,152 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 
-/* ---------- 骨架 / 空态 ---------- */
-.da-skel {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+/* ---------- 镜像骨架（与真实卡片同结构） ---------- */
+.da-mirror,
+.da-m-lower {
+  pointer-events: none;
 }
-.da-skel-card {
-  height: 190px;
-  border-radius: 16px;
-  border: 1px solid var(--line);
-  background: linear-gradient(100deg, var(--surface), var(--surface-2), var(--surface));
-  background-size: 200% 100%;
-  animation: da-shine 1.4s linear infinite;
+.da-seg .da-m-pill {
+  display: inline-block;
+  width: 56px;
+  height: 24px;
+  border-radius: 7px;
 }
-@keyframes da-shine {
-  to {
-    background-position: -200% 0;
-  }
+.da-seg .da-m-pill + .da-m-pill {
+  margin-left: 4px;
+}
+.da-m-card {
+  cursor: default;
+}
+.da-m-card:hover {
+  transform: none;
+  border-color: var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.da-m-card:hover::before {
+  opacity: 0;
+}
+.da-m-card .da-ops .sk-b {
+  flex: 1;
+  height: 28px;
+  border-radius: 8px;
+}
+.da-m-card .da-ops .da-m-ic {
+  flex: 0 0 auto;
+  width: 28px;
+}
+.da-m-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex: 0 0 auto;
+}
+.da-m-name {
+  display: block;
+  width: 62%;
+  height: 13px;
+  border-radius: 5px;
+}
+.da-m-target {
+  display: block;
+  width: 82%;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 4px;
+}
+.da-m-chip {
+  width: 58px;
+  height: 20px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+}
+.da-m-k {
+  width: 34px;
+  height: 9px;
+  border-radius: 4px;
+}
+.da-m-v {
+  width: 64px;
+  height: 9px;
+  border-radius: 4px;
+}
+.da-m-exp {
+  width: 56%;
+  height: 10px;
+  border-radius: 4px;
+}
+.da-m-date {
+  width: 64px;
+  height: 9px;
+  border-radius: 4px;
+  margin-left: auto;
+}
+.da-m-card .da-bar-bg {
+  overflow: hidden;
+}
+.da-m-bar {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+}
+.da-m-use {
+  width: 86px;
+  height: 10px;
+  border-radius: 4px;
+}
+.da-m-ago {
+  width: 64px;
+  height: 9px;
+  border-radius: 4px;
+  margin-left: auto;
+}
+.da-m-lh {
+  width: 76px;
+  height: 12px;
+  border-radius: 4px;
+}
+.da-m-ls {
+  width: 40px;
+  height: 9px;
+  border-radius: 4px;
+  margin-left: 6px;
+}
+.da-m-todo,
+.da-m-log {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 0;
+}
+.da-m-todo .da-m-lt,
+.da-m-log .da-m-lt {
+  width: 46%;
+  height: 10px;
+  border-radius: 4px;
+}
+.da-m-todo .da-m-ld,
+.da-m-log .da-m-ld {
+  width: 26%;
+  height: 9px;
+  border-radius: 4px;
+}
+.da-m-todo .da-m-lr,
+.da-m-log .da-m-lr {
+  width: 40px;
+  height: 9px;
+  border-radius: 4px;
+  margin-left: auto;
+}
+.da-loaderr .btn {
+  margin-top: 4px;
+}
+.da-verify-live {
+  align-self: center;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
 }
 .da-empty {
   display: flex;
@@ -1925,32 +2194,6 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
-.da-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 8px 14px;
-  border-radius: 9px;
-  background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  box-shadow: var(--shadow-md);
-  font-size: 12px;
-  color: var(--text);
-  max-width: min(420px, calc(100vw - 32px));
-  text-align: center;
-}
-.da-fade-enter-active,
-.da-fade-leave-active {
-  transition: opacity var(--dur-2), transform var(--dur-2) var(--ease);
-}
-.da-fade-enter-from,
-.da-fade-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 8px);
-}
-
 @media (max-width: 1240px) {
   .da-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1970,12 +2213,7 @@ onBeforeUnmount(() => {
   }
 }
 @media (max-width: 720px) {
-  /* 底部有 tabbar，toast 得往上让一截，否则永远压在导航上 */
-  .da-toast {
-    bottom: calc(76px + env(safe-area-inset-bottom));
-  }
-  .da-grid,
-  .da-skel {
+  .da-grid {
     grid-template-columns: 1fr;
   }
 }

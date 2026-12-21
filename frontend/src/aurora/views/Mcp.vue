@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="mcp">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="mc-page">
       <div class="page-head">
         <div>
@@ -10,12 +11,24 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-sm" :disabled="loading" @click="load"><RefreshOutline />刷新</button>
-          <button class="btn btn-sm btn-primary" @click="openWizard"><AddOutline />接入客户端</button>
+          <AButton size="sm" :loading="loading" :disabled="loading" @click="load(true)">
+            <RefreshOutline />刷新
+          </AButton>
+          <AButton size="sm" variant="primary" :disabled="firstLoading || loadFailed" @click="openWizard">
+            <AddOutline />接入客户端
+          </AButton>
         </div>
       </div>
 
-      <div v-if="brief" class="mc-brief" :class="brief.tone">
+      <div v-if="firstLoading" class="mc-brief mc-brief--mirror" aria-busy="true" aria-label="正在加载 MCP 接入结论">
+        <span class="sk-b mc-m-bico" />
+        <div class="mc-brief-t">
+          <span class="sk-b mc-m-btitle" />
+          <span class="sk-b mc-m-bsub" />
+        </div>
+        <span class="sk-b mc-m-bbtn" />
+      </div>
+      <div v-else-if="brief && !loadFailed" class="mc-brief" :class="brief.tone">
         <div class="mc-brief-ico">
           <CheckmarkCircleOutline v-if="brief.tone === 'calm'" />
           <AlertCircleOutline v-else />
@@ -30,7 +43,14 @@
         </button>
       </div>
 
-      <div class="kpi-row">
+      <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载 MCP 统计">
+        <div v-for="n in 4" :key="n" class="kpi">
+          <div class="l"><span class="sk-b mc-m-klabel" /></div>
+          <div class="v tnum"><span class="sk-b mc-m-kpi" /></div>
+          <div class="d"><span class="sk-b mc-m-kpid" /></div>
+        </div>
+      </div>
+      <div v-else-if="!loadFailed" class="kpi-row">
         <div class="kpi">
           <div class="l"><CubeOutline />已接入客户端</div>
           <div class="v tnum">{{ clients.length }}<small>个</small></div>
@@ -53,7 +73,22 @@
         </div>
       </div>
 
-      <div class="mc-split">
+      <div v-if="loadFailed" class="card empty-state mc-loaderr">
+        <AlertCircleOutline />
+        <b>MCP 接入数据加载失败</b>
+        <span>没有取到客户端列表、工具清单与调用统计；只读开关和客户端管理都依赖这份数据，请检查网络或服务后重试。</span>
+        <AButton
+          size="sm"
+          variant="primary"
+          style="margin-top: 10px"
+          :loading="loading"
+          :disabled="loading"
+          @click="load(true)"
+        >
+          <RefreshOutline />重新加载
+        </AButton>
+      </div>
+      <div v-else class="mc-split">
         <div class="mc-main">
           <div class="mc-bar">
             <div class="mc-seg">
@@ -71,14 +106,40 @@
           <div v-if="readonly" class="mc-ro-note">
             <LockClosedOutline />
             <span>只读模式已打开：{{ writeCount + dangerCount }} 个写操作不会出现在 <code>tools/list</code> 里，模型连它们的存在都看不到。</span>
-            <button @click="toggleReadonly">关掉</button>
+            <button
+              :class="{ 'is-busy': roBusy }"
+              :disabled="roBusy"
+              :aria-busy="roBusy ? 'true' : undefined"
+              @click="toggleReadonly"
+            >
+              关掉
+            </button>
           </div>
 
-          <div v-if="loading && !o" class="mc-list">
-            <div v-for="i in 4" :key="i" class="mc-skel">
-              <span class="sk-b" style="width: 34%" />
-              <span class="sk-b" style="width: 72%" />
-            </div>
+          <div v-if="firstLoading" class="mc-groups" aria-busy="true" aria-label="正在加载 MCP 工具">
+            <section v-for="g in 2" :key="g" class="mc-group">
+              <div class="mc-group-h">
+                <span class="sk-b mc-m-kicker" />
+                <span class="sk-b mc-m-gname" />
+                <span class="sk-b mc-m-gdesc" />
+              </div>
+              <div class="mc-tools">
+                <div v-for="n in 2" :key="n" class="mc-tool mc-tool--mirror">
+                  <div class="mc-tool-name">
+                    <span class="sk-b mc-m-code" />
+                    <span class="sk-b mc-m-kind" />
+                  </div>
+                  <div class="mc-tool-body">
+                    <span class="sk-b mc-m-label" />
+                    <span class="sk-b mc-m-desc" />
+                  </div>
+                  <div class="mc-tool-stat">
+                    <span class="sk-b mc-m-stat" />
+                    <span class="sk-b mc-m-statxs" />
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
 
           <div v-else-if="!visibleGroups.length" class="empty-state">
@@ -124,6 +185,15 @@
         </div>
 
         <aside class="mc-side">
+          <template v-if="firstLoading">
+            <div v-for="n in 3" :key="n" class="card mc-card mc-card--mirror" aria-busy="true" aria-label="正在加载 MCP 侧栏信息">
+              <div class="mc-card-h"><span class="sk-b mc-m-cardh" /></div>
+              <span class="sk-b mc-m-line" />
+              <span class="sk-b mc-m-line short" />
+              <span class="sk-b mc-m-line" />
+            </div>
+          </template>
+          <template v-else>
           <div class="card mc-card">
             <div class="mc-card-h">
               <b>接入端点</b>
@@ -138,7 +208,16 @@
                 <b>只读模式</b>
                 <span>{{ readonly ? '写操作不会暴露给客户端' : '客户端可以改记录、刷缓存' }}</span>
               </div>
-              <button class="mc-sw" :class="{ on: readonly }" role="switch" :aria-checked="readonly" @click="toggleReadonly">
+              <button
+                class="mc-sw"
+                :class="{ on: readonly, 'is-busy': roBusy }"
+                role="switch"
+                :aria-checked="readonly"
+                :disabled="roBusy"
+                :aria-busy="roBusy ? 'true' : undefined"
+                aria-label="只读模式开关"
+                @click="toggleReadonly"
+              >
                 <i />
               </button>
             </div>
@@ -176,6 +255,7 @@
               <li><b>按令牌限流</b><span>单个令牌 60 次/分钟；超了返回 429，不会拖垮后台。</span></li>
             </ul>
           </div>
+          </template>
         </aside>
       </div>
     </div>
@@ -245,9 +325,9 @@
             </p>
           </section>
       <template #foot>
-        <button class="btn" @click="copy(sel.name, '工具名')"><CopyOutline />复制工具名</button>
+        <AButton @click="copy(sel.name, '工具名')"><CopyOutline />复制工具名</AButton>
         <span class="mc-foot-gap" />
-        <button class="btn btn-primary" @click="selName = null">知道了</button>
+        <AButton variant="primary" @click="selName = null">知道了</AButton>
       </template>
     </AuroraDrawer>
 
@@ -259,7 +339,7 @@
       :icon="CubeOutline"
       :tone="manage.status === 'error' ? 'danger' : 'accent'"
       size="md"
-      :busy="busy"
+      :busy="revokeBusy || testBusy"
       @close="manage = null"
     >
       <div class="mc-mrow">
@@ -302,10 +382,19 @@
       </div>
 
       <template #foot>
-        <button class="btn btn-danger" :disabled="busy" @click="revoke(manage)"><TrashOutline />吊销令牌</button>
+        <AButton
+          variant="danger"
+          :loading="revokeBusy"
+          :disabled="revokeBusy || testBusy"
+          @click="revoke(manage)"
+        >
+          <TrashOutline />吊销令牌
+        </AButton>
         <span class="left" />
-        <button class="btn" :disabled="busy" @click="testClient(manage)"><PlayOutline />测一下</button>
-        <button class="btn btn-primary" @click="manage = null">关闭</button>
+        <AButton :loading="testBusy" :disabled="testBusy || revokeBusy" @click="testClient(manage)">
+          <PlayOutline />测一下
+        </AButton>
+        <AButton variant="primary" :disabled="revokeBusy || testBusy" @click="manage = null">关闭</AButton>
       </template>
     </AppModal>
 
@@ -316,7 +405,7 @@
       subtitle="三步：选客户端、选令牌、把这段粘进去"
       :icon="TerminalOutline"
       size="lg"
-      :busy="busy"
+      :busy="addBusy"
       @close="wizard = false"
     >
       <div class="mc-step">
@@ -352,7 +441,7 @@
               type="password"
               autocomplete="current-password"
               placeholder="当前登录密码（创建令牌必须验证）"
-              :disabled="busy"
+              :disabled="addBusy"
             />
           </div>
         </div>
@@ -383,17 +472,16 @@
 
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="busy" @click="wizard = false">{{ wIssued ? '完成' : '取消' }}</button>
-        <button v-if="!wIssued" class="btn" :disabled="busy" @click="addClient">
+        <AButton :disabled="addBusy" @click="wizard = false">{{ wIssued ? '完成' : '取消' }}</AButton>
+        <AButton v-if="!wIssued" :loading="addBusy" :disabled="addBusy" @click="addClient">
           <PlayOutline />{{ wTokenId > 0 ? '测试连通性' : '添加并验证' }}
-        </button>
-        <button class="btn btn-primary" :disabled="busy" @click="copy(snippet, '配置片段')"><CopyOutline />复制配置</button>
+        </AButton>
+        <AButton variant="primary" :disabled="addBusy" @click="copy(snippet, '配置片段')">
+          <CopyOutline />复制配置
+        </AButton>
       </template>
     </AppModal>
 
-    <transition name="mc-toast">
-      <div v-if="toast" class="mc-toast">{{ toast }}</div>
-    </transition>
   </section>
 </template>
 
@@ -418,8 +506,11 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import { vSheet } from '../sheet';
 import { vRow } from '../a11y';
 import {
@@ -443,7 +534,15 @@ import {
 } from '../mcp';
 
 const loading = ref(true);
-const busy = ref(false);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
+const roBusy = ref(false);
+const testBusy = ref(false);
+const revokeBusy = ref(false);
+const addBusy = ref(false);
 const o = ref<McpOverview | null>(null);
 const kindFilter = ref<'all' | 'read' | 'write' | 'danger'>('all');
 const kw = ref('');
@@ -455,8 +554,6 @@ const wTokenId = ref(0);
 const wPassword = ref('');
 const wIssued = ref<{ id: number; token: string; name: string; tools: number } | null>(null);
 const managePwd = ref('');
-const toast = ref('');
-let toastTimer: number | undefined;
 
 const FILTERS = [
   { key: 'all' as const, label: '全部' },
@@ -518,7 +615,7 @@ const snippet = computed(() => configOf(wKind.value, endpoint.value, wToken.valu
 function scopeShort(s: string): string {
   const [mod, act] = String(s || '').split(':');
   const name: Record<string, string> = {
-    dns: '解析', cdn: 'CDN', cert: '证书', deploy: '部署', monitor: '监控',
+    dns: '解析记录', cdn: 'CDN', cert: '证书', deploy: '部署', monitor: '监控',
     schedule: '定时', users: '日志', audit: '审计', jobs: '任务', general: '总览',
   };
   if (mod === '*') return '全部';
@@ -528,19 +625,26 @@ function scopeShort(s: string): string {
   return `${name[mod]}全部`;
 }
 
-function flash(msg: string) {
-  toast.value = msg;
-  if (toastTimer) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toast.value = ''), 2800);
-}
-
-async function load() {
-  loading.value = true;
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res: any = await api('GET', '/mcp/overview');
+    const res: any = await api('GET', '/mcp/overview', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
     o.value = (res?.data ?? res) as McpOverview;
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error(`刷新 MCP 数据失败：${e?.message || '请稍后重试'}`);
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -572,81 +676,100 @@ function openClient(c: McpClient) {
 }
 
 async function toggleReadonly() {
-  busy.value = true;
+  if (roBusy.value) return;
+  const next = !readonly.value;
+  roBusy.value = true;
   try {
-    const res: any = await api('POST', '/mcp/readonly', { readonly: !readonly.value });
-    flash(res?.msg || '已切换');
-    await load();
+    const res: any = await api('POST', '/mcp/readonly', { readonly: next });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '切换失败');
+    await load(true);
+    appToast.ok(next ? '已开启只读模式，写操作不再暴露给客户端' : '已关闭只读模式，写操作重新暴露');
+  } catch (e: any) {
+    appToast.error(`${next ? '开启' : '关闭'}只读模式失败：${e?.message || '请稍后重试'}`);
   } finally {
-    busy.value = false;
+    roBusy.value = false;
   }
 }
 
 async function testClient(c: McpClient) {
-  busy.value = true;
+  if (testBusy.value) return;
+  testBusy.value = true;
   try {
     const res: any = await api('POST', '/mcp/test', { id: c.id });
-    flash(res?.msg || (res?.code === 0 ? '连接正常' : '连接失败'));
-    await load();
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '连接失败');
+    await load(true);
+    appToast.ok(`客户端「${c.name}」连通性正常`);
+  } catch (e: any) {
+    appToast.error(`客户端「${c.name}」连通性测试失败：${e?.message || '请稍后重试'}`);
   } finally {
-    busy.value = false;
+    testBusy.value = false;
   }
 }
 
 async function revoke(c: McpClient) {
-  busy.value = true;
+  if (revokeBusy.value) return;
+  revokeBusy.value = true;
   try {
     const res: any = await api('POST', '/mcp/revoke', { id: c.id, password: managePwd.value });
-    if (res?.code !== 0) {
-      flash(res?.msg || '吊销失败');
+    if (res?.code !== 0 && res?.code !== undefined) {
+      appToast.error(`吊销客户端「${c.name}」失败：${res?.msg || '请检查登录密码后重试'}`);
       return;
     }
-    flash(res?.msg || '已吊销');
     managePwd.value = '';
     manage.value = null;
-    await load();
+    await load(true);
+    appToast.ok(`已吊销客户端「${c.name}」的令牌`);
+  } catch (e: any) {
+    appToast.error(`吊销客户端「${c.name}」失败：${e?.message || '请稍后重试'}`);
   } finally {
-    busy.value = false;
+    revokeBusy.value = false;
   }
 }
 
 async function addClient() {
-  busy.value = true;
+  if (addBusy.value) return;
+  addBusy.value = true;
   try {
     if (wTokenId.value > 0) {
+      const existing = clients.value.find((x) => x.id === wTokenId.value);
+      const label = existing?.tokenName || existing?.name || '所选令牌';
       const res: any = await api('POST', '/mcp/test', { id: wTokenId.value });
-      flash(res?.msg || (res?.code === 0 ? '连接正常' : '连接失败'));
-      if (res?.code === 0) {
-        wizard.value = false;
-        await load();
+      if (res?.code !== 0 && res?.code !== undefined) {
+        appToast.error(`测试令牌「${label}」连通性失败：${res?.msg || '请稍后重试'}`);
+        return;
       }
+      wizard.value = false;
+      await load(true);
+      appToast.ok(`令牌「${label}」连通性正常`);
       return;
     }
     const res: any = await api('POST', '/mcp/client/add', { kind: wKind.value, password: wPassword.value });
-    if (res?.code !== 0) {
-      flash(res?.msg || '创建失败');
+    if (res?.code !== 0 && res?.code !== undefined) {
+      appToast.error(`添加 ${CLIENT_META[wKind.value].label} 客户端失败：${res?.msg || '请检查登录密码后重试'}`);
       return;
     }
     const d = res?.data || {};
     wIssued.value = { id: Number(d.id || 0), token: String(d.token || ''), name: String(d.name || ''), tools: Number(d.tools || 0) };
     wPassword.value = '';
-    flash(res?.msg || '令牌已创建');
-    await load();
+    await load(true);
+    appToast.ok(`已添加客户端「${wIssued.value.name || CLIENT_META[wKind.value].label}」，令牌明文只显示这一次`);
+  } catch (e: any) {
+    appToast.error(`接入客户端失败：${e?.message || '请稍后重试'}`);
   } finally {
-    busy.value = false;
+    addBusy.value = false;
   }
 }
 
 async function copy(text: string, what: string) {
   try {
     await navigator.clipboard.writeText(text);
-    flash(`${what}已复制`);
+    appToast.ok(`${what}已复制`);
   } catch {
-    flash('浏览器不允许剪贴板，请手动选中复制');
+    appToast.error(`复制${what}失败：浏览器不允许写剪贴板，请手动选中复制`);
   }
 }
 
-onMounted(load);
+onMounted(() => load());
 </script>
 
 <style scoped>
@@ -1028,16 +1151,6 @@ onMounted(load);
   font-size: 8.5px;
   color: var(--text-4);
   margin-top: 1px;
-}
-
-.mc-skel {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 12px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: var(--surface);
 }
 
 /* ---------------- 右栏 ---------------- */
@@ -1665,29 +1778,33 @@ onMounted(load);
   color: var(--text-3);
 }
 
-.mc-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 8px 14px;
-  border-radius: 9px;
-  border: 1px solid var(--line-3);
-  background: var(--surface-3);
-  font-size: 11.5px;
-  color: var(--text);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
-}
-.mc-toast-enter-active,
-.mc-toast-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
-}
-.mc-toast-enter-from,
-.mc-toast-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 6px);
-}
+/* ---------------- 首屏镜像骨架 / 错误态 ---------------- */
+.mc-brief--mirror { border-color: var(--line); background: var(--surface); }
+.mc-m-bico { width: 28px; height: 28px; border-radius: 9px; flex: 0 0 auto; }
+.mc-m-btitle { display: block; width: 44%; height: 12px; border-radius: 6px; }
+.mc-m-bsub { display: block; width: 70%; height: 9px; border-radius: 4px; margin-top: 4px; }
+.mc-m-bbtn { width: 96px; height: 26px; border-radius: 8px; flex: 0 0 auto; }
+.mc-m-klabel { display: inline-block; width: 56px; height: 10px; border-radius: 5px; }
+.mc-m-kpi { display: inline-block; width: 52px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.mc-m-kpid { display: inline-block; width: 74%; height: 9px; border-radius: 5px; margin-top: 3px; }
+.mc-m-kicker { display: inline-block; width: 42px; height: 9px; border-radius: 4px; flex: 0 0 auto; }
+.mc-m-gname { display: inline-block; width: 78px; height: 12px; border-radius: 5px; flex: 0 0 auto; }
+.mc-m-gdesc { display: inline-block; width: 46%; height: 9px; border-radius: 4px; flex: 1; }
+.mc-tool--mirror { cursor: default; }
+.mc-m-code { width: 52%; height: 11px; border-radius: 4px; }
+.mc-m-kind { width: 32px; height: 16px; border-radius: 5px; flex: 0 0 auto; }
+.mc-m-label { display: block; width: 40%; height: 11px; border-radius: 5px; }
+.mc-m-desc { display: block; width: 82%; height: 9px; border-radius: 4px; margin-top: 5px; }
+.mc-m-stat { display: inline-block; width: 24px; height: 12px; border-radius: 4px; }
+.mc-m-statxs { display: block; width: 38px; height: 8px; border-radius: 4px; margin-top: 4px; margin-left: auto; }
+.mc-card--mirror { cursor: default; }
+.mc-m-cardh { display: inline-block; width: 68px; height: 12px; border-radius: 5px; }
+.mc-m-line { display: block; width: 88%; height: 10px; border-radius: 5px; margin-top: 9px; }
+.mc-m-line.short { width: 56%; }
+.mc-loaderr { border-radius: var(--r-lg); padding: 46px 20px; }
+.mc-loaderr > svg { width: 26px; height: 26px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: .85; }
+.mc-loaderr b { font-size: 13.5px; color: var(--text); }
+.mc-loaderr span { font-size: 12px; color: var(--text-3); line-height: 1.6; max-width: 460px; }
 
 /* ---------------- 响应式 ---------------- */
 @media (min-width: 901px) {

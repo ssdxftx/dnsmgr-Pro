@@ -99,13 +99,13 @@ export function ageDaysOf(k: CredKey, today = todayStr()): number {
   return Math.max(0, dayDiff(k.createdAt, today));
 }
 
-/** 计划轮换日；没设周期返回 null */
+/** 计划轮换日；未设轮换周期返回 null */
 export function dueDayOf(k: CredKey): string | null {
   if (!k.cycleDays) return null;
   return addDays(baseDayOf(k), k.cycleDays);
 }
 
-/** 距离计划日还有几天；负数表示已超期。没设周期返回 null */
+/** 距离计划日还有几天；负数表示已超期。未设轮换周期返回 null */
 export function daysLeftOf(k: CredKey, today = todayStr()): number | null {
   const due = dueDayOf(k);
   return due ? dayDiff(today, due) : null;
@@ -123,12 +123,12 @@ export function stateOf(k: CredKey, today = todayStr()): CredState {
 }
 
 export const STATE_META: Record<CredState, { label: string; tone: string; hint: string }> = {
-  fail: { label: '凭据失效', tone: 'danger', hint: '现在就已经调不通了，影响面里的资源下一次同步就会报错' },
-  overdue: { label: '超期未换', tone: 'danger', hint: '超过承诺周期，但还在生效——不换不会自己失效，只会一直有效下去' },
-  soon: { label: '即将到期', tone: 'warn', hint: '在承诺周期内，但已经该排进日程了' },
-  ok: { label: '在周期内', tone: 'ok', hint: '距离计划轮换日还有余量' },
-  none: { label: '没有周期', tone: 'warn', hint: '从没设过轮换周期，等于承诺永不更换' },
-  exempt: { label: '不轮换', tone: 'neutral', hint: '按约定不按周期管理，理由写在条目里' },
+  fail: { label: '凭据失效', tone: 'danger', hint: '现在就已经调不通了，影响范围里的资源下一次同步就会报错' },
+  overdue: { label: '超期未换', tone: 'danger', hint: '超过轮换周期，但还在生效——不换不会自己失效，只会一直有效下去' },
+  soon: { label: '即将到期', tone: 'warn', hint: '在轮换周期内，但已经该排进日程了' },
+  ok: { label: '在轮换周期内', tone: 'ok', hint: '距离计划轮换日还有余量' },
+  none: { label: '未设轮换周期', tone: 'warn', hint: '从没设过轮换周期，等于承诺一直不换' },
+  exempt: { label: '不轮换', tone: 'neutral', hint: '按约定不按轮换周期管理，理由写在条目里' },
   off: { label: '已停用', tone: 'neutral', hint: '不参与同步，也不进轮换队列' },
 };
 
@@ -171,13 +171,13 @@ export function ageTextOf(days: number): string {
   return m >= 1 ? `${y} 年 ${m} 个月` : `${y} 年`;
 }
 
-/** 状态后面那句具体的话：超期 41 天 / 还剩 6 天 / 没设周期 */
+/** 状态后面那句具体的话：超期 41 天 / 还剩 6 天 / 未设轮换周期 */
 export function leftTextOf(k: CredKey, today = todayStr()): string {
   const s = stateOf(k, today);
   if (s === 'off') return k.note || '不参与同步';
   if (s === 'exempt') return k.exempt || '不按周期管理';
   if (s === 'fail') return '已验证失败';
-  if (s === 'none') return '没设周期';
+  if (s === 'none') return '未设轮换周期';
   const left = daysLeftOf(k, today)!;
   if (left < 0) return `超期 ${-left} 天`;
   if (left === 0) return '今天到期';
@@ -187,7 +187,7 @@ export function leftTextOf(k: CredKey, today = todayStr()): string {
 export const SCOPE_META: Record<CredScope, { label: string; tone: string; hint: string }> = {
   full: { label: '全量权限', tone: 'danger', hint: '这把钥匙能改这个账号下的一切：解析、证书、账单都可能被改写' },
   readonly: { label: '只读', tone: 'ok', hint: '只能读，最坏情况是泄露了别人能看到你的配置' },
-  project: { label: '项目级', tone: 'info', hint: '限定在某个项目 / 资源组内，影响面天然有边界' },
+  project: { label: '项目级', tone: 'info', hint: '限定在某个项目 / 资源组内，影响范围天然有边界' },
 };
 
 /* ---------------- 轮换日程 ---------------- */
@@ -294,7 +294,7 @@ export function briefOf(keys: CredKey[], today = todayStr()): CredBrief {
     const worst = overdue.sort((a, b) => (daysLeftOf(a, today) || 0) - (daysLeftOf(b, today) || 0))[0];
     return {
       tone: 'danger',
-      title: `${overdue.length} 把钥匙超过承诺周期`,
+      title: `${overdue.length} 把钥匙超过轮换周期`,
       sub: `最久的是 ${worst.name}，超期 ${-daysLeftOf(worst, today)!} 天。它们还在生效，所以没人会发现。`,
     };
   }
@@ -302,15 +302,15 @@ export function briefOf(keys: CredKey[], today = todayStr()): CredBrief {
     return {
       tone: 'warn',
       title: `${none.length} 把钥匙没有轮换周期`,
-      sub: '没有周期不等于安全：等于它们从接入那天起就不会再换，直到你手动处理。',
+      sub: '未设轮换周期不等于安全：等于它们从接入那天起就不会再换，直到你手动处理。',
     };
   }
   if (noImpact.length) {
     return {
       tone: 'warn',
-      title: '全部在周期内',
+      title: '全部在轮换周期内',
       sub: `另外 ${noImpact.length} 把钥匙名下已经没有资源，可以顺手删掉，减少泄露面。`,
     };
   }
-  return { tone: 'ok', title: '全部在周期内', sub: '最近的计划轮换也在两周以外，暂时不用管。' };
+  return { tone: 'ok', title: '全部在轮换周期内', sub: '最近的计划轮换也在两周以外，暂时不用管。' };
 }

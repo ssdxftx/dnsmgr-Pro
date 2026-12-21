@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="inbox">
+    <TopProgress :active="loading && loaded" label="正在重新扫描风险与待办" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Overview / Inbox</div>
@@ -7,14 +8,26 @@
         <p>证书、域名、部署、凭据各自报问题，但没人回答「今天先做哪一件」。这里按当前账号可见的真实数据实时聚合，按后果排序。</p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load">
-          <RefreshOutline />{{ loading ? '扫描中' : '重新扫描' }}
-        </button>
+        <AButton :loading="loading" @click="load">
+          <RefreshOutline />重新扫描
+        </AButton>
       </div>
     </div>
 
-    <!-- 一句话 -->
-    <div class="ib-hero" :class="head.tone">
+    <!-- 一句话：首屏加载时用同结构占位，避免先闪「今天没有需要处理的事」 -->
+    <div v-if="loading && !loaded" class="ib-hero ib-hero-loading" aria-hidden="true">
+      <div class="ib-hero-t">
+        <div class="sk-b ib-m-title" />
+        <div class="sk-b ib-m-sub" />
+      </div>
+      <div class="ib-hero-n">
+        <div v-for="s in ORDER" :key="s" class="ib-n">
+          <div class="sk-b ib-m-num" />
+          <div class="sk-b ib-m-cap" />
+        </div>
+      </div>
+    </div>
+    <div v-else class="ib-hero" :class="head.tone">
       <div class="ib-hero-t">
         <b>{{ head.main }}</b>
         <span>{{ head.sub }}</span>
@@ -46,8 +59,64 @@
       </div>
     </div>
 
-    <div v-if="loading" class="ib-skel">
-      <div v-for="i in 5" :key="i" class="ib-sk" />
+    <!-- 首屏镜像骨架：左侧分组 + 信号卡（时间块 / 标题 / 说明 / 证据 / 操作），右侧两张说明卡 -->
+    <div v-if="loading && !loaded" class="ib-mirror" aria-busy="true" aria-label="正在扫描风险与待办">
+      <div class="ib-grid">
+        <div class="ib-main">
+          <section v-for="(count, gi) in MIRROR_CARDS" :key="gi" class="ib-sec">
+            <header class="ib-sec-h ib-m-sech">
+              <i class="sk-b ib-m-dot" />
+              <div class="sk-b ib-m-line w28" />
+              <div class="sk-b ib-m-line w14" />
+            </header>
+            <article v-for="c in count" :key="c" class="ib-card ib-m-card">
+              <div class="ib-when ib-m-when">
+                <div class="sk-b ib-m-day" />
+                <div class="sk-b ib-m-when-l" />
+              </div>
+              <div class="ib-body">
+                <div class="ib-m-trow">
+                  <div class="sk-b ib-m-pill" />
+                  <div class="sk-b ib-m-line w60" />
+                </div>
+                <div class="sk-b ib-m-line w92" />
+                <div class="sk-b ib-m-line w78" />
+                <div class="sk-b ib-m-line w40" />
+                <div class="ib-m-acts">
+                  <div class="sk-b ib-m-btn" />
+                  <div class="sk-b ib-m-btn sm" />
+                  <div class="sk-b ib-m-btn sm" />
+                  <div class="sk-b ib-m-btn sm" />
+                </div>
+              </div>
+            </article>
+          </section>
+        </div>
+        <aside class="ib-side">
+          <div class="card ib-m-panel">
+            <div class="sk-b ib-m-line w40" />
+            <div class="sk-b ib-m-line w92" />
+            <div class="sk-b ib-m-line w84" />
+            <div class="sk-b ib-m-line w62" />
+          </div>
+          <div class="card ib-m-panel">
+            <div class="sk-b ib-m-line w40" />
+            <div v-for="r in 4" :key="r" class="ib-m-row">
+              <div class="sk-b ib-m-line w26" />
+              <div class="sk-b ib-m-track" />
+              <div class="sk-b ib-m-count" />
+            </div>
+            <div class="sk-b ib-m-line w52" />
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <div v-else-if="loadError && !loaded" class="card ib-empty ib-error" role="alert">
+      <WarningOutline />
+      <b>扫描失败</b>
+      <span>{{ loadError }}</span>
+      <AButton :loading="loading" @click="load">重新扫描</AButton>
     </div>
 
     <div v-else class="ib-grid">
@@ -108,16 +177,37 @@
 
               <div v-if="snoozing === sig.id" class="ib-snooze">
                 <span>多久之后再看？</span>
-                <button v-for="o in SNOOZE" :key="o.key" @click.stop="snooze(sig, o.days, o.label)">{{ o.label }}</button>
-                <button class="ib-cancel" @click.stop="snoozing = ''">取消</button>
+                <button
+                  v-for="o in SNOOZE"
+                  :key="o.key"
+                  :class="{ 'is-busy': isActing(sig.id, 'snooze', o.key) }"
+                  :aria-busy="isActing(sig.id, 'snooze', o.key) || undefined"
+                  :disabled="!!acting"
+                  @click.stop="snooze(sig, o.days, o.label, o.key)"
+                >{{ o.label }}</button>
+                <button class="ib-cancel" :disabled="!!acting" @click.stop="snoozing = ''">取消</button>
               </div>
               <div v-else class="ib-acts">
-                <button class="ib-go" @click.stop="go(sig)">
+                <button class="ib-go" :disabled="!!acting" @click.stop="go(sig)">
                   {{ sig.action }}<ArrowForwardOutline />
                 </button>
-                <button v-if="sig.state === 'open'" class="ib-mini" @click.stop="snoozing = sig.id">稍后</button>
-                <button v-if="sig.state === 'open'" class="ib-mini" @click.stop="ignore(sig)">忽略</button>
-                <button v-if="sig.state !== 'open'" class="ib-mini" @click.stop="restore(sig)">恢复</button>
+                <button v-if="sig.state === 'open'" class="ib-mini" :disabled="!!acting" @click.stop="snoozing = sig.id">稍后</button>
+                <button
+                  v-if="sig.state === 'open'"
+                  class="ib-mini"
+                  :class="{ 'is-busy': isActing(sig.id, 'ignore') }"
+                  :aria-busy="isActing(sig.id, 'ignore') || undefined"
+                  :disabled="!!acting"
+                  @click.stop="ignore(sig)"
+                >忽略</button>
+                <button
+                  v-if="sig.state !== 'open'"
+                  class="ib-mini"
+                  :class="{ 'is-busy': isActing(sig.id, 'restore') }"
+                  :aria-busy="isActing(sig.id, 'restore') || undefined"
+                  :disabled="!!acting"
+                  @click.stop="restore(sig)"
+                >恢复</button>
                 <span class="left" />
                 <span v-if="sig.state === 'snoozed' && sig.snoozeUntil" class="ib-since">延后至 {{ sig.snoozeUntil }}</span>
                 <span v-else class="ib-since">首次发现 {{ sig.since }}</span>
@@ -148,12 +238,12 @@
             </div>
             <b>{{ s.count }}</b>
           </div>
-          <p class="ib-scan">扫描于 {{ scannedAt }} · 每 10 分钟一次</p>
+          <p class="ib-scan">只统计「未处理」的条目；稍后或忽略后不计入这里</p>
         </div>
       </aside>
     </div>
 
-    <div v-if="toastText" class="ib-toast" :class="toastTone">{{ toastText }}</div>
+    <div v-if="toastText" class="ib-toast" :class="toastTone" role="status" aria-live="polite">{{ toastText }}</div>
   </section>
 </template>
 
@@ -171,8 +261,11 @@ import {
   SearchOutline,
   ShieldCheckmarkOutline,
   TimeOutline,
+  WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import {
   SNOOZE,
   SOURCE_META,
@@ -206,12 +299,23 @@ const TABS: { key: SignalState; label: string }[] = [
 ];
 
 const loading = ref(true);
+const loaded = ref(false);
+const loadError = ref('');
 const signals = ref<Signal[]>([]);
 const scannedAt = ref('');
 const tab = ref<SignalState>('open');
 const src = ref<'' | SignalSource>('');
 const kw = ref('');
 const snoozing = ref('');
+/** 首屏镜像骨架的分组卡片数（与真实分组结构一致：第一组 3 张、第二组 2 张） */
+const MIRROR_CARDS = [3, 2];
+/** 当前正在提交的条目动作：按钮行内转圈 + 防重复点击 */
+const acting = ref<{ id: string; act: 'snooze' | 'ignore' | 'restore'; opt?: string } | null>(null);
+function isActing(id: string, act: string, opt = '') {
+  const a = acting.value;
+  if (!a || a.id !== id || a.act !== act) return false;
+  return act === 'snooze' ? a.opt === opt : true;
+}
 
 const counts = computed(() => countOf(signals.value));
 const head = computed(() => headline(signals.value));
@@ -265,16 +369,25 @@ const emptyDesc = computed(() => {
 
 /* ---------------- 数据 ---------------- */
 
+let inflight = false;
 async function load() {
+  if (inflight) return;
+  inflight = true;
   loading.value = true;
+  loadError.value = '';
   try {
     const res = await api<any>('GET', '/inbox/overview', undefined, { cache: false });
+    if (res && res.code !== undefined && res.code !== 0) throw new Error(res.msg || '加载失败');
     const d = res?.data ?? res;
     signals.value = d?.signals || [];
     scannedAt.value = d?.scannedAt || '';
+    loaded.value = true;
   } catch {
-    toast('加载失败，检查后端是否可用', 'danger');
+    // 首次失败给出可重试的错误态；刷新失败保留旧列表并提示
+    if (loaded.value) toast('扫描失败，显示的是上一次的结果', 'danger');
+    else loadError.value = '扫描失败，请检查后端服务后重试';
   } finally {
+    inflight = false;
     loading.value = false;
   }
 }
@@ -299,47 +412,58 @@ function go(s: Signal) {
   router.push(s.to);
 }
 
-async function snooze(s: Signal, days: number, label: string) {
-  snoozing.value = '';
-  const prev = s.state;
+/** 统一动作提交：按钮行内转圈 + 防连点，成功后改状态并给结果提示，失败不改状态 */
+async function runAction(
+  s: Signal,
+  act: 'snooze' | 'ignore' | 'restore',
+  opt: string,
+  call: () => Promise<any>,
+  apply: (res: any) => void,
+) {
+  if (acting.value) return;
+  acting.value = { id: s.id, act, opt };
+  try {
+    const res = await call();
+    if (res && res.code !== undefined && res.code !== 0) throw new Error(res.msg || '操作失败');
+    apply(res);
+  } catch (e: any) {
+    toast(e?.message && e.message !== '操作失败' ? e.message : '操作失败，状态未改变', 'danger');
+  } finally {
+    acting.value = null;
+  }
+}
+
+async function snooze(s: Signal, days: number, label: string, optKey: string) {
   const until = new Date(Date.now() + days * 86400000);
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = `${until.getFullYear()}-${pad(until.getMonth() + 1)}-${pad(until.getDate())}`;
-  s.state = 'snoozed';
-  s.snoozeUntil = stamp;
-  try {
-    await api('POST', '/inbox/snooze', { ids: [s.id], days });
-    // 延后不等于问题消失，尤其故障项——提示里把这件事说清楚
-    toast(s.severity === 'critical' ? `已延后到 ${stamp}，这条仍在故障中` : `已延后到 ${stamp}（${label}）`);
-  } catch {
-    s.state = prev;
-    delete s.snoozeUntil;
-    toast('操作失败，状态已回滚', 'danger');
-  }
+  await runAction(
+    s,
+    'snooze',
+    optKey,
+    () => api('POST', '/inbox/snooze', { ids: [s.id], days }),
+    (res) => {
+      s.state = 'snoozed';
+      s.snoozeUntil = String(res?.data?.until || stamp);
+      snoozing.value = '';
+      // 延后不等于问题消失，尤其故障项——提示里把这件事说清楚
+      toast(s.severity === 'critical' ? `已延后到 ${s.snoozeUntil}，这条仍在故障中` : `已延后到 ${s.snoozeUntil}（${label}）`);
+    },
+  );
 }
 
 async function ignore(s: Signal) {
-  const prev = s.state;
-  s.state = 'ignored';
-  try {
-    await api('POST', '/inbox/ignore', { ids: [s.id] });
+  await runAction(s, 'ignore', '', () => api('POST', '/inbox/ignore', { ids: [s.id] }), () => {
+    s.state = 'ignored';
     toast('已忽略，可在「已忽略」里恢复');
-  } catch {
-    s.state = prev;
-    toast('操作失败，状态已回滚', 'danger');
-  }
+  });
 }
 
 async function restore(s: Signal) {
-  const prev = s.state;
-  s.state = 'open';
-  try {
-    await api('POST', '/inbox/restore', { ids: [s.id] });
+  await runAction(s, 'restore', '', () => api('POST', '/inbox/restore', { ids: [s.id] }), () => {
+    s.state = 'open';
     toast('已恢复到未处理');
-  } catch {
-    s.state = prev;
-    toast('操作失败，状态已回滚', 'danger');
-  }
+  });
 }
 </script>
 
@@ -1006,23 +1130,156 @@ async function restore(s: Signal) {
 .ib-empty .btn {
   margin-top: 8px;
 }
-.ib-skel {
+.ib-error {
+  border-style: dashed;
+  padding: 60px 20px;
+}
+.ib-error > svg {
+  stroke: var(--warn);
+}
+.ib-error .btn {
+  margin-top: 10px;
+}
+
+/* ---------- 首屏镜像骨架（按加载后的真实结构） ---------- */
+.ib-hero-loading .ib-hero-t {
   display: flex;
   flex-direction: column;
+  gap: 9px;
+}
+.ib-m-title {
+  width: 46%;
+  height: 20px;
+  border-radius: 7px;
+}
+.ib-m-sub {
+  width: 34%;
+  height: 11px;
+  border-radius: 5px;
+}
+.ib-m-num {
+  width: 30px;
+  height: 20px;
+  border-radius: 6px;
+}
+.ib-hero-loading .ib-m-num {
+  margin-left: auto;
+}
+.ib-hero-loading .ib-m-cap {
+  width: 24px;
+  height: 9px;
+  border-radius: 4px;
+  margin: 6px 0 0 auto;
+}
+.ib-mirror .ib-m-line {
+  height: 10px;
+  border-radius: 5px;
+}
+.ib-mirror .ib-m-line.w14 { width: 14%; }
+.ib-mirror .ib-m-line.w26 { width: 26%; }
+.ib-mirror .ib-m-line.w28 { width: 28%; }
+.ib-mirror .ib-m-line.w40 { width: 40%; }
+.ib-mirror .ib-m-line.w52 { width: 52%; }
+.ib-mirror .ib-m-line.w62 { width: 62%; }
+.ib-mirror .ib-m-line.w78 { width: 78%; }
+.ib-mirror .ib-m-line.w84 { width: 84%; }
+.ib-mirror .ib-m-line.w92 { width: 92%; }
+.ib-m-sech {
+  align-items: center;
+}
+.ib-m-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.ib-m-card {
+  grid-template-columns: 76px minmax(0, 1fr);
+  cursor: default;
+  margin-bottom: 6px;
+}
+.ib-m-card::before {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+}
+.ib-m-when {
+  gap: 7px;
+  padding: 16px 8px;
+}
+.ib-m-day {
+  width: 30px;
+  height: 24px;
+  border-radius: 6px;
+}
+.ib-m-when-l {
+  width: 36px;
+  height: 8px;
+  border-radius: 4px;
+}
+.ib-m-trow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ib-m-pill {
+  width: 44px;
+  height: 17px;
+  border-radius: 5px;
+  flex: 0 0 auto;
+}
+.ib-m-trow .ib-m-line {
+  flex: 0 0 58%;
+  height: 13px;
+  border-radius: 6px;
+}
+.ib-body > .ib-m-line {
+  height: 10px;
+  border-radius: 5px;
+  margin-top: 9px;
+}
+.ib-m-acts {
+  display: flex;
+  align-items: center;
   gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
 }
-.ib-sk {
-  height: 108px;
-  border-radius: 13px;
-  border: 1px solid var(--line);
-  background: linear-gradient(90deg, var(--surface) 0%, color-mix(in srgb, var(--text) 3%, var(--surface)) 50%, var(--surface) 100%);
-  background-size: 200% 100%;
-  animation: ib-shine 1.4s linear infinite;
+.ib-m-btn {
+  width: 78px;
+  height: 26px;
+  border-radius: 7px;
+  flex: 0 0 auto;
 }
-@keyframes ib-shine {
-  to {
-    background-position: -200% 0;
-  }
+.ib-m-btn.sm {
+  width: 46px;
+}
+.ib-m-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 16px 14px;
+}
+.ib-m-panel .ib-m-line.w40 {
+  margin-bottom: 2px;
+}
+.ib-m-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ib-m-row .ib-m-line.w26 {
+  flex: 0 0 26%;
+}
+.ib-m-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 4px;
+}
+.ib-m-count {
+  width: 14px;
+  height: 10px;
+  border-radius: 4px;
+  flex: 0 0 auto;
 }
 
 /* ---------- toast ---------- */

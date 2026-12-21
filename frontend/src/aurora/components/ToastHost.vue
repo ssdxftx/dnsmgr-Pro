@@ -63,6 +63,12 @@ import { dismissToast, toastState } from '../toast';
   text-align: left;
   cursor: pointer;
   box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+  transition:
+    transform var(--press-dur, 110ms) var(--press-ease, cubic-bezier(0.2, 0.7, 0.3, 1)),
+    opacity var(--dur-1, 140ms) var(--ease, ease);
+}
+.titem:active {
+  transform: scale(var(--press-scale, 0.97));
 }
 
 .ttx {
@@ -100,7 +106,9 @@ import { dismissToast, toastState } from '../toast';
 
 .tpop-enter-active,
 .tpop-leave-active {
-  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity var(--dur-1, 140ms) var(--ease, ease),
+    transform var(--dur-2, 220ms) var(--press-ease, cubic-bezier(0.2, 0.7, 0.3, 1));
 }
 .tpop-enter-from,
 .tpop-leave-to {

@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="sso">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / Single Sign-on</div>
@@ -10,14 +11,28 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="!dirtyCount" @click="resetAll"><ArrowUndoOutline />撤销</button>
-        <button class="btn btn-primary" :disabled="saving || !dirtyCount" @click="askSave">
-          <SaveOutline />{{ saving ? '保存中…' : '保存配置' }}
-        </button>
+        <AButton :disabled="!dirtyCount || saving || firstLoading || loadFailed" @click="resetAll">
+          <ArrowUndoOutline />撤销改动
+        </AButton>
+        <AButton
+          variant="primary"
+          :loading="saving"
+          :disabled="saving || !dirtyCount || firstLoading || loadFailed"
+          @click="askSave"
+        >
+          <SaveOutline />保存配置
+        </AButton>
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载单点登录状态">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b sso-m-klabel" /></div>
+        <div class="v"><span class="sk-b sso-m-kpi" /></div>
+        <div class="d"><span class="sk-b sso-m-kpid" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi" :class="cfg.enabled ? 'accent' : 'kpi-warn'">
         <div class="l"><KeyOutline />登录方式</div>
         <div class="v">{{ cfg.enabled ? 'SSO' : '密码' }}</div>
@@ -40,7 +55,75 @@
       </div>
     </div>
 
-    <div class="sso-grid">
+    <div v-if="loadFailed" class="card empty-state sso-loaderr">
+      <WarningOutline />
+      <b>单点登录配置加载失败</b>
+      <span>没有取到已保存的 SSO 配置与登录状态；此时保存会把不完整的配置写回去，请先重试加载。</span>
+      <AButton
+        size="sm"
+        variant="primary"
+        style="margin-top: 10px"
+        :loading="loading"
+        :disabled="loading"
+        @click="load(true)"
+      >
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+    <div v-else-if="firstLoading" class="sso-grid sso-grid--mirror" aria-busy="true" aria-label="正在加载单点登录配置">
+      <div class="sso-main">
+        <div class="card">
+          <div class="card-head"><span class="sk-b sso-m-head" /><span class="sk-b sso-m-sub" /></div>
+          <div class="proto-row">
+            <div v-for="n in 3" :key="n" class="proto proto--mirror">
+              <span class="sk-b sso-m-proto-t" />
+              <span class="sk-b sso-m-proto-n" />
+              <span class="sk-b sso-m-proto-d" />
+              <span class="sk-b sso-m-proto-d short" />
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="sk-b sso-m-head" /><span class="sk-b sso-m-sub" /></div>
+          <div class="sso-form">
+            <div v-for="n in 4" :key="n" class="sso-field" :class="{ full: n === 1 || n === 4 }">
+              <span class="sk-b sso-m-label" />
+              <span class="sk-b sso-m-input" />
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="sk-b sso-m-head" /><span class="sk-b sso-m-sub" /></div>
+          <div class="sso-mrows">
+            <div v-for="n in 4" :key="n" class="sso-mrow">
+              <span class="sk-b sso-m-mlabel" />
+              <span class="sk-b sso-m-input" />
+            </div>
+            <div v-for="n in 3" :key="'r' + n" class="sso-mrow">
+              <span class="sk-b sso-m-input" />
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="sk-b sso-m-head" /><span class="sk-b sso-m-sub" /></div>
+          <div class="sso-mrows">
+            <div v-for="n in 4" :key="n" class="sso-mrow">
+              <span class="sk-b sso-m-mlabel" />
+              <span class="sk-b sso-m-toggle" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="sso-side">
+        <div v-for="n in 4" :key="n" class="card sso-m-sidecard">
+          <div class="card-head"><span class="sk-b sso-m-head" /></div>
+          <span class="sk-b sso-m-line" />
+          <span class="sk-b sso-m-line short" />
+          <span class="sk-b sso-m-line" />
+        </div>
+      </aside>
+    </div>
+    <div v-else class="sso-grid">
       <div class="sso-main">
         <!-- 协议 -->
         <div class="card sso-proto">
@@ -80,9 +163,9 @@
             <h3>连接参数</h3>
             <span class="sub">{{ proto.name }}</span>
             <div class="right">
-              <button class="btn btn-sm" :disabled="testing" @click="runTest">
-                <RefreshOutline :class="{ spin: testing }" />{{ testing ? '测试中…' : '测试连接' }}
-              </button>
+              <AButton size="sm" :loading="testing" :disabled="testing || saving" @click="runTest">
+                <RefreshOutline />测试连接
+              </AButton>
             </div>
           </div>
 
@@ -322,7 +405,9 @@
             </div>
           </div>
           <div v-if="!tested && cfg.protocol === 'oidc'" class="chk-foot">
-            <button class="btn btn-sm btn-block" @click="runTest"><RefreshOutline />先测一次连接</button>
+            <AButton size="sm" block :loading="testing" :disabled="testing" @click="runTest">
+              <RefreshOutline />先测一次连接
+            </AButton>
           </div>
         </div>
 
@@ -341,8 +426,8 @@
     <div class="sso-savebar" :class="{ show: dirtyCount > 0 }">
       <div class="sb-info"><b>{{ dirtyCount }}</b><span>项未保存</span></div>
       <div class="sb-names">{{ dirtyNames }}</div>
-      <button class="btn" :disabled="saving" @click="resetAll">撤销</button>
-      <button class="btn btn-primary" :disabled="saving" @click="askSave">{{ saving ? '保存中…' : '保存配置' }}</button>
+      <AButton :disabled="saving" @click="resetAll">撤销</AButton>
+      <AButton variant="primary" :loading="saving" :disabled="saving" @click="askSave">保存配置</AButton>
     </div>
 
     <ConfirmDialog
@@ -356,7 +441,6 @@
       @confirm="runConfirm"
     />
 
-    <div class="sso-toast" :class="{ show: !!toastText }">{{ toastText }}</div>
   </section>
 </template>
 
@@ -380,9 +464,13 @@ import {
   RefreshOutline,
   SaveOutline,
   TrashOutline,
+  WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   CALLBACK,
   PROTOCOLS,
@@ -413,6 +501,12 @@ const MAPPINGS: Array<{ key: keyof SsoConfig['mapping']; label: string; hint: st
 const cfg = reactive<SsoConfig>(JSON.parse(JSON.stringify(SSO_CONFIG)));
 const status = reactive<SsoStatus>({ ...SSO_STATUS });
 const baseline = ref('');
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 
 const proto = computed(() => PROTOCOLS.find((p) => p.key === cfg.protocol)!);
 const checks = computed(() => buildChecks(cfg, tested.value));
@@ -427,14 +521,6 @@ const testState = ref<null | { ok: boolean; ms: number; issuer?: string; authori
 const saving = ref(false);
 const confirm = ref<null | { title: string; message: string; confirmText: string; danger: boolean; run: () => void }>(null);
 const confirmBusy = ref(false);
-
-const toastText = ref('');
-let toastTimer: number | undefined;
-function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2400);
-}
 
 /* ---------------- 脏值 ---------------- */
 const dirtyCount = computed(() => {
@@ -468,7 +554,7 @@ function toggleForce() {
   if (!cfg.policy.forceSso) {
     if (!cfg.enabled && !status.connected) {
       // 还没接通过就强制，等于把自己锁在门外
-      toast('先测试连接并保存启用，再考虑强制 SSO');
+      appToast.warn('先测试连接并保存启用，再考虑强制 SSO');
       return;
     }
     confirm.value = {
@@ -480,7 +566,7 @@ function toggleForce() {
       run: async () => {
         cfg.policy.forceSso = true;
         cfg.policy.passwordFallback = false;
-        toast('已开启强制 SSO，保存后生效');
+        appToast.warn('已开启强制 SSO，保存后生效');
       },
     };
     return;
@@ -501,7 +587,7 @@ function copyText(text: string, msg: string) {
   if (!text) return;
   if (navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(text).then(
-      () => toast(msg),
+      () => appToast.ok(msg),
       () => fallbackCopy(text, msg),
     );
   } else fallbackCopy(text, msg);
@@ -515,9 +601,9 @@ function fallbackCopy(text: string, msg: string) {
   ta.select();
   try {
     document.execCommand('copy');
-    toast(msg);
+    appToast.ok(msg);
   } catch {
-    toast('复制失败，请手动选择');
+    appToast.error('复制失败，请手动选择文本复制');
   }
   document.body.removeChild(ta);
 }
@@ -546,11 +632,12 @@ async function runTest() {
     testState.value = { ok: true, ms: d.ms || 428, issuer: d.issuer, authorize: d.authorize, token: d.token, alg: d.alg };
     tested.value = true;
     status.lastTestAt = nowText();
-    toast('连接通过，可以把这一版保存下来');
+    appToast.ok(`连接测试通过（${d.ms || 428} ms），可以把这一版配置保存下来`);
     // 结果条在表单下方，测完不滚过去等于没给结果
     setTimeout(() => document.querySelector('.sso-test')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
   } catch (e: any) {
     testState.value = { ok: false, ms: 0, error: e?.message || '无法访问发现地址' };
+    appToast.error(`连接测试失败：${e?.message || '无法访问发现地址'}`);
   } finally {
     testing.value = false;
     testStep.value = 0;
@@ -566,11 +653,11 @@ function askSave() {
   // 已启用时密钥可以留空，表示沿用旧值
   const realMissing = missing.filter((f) => !(f.secret && status.connected));
   if (realMissing.length) {
-    toast(`还差：${realMissing.map((f) => f.label).join('、')}`);
+    appToast.warn(`还差：${realMissing.map((f) => f.label).join('、')}`);
     return;
   }
   if (cfg.enabled && !tested.value && !status.connected) {
-    toast('启用前先测一次连接');
+    appToast.warn('启用 SSO 前先测试一次连接');
     return;
   }
   if (cfg.enabled && cfg.policy.forceSso) {
@@ -600,9 +687,9 @@ async function doSave() {
     status.enabledAt = cfg.enabled ? d.enabledAt || nowText() : status.enabledAt;
     baseline.value = JSON.stringify(cfg);
     confirm.value = null;
-    toast(res?.msg || (cfg.enabled ? '已启用 SSO' : '配置已保存'));
+    appToast.ok(cfg.enabled ? '已保存并启用 SSO，登录页会出现企业登录入口' : 'SSO 配置已保存（未启用）');
   } catch (e: any) {
-    toast(e?.message || '保存失败');
+    appToast.error(`保存 SSO 配置失败：${e?.message || '请稍后重试'}`);
   } finally {
     saving.value = false;
   }
@@ -626,7 +713,7 @@ function resetAll() {
   Object.assign(cfg, JSON.parse(JSON.stringify(base)));
   tested.value = false;
   testState.value = null;
-  toast('已撤销未保存的改动');
+  appToast.info('已撤销未保存的改动');
 }
 
 function nowText() {
@@ -635,21 +722,33 @@ function nowText() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-async function load() {
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api('GET', '/sso/overview', { cache: false });
-    if (res?.code !== 0) return;
-    const d = res.data ?? res;
+    const res = await api<any>('GET', '/sso/overview', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
+    const d = res?.data ?? res;
     if (d.config) Object.assign(cfg, d.config);
     if (d.status) Object.assign(status, d.status);
-  } catch {
-    /* 接口不可用时用内置示例，至少能看清每一项该填什么 */
+    baseline.value = JSON.stringify(cfg);
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error('刷新失败，当前显示的是上一次的 SSO 配置');
+    }
+  } finally {
+    loading.value = false;
+    inflight.value = false;
   }
-  baseline.value = JSON.stringify(cfg);
 }
 
-onMounted(load);
-onBeforeUnmount(() => window.clearTimeout(toastTimer));
+onMounted(() => load());
 </script>
 
 <style scoped>
@@ -1377,27 +1476,32 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
   }
 }
 
-.sso-toast {
-  position: fixed;
-  left: 50%;
-  top: 78px;
-  transform: translate(-50%, -8px);
-  z-index: 90;
-  padding: 9px 15px;
-  border-radius: 10px;
-  border: 1px solid var(--line-2);
-  background: var(--surface-3);
-  color: var(--text);
-  font-size: 12px;
-  box-shadow: var(--shadow);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--dur-2), transform var(--dur-2) var(--ease);
-}
-.sso-toast.show {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
+/* ---------- 首屏镜像骨架 / 错误态 ---------- */
+.sso-m-klabel { display: inline-block; width: 56px; height: 10px; border-radius: 5px; }
+.sso-m-kpi { display: inline-block; width: 64px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.sso-m-kpid { display: inline-block; width: 74%; height: 9px; border-radius: 5px; margin-top: 3px; }
+.sso-m-head { display: inline-block; width: 88px; height: 12px; border-radius: 6px; }
+.sso-m-sub { display: inline-block; width: 112px; height: 9px; border-radius: 4px; margin-left: 8px; }
+.proto--mirror { cursor: default; }
+.proto--mirror:hover { border-color: var(--line); transform: none; }
+.sso-m-proto-t { display: block; width: 38%; height: 15px; border-radius: 5px; }
+.sso-m-proto-n { display: block; width: 56%; height: 9px; border-radius: 4px; margin-top: 6px; }
+.sso-m-proto-d { display: block; width: 96%; height: 8px; border-radius: 4px; margin-top: 9px; }
+.sso-m-proto-d.short { width: 68%; margin-top: 4px; }
+.sso-m-label { display: block; width: 42%; height: 10px; border-radius: 5px; margin-bottom: 6px; }
+.sso-m-input { display: block; width: 100%; height: 34px; border-radius: 8px; }
+.sso-mrows { display: flex; flex-direction: column; gap: 10px; padding: 12px 18px 16px; }
+.sso-mrow { display: flex; align-items: center; gap: 12px; }
+.sso-mrow .sso-m-mlabel { display: inline-block; width: 92px; height: 11px; border-radius: 5px; flex: 0 0 auto; }
+.sso-mrow .sso-m-input { flex: 1; height: 32px; }
+.sso-m-toggle { width: 44px; height: 20px; border-radius: 10px; flex: 0 0 auto; margin-left: auto; }
+.sso-m-sidecard { padding-bottom: 14px; }
+.sso-m-line { display: block; width: 86%; height: 10px; border-radius: 5px; margin: 9px 16px 0; }
+.sso-m-line.short { width: 56%; }
+.sso-loaderr { border-radius: var(--r-lg); padding: 46px 20px; }
+.sso-loaderr > svg { width: 26px; height: 26px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: .85; }
+.sso-loaderr b { font-size: 13.5px; color: var(--text); }
+.sso-loaderr span { font-size: 12px; color: var(--text-3); line-height: 1.6; max-width: 460px; }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1240px) {

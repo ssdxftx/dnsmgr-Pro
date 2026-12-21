@@ -298,7 +298,7 @@ function toggle(key: string, v: any, on: boolean) {
   border: 1px solid var(--line-2);
   border-radius: 9px;
   background: var(--surface-2);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--dur-1, 140ms) var(--ease, ease), box-shadow var(--dur-1, 140ms) var(--ease, ease);
 }
 .sf-control:focus-within {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
@@ -434,7 +434,10 @@ function toggle(key: string, v: any, on: boolean) {
   font-family: inherit;
   font-size: 11.5px;
   cursor: pointer;
-  transition: color 0.15s, background 0.15s;
+  transition:
+    transform var(--press-dur, 110ms) var(--press-ease, cubic-bezier(0.2, 0.7, 0.3, 1)),
+    color var(--dur-1, 140ms) var(--ease, ease),
+    background-color var(--dur-1, 140ms) var(--ease, ease);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -469,7 +472,7 @@ function toggle(key: string, v: any, on: boolean) {
   font-size: 11.5px;
   color: var(--text-3);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all var(--dur-1, 140ms) var(--ease, ease);
 }
 .sf-radio input {
   display: none;
@@ -510,7 +513,7 @@ function toggle(key: string, v: any, on: boolean) {
   font-size: 10.5px;
   color: var(--text-3);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all var(--dur-1, 140ms) var(--ease, ease);
   user-select: none;
 }
 .sf-checks label:hover {
@@ -573,6 +576,7 @@ function toggle(key: string, v: any, on: boolean) {
 }
 .sf-err {
   color: var(--danger);
+  animation: a-fade-up var(--dur-2, 220ms) var(--ease, ease) both;
 }
 .sf-field.is-error .sf-control,
 .sf-field.is-error textarea {

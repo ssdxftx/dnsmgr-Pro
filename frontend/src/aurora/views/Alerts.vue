@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="alerts">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="al-page">
       <div class="page-head">
         <div>
@@ -10,17 +11,30 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn" :disabled="loading" @click="load()">
-            <RefreshOutline />{{ loading ? '同步中' : '刷新' }}
-          </button>
-          <button class="btn" @click="silenceFor = { alert: null, minutes: 60, reason: '', err: '' }">
+          <AButton :loading="loading" :disabled="loading" @click="load(true)">
+            <RefreshOutline />刷新
+          </AButton>
+          <AButton @click="openSilenceGlobal">
             <MoonOutline />全局静默
-          </button>
+          </AButton>
         </div>
       </div>
 
       <!-- ============ 结论 ============ -->
-      <div class="al-brief" :class="brief.tone">
+      <div
+        v-if="firstLoading"
+        class="al-brief al-brief--mirror"
+        aria-busy="true"
+        aria-label="正在加载告警结论"
+      >
+        <span class="sk-b al-m-bico" />
+        <div class="al-brief-t" style="flex: 1">
+          <span class="sk-b al-m-btitle" />
+          <span class="sk-b al-m-bsub" />
+        </div>
+        <span class="sk-b al-m-bbtn" />
+      </div>
+      <div v-else-if="!loadFailed" class="al-brief" :class="brief.tone">
         <div class="al-brief-ico">
           <WarningOutline v-if="brief.tone !== 'calm'" />
           <CheckmarkCircleOutline v-else />
@@ -35,25 +49,57 @@
       </div>
 
       <div class="kpi-row">
-        <div class="kpi" :class="{ 'kpi-danger': unacked.length > 0 }">
+        <div class="kpi" :class="{ 'kpi-danger': !firstLoading && !loadFailed && unacked.length > 0 }">
           <div class="l"><AlertCircleOutline />正在响</div>
-          <div class="v tnum">{{ openList.length }}</div>
-          <div class="d">{{ needAck.length ? `${needAck.length} 条还没人认领` : '要认领的都接了' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b al-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ openList.length }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b al-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ needAck.length ? `${needAck.length} 条还没人认领` : '要认领的都接了' }}</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><PulseOutline />24 小时新增</div>
-          <div class="v tnum">{{ last24 }}</div>
-          <div class="d">{{ mergedCount ? `另有 ${mergedCount} 条被同因合并` : '没有重复推送' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b al-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ last24 }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b al-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ mergedCount ? `另有 ${mergedCount} 条被同因合并` : '没有重复推送' }}</template>
+          </div>
         </div>
-        <div class="kpi" :class="{ accent: !overAck }">
+        <div class="kpi" :class="{ accent: !firstLoading && !loadFailed && !overAck }">
           <div class="l"><TimeOutline />平均认领</div>
-          <div class="v tnum al-kv-sm">{{ mttaText }}</div>
-          <div class="d">{{ overAck ? `${overAck} 条超过自己的时限` : '都在时限内' }}</div>
+          <div class="v tnum al-kv-sm">
+            <span v-if="firstLoading" class="sk-b al-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ mttaText }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b al-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ overAck ? `${overAck} 条超过自己的时限` : '都在时限内' }}</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><CheckmarkCircleOutline />平均恢复</div>
-          <div class="v tnum al-kv-sm">{{ mttrText }}</div>
-          <div class="d">{{ slowest ? `最慢一条 ${slowest}` : '还没有恢复记录' }}</div>
+          <div class="v tnum al-kv-sm">
+            <span v-if="firstLoading" class="sk-b al-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ mttrText }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b al-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ slowest ? `最慢一条 ${slowest}` : '还没有恢复记录' }}</template>
+          </div>
         </div>
       </div>
 
@@ -71,7 +117,18 @@
             <span><i class="m" />提示</span>
           </div>
         </div>
-        <div class="al-bars">
+        <div
+          v-if="firstLoading"
+          class="al-bars al-bars--mirror"
+          aria-busy="true"
+          aria-label="正在加载过去 24 小时告警节奏"
+        >
+          <div v-for="n in 24" :key="n" class="al-barcol al-barcol--mirror">
+            <span class="sk-b al-m-bar" :style="{ height: 10 + ((n * 11) % 36) + 'px' }" />
+          </div>
+        </div>
+        <div v-else-if="loadFailed" class="al-rhythm-empty">加载失败，过去 24 小时的告警节奏暂未取到。</div>
+        <div v-else class="al-bars">
           <div
             v-for="b in buckets"
             :key="b.hour"
@@ -87,22 +144,69 @@
       </div>
 
       <!-- ============ 主体 ============ -->
-      <div class="al-body">
+      <div v-if="loadFailed" class="card empty-state al-loaderr">
+        <WarningOutline />
+        <b>告警数据加载失败</b>
+        <span>没有取到告警列表、抑制规则与静默记录；请检查网络或服务后重试。</span>
+        <AButton
+          size="sm"
+          variant="primary"
+          style="margin-top: 10px"
+          :loading="loading"
+          :disabled="loading"
+          @click="load(true)"
+        >
+          <RefreshOutline />重新加载
+        </AButton>
+      </div>
+
+      <div v-else class="al-body">
         <div class="al-col-main">
           <div class="al-tabs">
             <button :class="{ on: tab === 'stream' }" @click="tab = 'stream'">
-              告警流<span class="n">{{ openList.length }}</span>
+              告警流<span v-if="!firstLoading" class="n">{{ openList.length }}</span>
             </button>
             <button :class="{ on: tab === 'rules' }" @click="tab = 'rules'">
-              抑制规则<span class="n">{{ rules.filter((r) => r.enabled).length }}/{{ rules.length }}</span>
+              抑制规则<span v-if="!firstLoading" class="n">{{ rules.filter((r) => r.enabled).length }}/{{ rules.length }}</span>
             </button>
             <button :class="{ on: tab === 'log' }" @click="tab = 'log'">
-              恢复记录<span class="n">{{ resolvedList.length }}</span>
+              恢复记录<span v-if="!firstLoading" class="n">{{ resolvedList.length }}</span>
             </button>
           </div>
 
+          <!-- 首屏镜像骨架：工具条 + 4 条告警条目（严重度 / 标题 / 标签 / 摘要两行 / 元信息 / 右侧操作） -->
+          <template v-if="firstLoading">
+            <div class="al-toolbar al-toolbar--mirror" aria-busy="true" aria-label="正在加载告警列表">
+              <span class="sk-b al-m-seg" />
+              <span class="sk-b al-m-search" />
+            </div>
+            <div class="al-list">
+              <article v-for="n in 4" :key="n" class="al-item al-item--mirror">
+                <div class="al-item-main">
+                  <div class="al-item-top">
+                    <span class="sk-b al-m-sev" />
+                    <span class="sk-b al-m-title" />
+                    <span class="sk-b al-m-tag" />
+                  </div>
+                  <span class="sk-b al-m-sum" />
+                  <span class="sk-b al-m-sum short" />
+                  <div class="al-meta">
+                    <span class="sk-b al-m-meta" />
+                    <span class="sk-b al-m-meta sm" />
+                    <span class="sk-b al-m-meta lg" />
+                  </div>
+                </div>
+                <div class="al-acts">
+                  <span class="sk-b al-m-act" />
+                  <span class="sk-b al-m-act ghost" />
+                  <span class="sk-b al-m-act icon" />
+                </div>
+              </article>
+            </div>
+          </template>
+
           <!-- ---------- 告警流 ---------- -->
-          <template v-if="tab === 'stream'">
+          <template v-else-if="tab === 'stream'">
             <div class="al-toolbar">
               <div class="seg al-seg">
                 <button v-for="f in FILTERS" :key="f.key" :class="{ on: filter === f.key }" @click="filter = f.key">
@@ -115,11 +219,7 @@
               </div>
             </div>
 
-            <div v-if="loading" class="al-list">
-              <div v-for="i in 4" :key="i" class="al-skel" />
-            </div>
-
-            <div v-else-if="!list.length" class="card al-empty">
+            <div v-if="!list.length" class="card al-empty">
               <CheckmarkCircleOutline v-if="filter !== 'unacked'" />
               <ShieldCheckmarkOutline v-else />
               <b>{{ filter === 'unacked' ? '没有没人接的告警' : '这一类里没有告警' }}</b>
@@ -187,29 +287,43 @@
                 <div class="al-acts" @click.stop>
                   <!-- 凭据类不给「认领」：它等的是排期不是认领，给了按钮就会有人点，
                        点完这把坏钥匙还是坏的，只是看上去有人在管 -->
-                  <button v-if="a.state === 'firing' && !isCred(a)" class="btn btn-sm btn-primary" @click="ack(a)">认领</button>
+                  <AButton
+                    v-if="a.state === 'firing' && !isCred(a)"
+                    size="sm"
+                    variant="primary"
+                    :loading="ackBusy === a.id"
+                    :disabled="ackBusy !== null"
+                    @click="ack(a)"
+                  >
+                    认领
+                  </AButton>
                   <!-- 凭据类多给一个「去换钥匙」：静默不会修好一把坏钥匙 -->
-                  <button
+                  <AButton
                     v-if="isCred(a) && a.state !== 'resolved' && a.state !== 'false'"
-                    class="btn btn-sm al-hide-sm"
+                    size="sm"
+                    class="al-hide-sm"
                     @click="goCred(a)"
                   >
                     {{ a.credKind === 'leaked' ? '去处置' : a.credKind === 'overdue' ? '去排期' : '去轮换' }}
-                  </button>
-                  <button
+                  </AButton>
+                  <AButton
                     v-if="a.state !== 'resolved' && a.state !== 'false' && !isCred(a)"
-                    class="btn btn-sm btn-ghost al-hide-sm"
+                    size="sm"
+                    variant="ghost"
+                    class="al-hide-sm"
                     @click="openSilence(a)"
                   >
                     静默
-                  </button>
-                  <button
+                  </AButton>
+                  <AButton
                     v-if="a.state !== 'resolved' && a.state !== 'false'"
-                    class="btn btn-sm btn-ghost al-hide-sm"
+                    size="sm"
+                    variant="ghost"
+                    class="al-hide-sm"
                     @click="openClose(a, 'resolve')"
                   >
                     关单
-                  </button>
+                  </AButton>
                   <button class="icon-btn al-go" title="看详情" @click="openDetail(a)"><ChevronForwardOutline /></button>
                 </div>
               </article>
@@ -227,7 +341,14 @@
                   <span class="al-rule-act" :class="RULE_ACTION[r.action].tone">{{ RULE_ACTION[r.action].label }}</span>
                   <b>{{ r.name }}</b>
                   <span class="al-rule-hits tnum">24h 命中 {{ r.hits24h }} 次</span>
-                  <button class="al-switch" :class="{ on: r.enabled }" :disabled="!!acting" @click="toggleRule(r)">
+                  <button
+                    class="al-switch"
+                    :class="{ on: r.enabled, 'is-busy': ruleBusy === r.id }"
+                    :disabled="ruleBusy !== null"
+                    :aria-busy="ruleBusy === r.id ? 'true' : undefined"
+                    :aria-label="r.enabled ? `停用规则 ${r.name}` : `启用规则 ${r.name}`"
+                    @click="toggleRule(r)"
+                  >
                     <i />
                   </button>
                 </div>
@@ -295,6 +416,27 @@
 
         <!-- ---------- 右栏 ---------- -->
         <aside class="al-col-side">
+          <template v-if="firstLoading">
+            <div
+              v-for="n in 3"
+              :key="n"
+              class="card al-sidecard al-sidecard--mirror"
+              aria-busy="true"
+              aria-label="正在加载告警侧栏"
+            >
+              <div class="al-sidehead">
+                <span class="sk-b al-m-sidea" />
+                <div style="flex: 1">
+                  <span class="sk-b al-m-stitle" />
+                  <span class="sk-b al-m-ssub" />
+                </div>
+              </div>
+              <span class="sk-b al-m-sline" />
+              <span class="sk-b al-m-sline" />
+              <span class="sk-b al-m-sline short" />
+            </div>
+          </template>
+          <template v-else>
           <div class="card al-sidecard">
             <div class="al-sidehead">
               <span class="al-sidea"><FlashOutline /></span>
@@ -307,8 +449,8 @@
                 {{ storm.spanMin }} 分钟内反复触发，对象 {{ storm.target }}。已合并成一条，别一个个回。
               </div>
               <div class="al-side-acts">
-                <button class="btn btn-sm" @click="focusStorm">看合并后的</button>
-                <button class="btn btn-sm btn-ghost" @click="silenceStorm">静默 15 分钟</button>
+                <AButton size="sm" @click="focusStorm">看合并后的</AButton>
+                <AButton size="sm" variant="ghost" @click="silenceStorm">静默 15 分钟</AButton>
               </div>
             </template>
             <div v-else class="al-side-empty">
@@ -335,8 +477,24 @@
                 <div class="al-sitem-r">{{ s.reason }} · {{ s.by }}</div>
                 <div class="al-sitem-b">
                   <span>{{ s.scope }}</span>
-                  <button class="al-link" @click="extendSilence(s)">延长 30 分</button>
-                  <button class="al-link danger" @click="endSilence(s)">取消</button>
+                  <button
+                    class="al-link"
+                    :class="{ 'is-busy': extendBusy === s.id }"
+                    :disabled="extendBusy !== null || endBusy !== null"
+                    :aria-busy="extendBusy === s.id ? 'true' : undefined"
+                    @click="extendSilence(s)"
+                  >
+                    延长 30 分
+                  </button>
+                  <button
+                    class="al-link danger"
+                    :class="{ 'is-busy': endBusy === s.id }"
+                    :disabled="extendBusy !== null || endBusy !== null"
+                    :aria-busy="endBusy === s.id ? 'true' : undefined"
+                    @click="endSilence(s)"
+                  >
+                    取消
+                  </button>
                 </div>
               </div>
             </div>
@@ -358,6 +516,7 @@
               </div>
             </div>
           </div>
+          </template>
         </aside>
       </div>
     </div>
@@ -378,6 +537,9 @@
         <span class="al-state" :class="STATE_META[cur.state].tone">{{ STATE_META[cur.state].label }}</span>
         <span v-if="cur.repeat7d > 1" class="al-repeat"><RepeatOutline />7 天第 {{ cur.repeat7d }} 次</span>
       </template>
+          <div v-if="detailSyncing" class="al-detail-sync" role="status">
+            <AppSpinner size="sm" label="正在同步这条告警的最新状态…" />
+          </div>
           <div class="al-next" :class="nextTone">
             <span>下一步</span>
             <b>{{ nextStepOf(cur) }}</b>
@@ -392,7 +554,7 @@
             <p>{{ credPolicy(cur)?.hint }}</p>
             <div class="al-cred-f">
               <span>静默：{{ credSilenceCap(cur) ? `最长 ${credSilenceCap(cur) / 60} 小时` : '不允许' }}</span>
-              <button class="btn btn-sm btn-primary" @click="goCred(cur)">{{ credPolicy(cur)?.action }}</button>
+              <AButton size="sm" variant="primary" @click="goCred(cur)">{{ credPolicy(cur)?.action }}</AButton>
             </div>
           </div>
 
@@ -484,42 +646,46 @@
           </div>
 
       <template #foot>
-          <button v-if="cur.state === 'firing' && !isCred(cur)" class="btn btn-primary" :disabled="!!acting" @click="ack(cur)">认领</button>
-          <button
+          <AButton
+            v-if="cur.state === 'firing' && !isCred(cur)"
+            variant="primary"
+            :loading="ackBusy === cur.id"
+            :disabled="ackBusy !== null"
+            @click="ack(cur)"
+          >
+            认领
+          </AButton>
+          <AButton
             v-if="isCred(cur) && cur.state !== 'resolved' && cur.state !== 'false'"
-            class="btn"
             @click="goCred(cur)"
           >
             {{ cur.credKind ? shortActionOf(cur.credKind) : '去处理' }}
-          </button>
-          <button
+          </AButton>
+          <AButton
             v-if="cur.state !== 'resolved' && cur.state !== 'false' && (!isCred(cur) || cur.credKind !== 'leaked')"
-            class="btn"
             @click="openSilence(cur)"
           >
             静默
-          </button>
-          <button
+          </AButton>
+          <AButton
             v-if="cur.state !== 'resolved' && cur.state !== 'false'"
-            class="btn"
             @click="openEscalate()"
           >
             升级
-          </button>
-          <button
+          </AButton>
+          <AButton
             v-if="cur.state !== 'resolved' && cur.state !== 'false'"
-            class="btn"
             @click="openClose(cur, 'resolve')"
           >
             关单
-          </button>
-          <button
+          </AButton>
+          <AButton
             v-if="cur.state !== 'resolved' && cur.state !== 'false'"
-            class="btn btn-ghost"
+            variant="ghost"
             @click="openClose(cur, 'false')"
           >
             误报
-          </button>
+          </AButton>
       </template>
     </AuroraDrawer>
 
@@ -531,7 +697,7 @@
       :icon="MoonOutline"
       tone="warn"
       size="sm"
-      :busy="!!acting"
+      :busy="silenceBusy"
       @close="silenceFor = null"
     >
       <div class="al-form">
@@ -566,8 +732,10 @@
       </div>
       <template #foot>
         <span class="left">会写进审计日志</span>
-        <button class="btn btn-ghost" @click="silenceFor = null">取消</button>
-        <button class="btn btn-primary" :disabled="!!acting" @click="doSilence">确认静默</button>
+        <AButton variant="ghost" :disabled="silenceBusy" @click="silenceFor = null">取消</AButton>
+        <AButton variant="primary" :loading="silenceBusy" :disabled="silenceBusy" @click="doSilence">
+          {{ silenceFor.alert ? '确认静默' : '确认全局静默' }}
+        </AButton>
       </template>
     </AppModal>
 
@@ -579,7 +747,7 @@
       :icon="closeFor.mode === 'resolve' ? CheckmarkCircleOutline : ShieldOutline"
       :tone="closeFor.mode === 'resolve' ? 'accent' : 'warn'"
       size="sm"
-      :busy="!!acting"
+      :busy="closeBusy"
       @close="closeFor = null"
     >
       <div class="al-form">
@@ -608,10 +776,10 @@
       </div>
       <template #foot>
         <span class="left">写下的这句话，下次同因复发时会被翻出来</span>
-        <button class="btn btn-ghost" @click="closeFor = null">取消</button>
-        <button class="btn btn-primary" :disabled="!!acting" @click="doClose">
+        <AButton variant="ghost" :disabled="closeBusy" @click="closeFor = null">取消</AButton>
+        <AButton variant="primary" :loading="closeBusy" :disabled="closeBusy" @click="doClose">
           {{ closeFor.mode === 'resolve' ? '关闭' : '标记误报' }}
-        </button>
+        </AButton>
       </template>
     </AppModal>
 
@@ -622,7 +790,7 @@
       subtitle="升级后对方会收到通知，并接手这条告警"
       :icon="ArrowUpOutline"
       size="sm"
-      :busy="!!acting"
+      :busy="escalateBusy"
       @close="escalateFor = null"
     >
       <div class="al-people">
@@ -639,12 +807,18 @@
       </div>
       <template #foot>
         <span class="left">升级不会自动静默，原值班仍能看到</span>
-        <button class="btn btn-ghost" @click="escalateFor = null">取消</button>
-        <button class="btn btn-primary" :disabled="!!acting || !escalateFor.to" @click="doEscalate">确认升级</button>
+        <AButton variant="ghost" :disabled="escalateBusy" @click="escalateFor = null">取消</AButton>
+        <AButton
+          variant="primary"
+          :loading="escalateBusy"
+          :disabled="escalateBusy || !escalateFor.to"
+          @click="doEscalate"
+        >
+          确认升级
+        </AButton>
       </template>
     </AppModal>
 
-    <div v-if="toastText" class="al-toast" :class="toastTone">{{ toastText }}</div>
   </section>
 </template>
 
@@ -676,8 +850,12 @@ import {
   NotificationsOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import AppSpinner from '../components/AppSpinner.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import { vSheet } from '../sheet';
 import { vRow } from '../a11y';
 import {
@@ -720,8 +898,20 @@ function sevTone(sev: Sev): 'danger' | 'warn' | 'info' | 'neutral' {
 const route = useRoute();
 const router = useRouter();
 
-const loading = ref(false);
-const acting = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !alerts.value.length && !firstLoading.value);
+const detailSyncing = ref(false);
+const ackBusy = ref<number | null>(null);
+const silenceBusy = ref(false);
+const closeBusy = ref(false);
+const escalateBusy = ref(false);
+const ruleBusy = ref<number | null>(null);
+const extendBusy = ref<number | null>(null);
+const endBusy = ref<number | null>(null);
 const alerts = ref<Alert[]>([]);
 const rules = ref<AlertRule[]>([]);
 const silences = ref<AlertSilence[]>([]);
@@ -742,10 +932,6 @@ const silenceFor = ref<{ alert: Alert | null; minutes: number; reason: string; e
 const silenceCap = computed(() => (silenceFor.value?.alert ? credSilenceCap(silenceFor.value.alert) : 1440));
 const closeFor = ref<{ alert: Alert; mode: 'resolve' | 'false'; note: string; err: string } | null>(null);
 const escalateFor = ref<{ alert: Alert; to: string } | null>(null);
-
-const toastText = ref('');
-const toastTone = ref('ok');
-let toastTimer: any = null;
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'open', label: '正在响' },
@@ -770,38 +956,43 @@ const ESCALATE_TO = [
   { name: '陈迟', role: '值班主管' },
 ];
 
-function toast(text: string, tone = 'ok') {
-  toastText.value = text;
-  toastTone.value = tone;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastText.value = ''), 2800);
-}
-
 /* ---------------- 数据 ---------------- */
-async function load() {
-  loading.value = true;
+/** silent = 后台同步（打开详情抽屉时），不动页面 loading，不弹失败提示，保留现有数据 */
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<any>('GET', '/alerts/overview');
-    if (res && res.code !== 0) {
-      toast(res.msg || '加载失败', 'danger');
-      return;
-    }
+    const res = await api<any>('GET', '/alerts/overview', undefined, { force });
+    if (res && res.code !== 0) throw new Error(res.msg || '加载失败');
     const d = res?.data ?? res ?? {};
     alerts.value = d.alerts || [];
     rules.value = d.rules || [];
     silences.value = d.silences || [];
     if (!base.value) base.value = Date.now();
-    if (cur.value) cur.value = alerts.value.find((x) => x.id === cur.value!.id) || null;
+    loadedOnce.value = true;
+    loadError.value = false;
+    if (cur.value) {
+      const fresh = alerts.value.find((x) => x.id === cur.value!.id) || null;
+      if (fresh) cur.value = fresh;
+      else if (!silent) cur.value = null;
+    }
     // 从凭据页点「去告警中心」进来：直接把那一条摊开，不用人在列表里找
     const focus = Number(route.query.focus || 0);
     if (focus && !cur.value) {
       const hit = alerts.value.find((x) => Number(x.id) === focus);
       if (hit) cur.value = hit;
     }
-  } catch {
-    toast('加载失败，稍后再试', 'danger');
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error('刷新失败，当前显示的是上一次的告警列表');
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -991,6 +1182,18 @@ function goTarget(a: Alert) {
 
 function openDetail(a: Alert) {
   cur.value = a;
+  syncDetail();
+}
+
+/** 详情抽屉打开时后台同步一次最新状态：保留当前内容，抽屉内显示同步指示 */
+async function syncDetail() {
+  if (detailSyncing.value || inflight.value) return;
+  detailSyncing.value = true;
+  try {
+    await load(false, true);
+  } finally {
+    detailSyncing.value = false;
+  }
 }
 
 function focusStorm() {
@@ -1000,30 +1203,36 @@ function focusStorm() {
   kw.value = storm.value.target;
 }
 
-async function post(path: string, body: any, okMsg?: string) {
-  acting.value = true;
+function openSilenceGlobal() {
+  silenceFor.value = { alert: null, minutes: 60, reason: '', err: '' };
+}
+
+/** 统一写接口：只判断结果，不弹提示；文案由调用方带上对象名 */
+async function postAction(path: string, body: any): Promise<{ ok: boolean; msg: string; data?: any }> {
   try {
     const res = await api<any>('POST', path, body);
-    if (res && res.code !== 0) {
-      toast(res.msg || '操作失败', 'danger');
-      return false;
-    }
-    await load();
-    toast(okMsg || res?.msg || '已处理');
-    return true;
+    if (res && res.code !== 0) return { ok: false, msg: res.msg || '操作失败' };
+    return { ok: true, msg: res?.msg || '', data: res?.data };
   } catch {
-    toast('操作失败，稍后再试', 'danger');
-    return false;
-  } finally {
-    acting.value = false;
+    return { ok: false, msg: '网络异常，请稍后再试' };
   }
 }
 
 async function ack(a: Alert) {
-  const ok = await post('/alerts/ack', { id: a.id }, '已认领，接下来就看你的了');
-  if (ok) {
+  if (ackBusy.value !== null) return;
+  ackBusy.value = a.id;
+  try {
+    const r = await postAction('/alerts/ack', { id: a.id });
+    if (!r.ok) {
+      appToast.error(`认领「${a.title}」失败：${r.msg}`);
+      return;
+    }
+    await load(true);
     const fresh = alerts.value.find((x) => x.id === a.id);
     if (fresh && cur.value?.id === a.id) cur.value = fresh;
+    appToast.ok(`已认领「${a.title}」`);
+  } finally {
+    ackBusy.value = null;
   }
 }
 
@@ -1036,7 +1245,7 @@ function openSilence(a: Alert | null) {
 
 async function doSilence() {
   const f = silenceFor.value;
-  if (!f) return;
+  if (!f || silenceBusy.value) return;
   const err = validateSilence(f.minutes, f.reason, f.alert ? credSilenceCap(f.alert) : 1440);
   if (err) {
     f.err = err;
@@ -1050,22 +1259,46 @@ async function doSilence() {
       f.err = '现在没有正在响的告警，不用静默';
       return;
     }
-    acting.value = true;
-    for (const a of targets) {
-      await api('POST', '/alerts/silence', { id: a.id, minutes: f.minutes, reason: f.reason });
+    silenceBusy.value = true;
+    try {
+      let okCount = 0;
+      const failed: string[] = [];
+      for (const a of targets) {
+        const r = await postAction('/alerts/silence', { id: a.id, minutes: f.minutes, reason: f.reason });
+        if (r.ok) okCount += 1;
+        else failed.push(a.title);
+      }
+      if (okCount) {
+        silenceFor.value = null;
+        await load(true);
+      }
+      if (!failed.length) {
+        appToast.ok(`已全局静默 ${okCount} 条告警，${f.minutes} 分钟后恢复推送`);
+      } else if (okCount) {
+        const names = failed.slice(0, 2).join('、') + (failed.length > 2 ? ` 等 ${failed.length} 条` : '');
+        appToast.warn(`已全局静默 ${okCount} 条，${names}失败，可稍后重试`);
+      } else {
+        f.err = `全部 ${failed.length} 条静默失败，请检查服务后重试`;
+      }
+    } finally {
+      silenceBusy.value = false;
     }
-    acting.value = false;
-    silenceFor.value = null;
-    await load();
-    toast(`已静默 ${targets.length} 条，${f.minutes} 分钟后恢复推送`);
     return;
   }
-  const ok = await post(
-    '/alerts/silence',
-    { id: f.alert.id, minutes: f.minutes, reason: f.reason },
-    `已静默 ${f.minutes} 分钟，期间仍会记录`,
-  );
-  if (ok) silenceFor.value = null;
+  silenceBusy.value = true;
+  try {
+    const r = await postAction('/alerts/silence', { id: f.alert.id, minutes: f.minutes, reason: f.reason });
+    if (!r.ok) {
+      f.err = r.msg;
+      appToast.error(`静默「${f.alert.title}」失败：${r.msg}`);
+      return;
+    }
+    silenceFor.value = null;
+    await load(true);
+    appToast.ok(`已静默「${f.alert.title}」${f.minutes} 分钟，期间仍会记录`);
+  } finally {
+    silenceBusy.value = false;
+  }
 }
 
 async function silenceStorm() {
@@ -1076,22 +1309,45 @@ async function silenceStorm() {
 }
 
 async function extendSilence(s: AlertSilence) {
-  const ok = await post('/alerts/silence', {
-    id: alerts.value.find((a) => a.target.name === s.target)?.id || 0,
-    minutes: 30,
-    reason: `${s.reason}（延长 30 分钟）`,
-  });
-  if (!ok) toast('延长失败：这条告警可能已经关了', 'danger');
+  if (extendBusy.value !== null || endBusy.value !== null) return;
+  extendBusy.value = s.id;
+  try {
+    const r = await postAction('/alerts/silence', {
+      id: alerts.value.find((a) => a.target.name === s.target)?.id || 0,
+      minutes: 30,
+      reason: `${s.reason}（延长 30 分钟）`,
+    });
+    if (!r.ok) {
+      appToast.error(`延长「${s.target}」的静默失败：${r.msg}`);
+      return;
+    }
+    await load(true);
+    appToast.ok(`已把「${s.target}」的静默再延长 30 分钟`);
+  } finally {
+    extendBusy.value = null;
+  }
 }
 
-function endSilence(s: AlertSilence) {
-  const a = alerts.value.find((x) => x.target.name === s.target);
-  if (!a) {
-    silences.value = silences.value.filter((x) => x.id !== s.id);
-    toast('已取消静默');
-    return;
+async function endSilence(s: AlertSilence) {
+  if (extendBusy.value !== null || endBusy.value !== null) return;
+  endBusy.value = s.id;
+  try {
+    const a = alerts.value.find((x) => x.target.name === s.target);
+    if (!a) {
+      silences.value = silences.value.filter((x) => x.id !== s.id);
+      appToast.ok(`已取消「${s.target}」的静默`);
+      return;
+    }
+    const r = await postAction('/alerts/resolve', { id: a.id, note: '提前结束静默，确认问题已处理' });
+    if (!r.ok) {
+      appToast.error(`结束「${s.target}」的静默失败：${r.msg}`);
+      return;
+    }
+    await load(true);
+    appToast.ok(`已结束「${s.target}」的静默并关闭这条告警`);
+  } finally {
+    endBusy.value = null;
   }
-  post('/alerts/resolve', { id: a.id, note: '提前结束静默，确认问题已处理' }, '已结束静默并关闭这条告警');
 }
 
 function openClose(a: Alert, mode: 'resolve' | 'false') {
@@ -1100,33 +1356,67 @@ function openClose(a: Alert, mode: 'resolve' | 'false') {
 
 async function doClose() {
   const f = closeFor.value;
-  if (!f) return;
+  if (!f || closeBusy.value) return;
   const err = validateClose(f.note);
   if (err) {
     f.err = err;
     return;
   }
-  const path = f.mode === 'resolve' ? '/alerts/resolve' : '/alerts/false';
-  const ok = await post(path, { id: f.alert.id, note: f.note, reason: f.note }, f.mode === 'resolve' ? '已关闭，恢复记录里能查到' : '已记为误报');
-  if (ok) {
+  closeBusy.value = true;
+  try {
+    const path = f.mode === 'resolve' ? '/alerts/resolve' : '/alerts/false';
+    const r = await postAction(path, { id: f.alert.id, note: f.note, reason: f.note });
+    if (!r.ok) {
+      f.err = r.msg;
+      appToast.error(`${f.mode === 'resolve' ? '关闭' : '标记误报'}「${f.alert.title}」失败：${r.msg}`);
+      return;
+    }
     closeFor.value = null;
+    await load(true);
     if (cur.value?.id === f.alert.id) cur.value = alerts.value.find((x) => x.id === f.alert.id) || null;
+    appToast.ok(
+      f.mode === 'resolve'
+        ? `已关闭「${f.alert.title}」，恢复记录里能查到`
+        : `已将「${f.alert.title}」标记为误报`,
+    );
+  } finally {
+    closeBusy.value = false;
   }
 }
 
 async function doEscalate() {
   const f = escalateFor.value;
-  if (!f || !f.to) return;
-  const ok = await post('/alerts/escalate', { id: f.alert.id, to: f.to }, `已升级给 ${f.to}`);
-  if (ok) {
+  if (!f || !f.to || escalateBusy.value) return;
+  escalateBusy.value = true;
+  try {
+    const r = await postAction('/alerts/escalate', { id: f.alert.id, to: f.to });
+    if (!r.ok) {
+      appToast.error(`升级「${f.alert.title}」失败：${r.msg}`);
+      return;
+    }
     escalateFor.value = null;
+    await load(true);
     if (cur.value?.id === f.alert.id) cur.value = alerts.value.find((x) => x.id === f.alert.id) || null;
+    appToast.ok(`已将「${f.alert.title}」升级给 ${f.to}`);
+  } finally {
+    escalateBusy.value = false;
   }
 }
 
 async function toggleRule(r: AlertRule) {
-  const ok = await post('/alerts/rule', { id: r.id }, r.enabled ? '规则已停用，告警会按原样推送' : '规则已启用');
-  if (!ok) return;
+  if (ruleBusy.value !== null) return;
+  ruleBusy.value = r.id;
+  try {
+    const res = await postAction('/alerts/rule', { id: r.id });
+    if (!res.ok) {
+      appToast.error(`切换规则「${r.name}」失败：${res.msg}`);
+      return;
+    }
+    await load(true);
+    appToast.ok(r.enabled ? `规则「${r.name}」已停用，告警会按原样推送` : `规则「${r.name}」已启用`);
+  } finally {
+    ruleBusy.value = null;
+  }
 }
 
 /* ---------------- 生命周期 ---------------- */
@@ -1137,7 +1427,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearInterval(timer);
-  clearTimeout(toastTimer);
 });
 
 </script>
@@ -1620,8 +1909,12 @@ onBeforeUnmount(() => {
   stroke-width: 1.8;
 }
 .al-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--text-2);
   cursor: pointer;
+  border-radius: 4px;
   border-bottom: 1px dotted color-mix(in srgb, var(--text-3) 40%, transparent);
 }
 .al-target:hover {
@@ -1653,27 +1946,198 @@ onBeforeUnmount(() => {
   color: var(--text-4);
 }
 
-/* 骨架 / 空态 */
-.al-skel {
-  height: 96px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: linear-gradient(
-    100deg,
-    var(--surface) 20%,
-    color-mix(in srgb, var(--text) 5%, var(--surface)) 40%,
-    var(--surface) 60%
-  );
-  background-size: 240% 100%;
-  animation: al-shine 1.4s linear infinite;
+/* ================= 首屏镜像骨架 / 错误态 ================= */
+.al-brief--mirror::before {
+  background: var(--line-2);
 }
-@keyframes al-shine {
-  from {
-    background-position: 140% 0;
-  }
-  to {
-    background-position: -40% 0;
-  }
+.al-m-bico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: 0 0 auto;
+}
+.al-m-btitle {
+  display: block;
+  width: 42%;
+  height: 12px;
+  border-radius: 6px;
+}
+.al-m-bsub {
+  display: block;
+  width: 68%;
+  height: 9px;
+  margin-top: 4px;
+}
+.al-m-bbtn {
+  width: 104px;
+  height: 26px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.al-m-kpi {
+  display: inline-block;
+  width: 56px;
+  height: 21px;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+.al-m-kpid {
+  display: block;
+  width: 72%;
+  height: 9px;
+  border-radius: 5px;
+  margin-top: 1px;
+}
+.al-barcol--mirror {
+  justify-content: flex-end;
+}
+.al-m-bar {
+  display: block;
+  width: 100%;
+  max-width: 26px;
+  border-radius: 2px 2px 0 0;
+}
+.al-rhythm-empty {
+  padding: 24px 0 18px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  text-align: center;
+}
+.al-toolbar--mirror {
+  pointer-events: none;
+}
+.al-m-seg {
+  display: inline-block;
+  width: 236px;
+  height: 30px;
+  border-radius: 8px;
+}
+.al-m-search {
+  display: inline-block;
+  width: 200px;
+  height: 30px;
+  border-radius: 8px;
+}
+.al-item--mirror {
+  cursor: default;
+}
+.al-item--mirror:hover {
+  border-color: var(--line);
+  background: var(--surface);
+}
+.al-m-sev {
+  display: inline-block;
+  width: 34px;
+  height: 16px;
+  border-radius: 5px;
+}
+.al-m-title {
+  display: inline-block;
+  width: 38%;
+  height: 13px;
+  border-radius: 6px;
+}
+.al-m-tag {
+  display: inline-block;
+  width: 58px;
+  height: 14px;
+  border-radius: 5px;
+}
+.al-m-sum {
+  display: block;
+  width: 92%;
+  height: 10px;
+  border-radius: 5px;
+  margin-top: 9px;
+}
+.al-m-sum.short {
+  width: 64%;
+  margin-top: 6px;
+}
+.al-m-meta {
+  display: inline-block;
+  width: 96px;
+  height: 10px;
+  border-radius: 5px;
+}
+.al-m-meta.sm {
+  width: 72px;
+}
+.al-m-meta.lg {
+  width: 132px;
+}
+.al-m-act {
+  display: inline-block;
+  width: 46px;
+  height: 26px;
+  border-radius: 8px;
+}
+.al-m-act.ghost {
+  width: 46px;
+}
+.al-m-act.icon {
+  width: 26px;
+}
+.al-sidecard--mirror .al-sidehead {
+  margin-bottom: 12px;
+}
+.al-m-sidea {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+.al-m-stitle {
+  display: block;
+  width: 44%;
+  height: 11px;
+  border-radius: 5px;
+}
+.al-m-ssub {
+  display: block;
+  width: 60%;
+  height: 8px;
+  margin-top: 4px;
+}
+.al-m-sline {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  margin-top: 8px;
+}
+.al-m-sline.short {
+  width: 62%;
+}
+.al-loaderr {
+  padding: 46px 20px;
+}
+.al-loaderr svg {
+  width: 26px;
+  height: 26px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.5;
+  opacity: 0.85;
+}
+.al-loaderr b {
+  font-size: 13.5px;
+  color: var(--text);
+}
+.al-loaderr span {
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.6;
+  max-width: 420px;
+}
+.al-detail-sync {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .al-empty {
   display: flex;
@@ -2694,38 +3158,6 @@ onBeforeUnmount(() => {
   font-style: normal;
   font-size: 10.5px;
   color: var(--text-4);
-}
-
-/* ================= toast ================= */
-.al-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 9px 16px;
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--surface) 88%, #000);
-  border: 1px solid var(--line-2);
-  color: var(--text);
-  font-size: 12px;
-  box-shadow: 0 18px 50px -16px rgba(0, 0, 0, 0.7);
-  animation: al-toastin var(--dur-3) var(--ease);
-  max-width: 86vw;
-}
-.al-toast.danger {
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-  color: var(--danger);
-}
-@keyframes al-toastin {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 12px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
 }
 
 /* ================= 响应式 ================= */

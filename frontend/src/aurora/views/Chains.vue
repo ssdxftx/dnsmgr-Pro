@@ -11,10 +11,10 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn" :disabled="loading" @click="load()">
-            <RefreshOutline />{{ loading ? '同步中' : '刷新' }}
-          </button>
-          <button class="btn btn-primary" @click="openEdit()"><AddOutline />新建链</button>
+          <AButton :loading="loading" :disabled="loading" @click="load()">
+            <RefreshOutline />{{ loading ? '同步中…' : '刷新' }}
+          </AButton>
+          <AButton variant="primary" @click="openEdit()"><AddOutline />新建链</AButton>
         </div>
       </div>
 
@@ -74,10 +74,31 @@
       </div>
 
       <!-- ============ 列表 ============ -->
-      <div v-if="loading" class="ch-skel">
-        <div v-for="i in 3" :key="i" class="ch-sk">
-          <span class="ch-sk-b" style="width: 24%" />
-          <span class="ch-sk-b" style="width: 100%; height: 84px" />
+      <div v-if="loading" class="ch-list ch-list--mirror" aria-busy="true" aria-label="正在加载依赖链">
+        <div v-for="i in 3" :key="i" class="ch-card ch-card--mirror">
+          <header class="ch-head">
+            <span class="sk-b ch-m-no" />
+            <div class="ch-name">
+              <span class="sk-b ch-m-title" />
+              <span class="sk-b ch-m-note" />
+            </div>
+            <span class="sk-b ch-m-trig" />
+            <span class="sk-b ch-m-pill" />
+          </header>
+          <div class="ch-flow">
+            <div v-for="j in 3" :key="j" class="ch-step">
+              <div class="ch-node"><span class="ch-node-dot" /></div>
+              <div class="ch-box ch-box--mirror">
+                <span class="sk-b ch-m-boxname" />
+                <span class="sk-b ch-m-boxline" />
+                <span class="sk-b ch-m-boxline short" />
+              </div>
+            </div>
+          </div>
+          <footer class="ch-foot">
+            <div class="ch-say"><span class="sk-b ch-m-say" /><span class="sk-b ch-m-say2" /></div>
+            <span class="sk-b ch-m-btn" />
+          </footer>
         </div>
       </div>
 
@@ -85,8 +106,8 @@
         <GitBranchOutline />
         <div>{{ chains.length ? '没有匹配的链' : '还没有依赖链' }}</div>
         <span>{{ chains.length ? '换个筛选条件或关键词' : '把「签证书 → 部署 → 刷缓存」写成一条链，顺序就不用再靠人记' }}</span>
-        <button v-if="!chains.length" class="btn btn-sm" @click="openEdit()">新建第一条链</button>
-        <button v-else class="btn btn-sm" @click="clearFilter">清空筛选</button>
+        <AButton v-if="!chains.length" size="sm" @click="openEdit()">新建第一条链</AButton>
+        <AButton v-else size="sm" @click="clearFilter">清空筛选</AButton>
       </div>
 
       <div v-else class="ch-list">
@@ -170,9 +191,15 @@
               <button v-if="stuckOf(c)" class="btn btn-sm" @click="openStep(c, stuckOf(c)!.index)">
                 看卡点
               </button>
-              <button class="btn btn-sm btn-ghost" :disabled="runningId === c.id || !c.steps.length" @click="runChain(c)">
+              <AButton
+                size="sm"
+                variant="ghost"
+                :loading="runningId === c.id"
+                :disabled="runningId === c.id || !c.steps.length"
+                @click="runChain(c)"
+              >
                 <PlayOutline />{{ runningId === c.id ? '执行中' : '跑一轮' }}
-              </button>
+              </AButton>
               <AuroraMenu :options="menuOf(c)" @select="(k: string) => onMenu(String(k), c)">
                 <button class="btn btn-sm btn-ghost ch-dots" title="更多"><EllipsisHorizontalOutline /></button>
               </AuroraMenu>
@@ -304,19 +331,18 @@
           </div>
 
       <template #foot>
-        <button class="btn btn-ghost ch-back" @click="openChain(step.chain)">看整条链</button>
+        <AButton variant="ghost" class="ch-back" @click="openChain(step.chain)">看整条链</AButton>
         <span class="ch-spacer" />
-        <button
+        <AButton
           v-if="step.step.mode === 'task' && step.step.taskKey"
-          class="btn"
           @click="goTask(step.step.taskKey)"
         >
           打开任务<ArrowForwardOutline />
-        </button>
-        <button v-if="canSkip(step.step)" class="btn" :disabled="busy" @click="skipStep">跳过这步</button>
-        <button v-if="canRelease(step.step)" class="btn btn-primary" :disabled="busy" @click="askRelease">
+        </AButton>
+        <AButton v-if="canSkip(step.step)" :loading="busy" :disabled="busy" @click="skipStep">跳过这步</AButton>
+        <AButton v-if="canRelease(step.step)" variant="primary" :loading="busy" :disabled="busy" @click="askRelease">
           <PlayForwardOutline />放行
-        </button>
+        </AButton>
       </template>
     </AuroraDrawer>
 
@@ -404,14 +430,19 @@
           </div>
 
       <template #foot>
-        <button class="btn btn-ghost" @click="openEdit(detail)"><CreateOutline />编辑</button>
-        <button class="btn btn-ghost" @click="toggleChain(detail)">
+        <AButton variant="ghost" @click="openEdit(detail)"><CreateOutline />编辑</AButton>
+        <AButton
+          variant="ghost"
+          :loading="togglingId === detail.id"
+          :disabled="togglingId === detail.id"
+          @click="toggleChain(detail)"
+        >
           <PauseOutline v-if="detail.enabled" /><PlayOutline v-else />{{ detail.enabled ? '停用' : '启用' }}
-        </button>
+        </AButton>
         <span class="ch-spacer" />
-        <button class="btn" :disabled="runningId === detail.id" @click="runChain(detail)">
+        <AButton :loading="runningId === detail.id" :disabled="runningId === detail.id" @click="runChain(detail)">
           <PlayOutline />{{ runningId === detail.id ? '执行中' : '跑一轮' }}
-        </button>
+        </AButton>
       </template>
     </AuroraDrawer>
 
@@ -439,10 +470,10 @@
       </div>
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="busy" @click="releaseCtx = null">取消</button>
-        <button class="btn btn-primary" :disabled="busy || !releaseReason.trim()" @click="doRelease">
+        <AButton :disabled="busy" @click="releaseCtx = null">取消</AButton>
+        <AButton variant="primary" :loading="busy" :disabled="busy || !releaseReason.trim()" @click="doRelease">
           {{ busy ? '处理中' : '确认放行' }}
-        </button>
+        </AButton>
       </template>
     </AppModal>
 
@@ -487,7 +518,7 @@
 
         <div class="ch-steps-head">
           <h4>步骤 <em>{{ form.steps.length }}</em></h4>
-          <button class="btn btn-sm" @click="addStep"><AddOutline />加一步</button>
+          <AButton size="sm" @click="addStep"><AddOutline />加一步</AButton>
         </div>
 
         <div v-if="!form.steps.length" class="ch-emptystep">
@@ -539,10 +570,10 @@
         <label class="ch-enable">
           <input v-model="form.enabled" type="checkbox" />保存后立即启用
         </label>
-        <button class="btn" :disabled="saving" @click="closeEdit">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="save">
+        <AButton :disabled="saving" @click="closeEdit">取消</AButton>
+        <AButton variant="primary" :loading="saving" :disabled="saving" @click="save">
           {{ saving ? '保存中' : form.id ? '保存' : '创建' }}
-        </button>
+        </AButton>
       </template>
     </AppModal>
 
@@ -559,13 +590,14 @@
       @confirm="doDelete"
     />
 
-    <div v-if="toastText" class="ch-toast" :class="toastTone">{{ toastText }}</div>
   </section>
 </template>
 
 <script setup lang="ts">
+import AButton from '../components/AButton.vue';
 import AuroraMenu from '../components/AuroraMenu.vue';
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { toast as appToast } from '../toast';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   AddOutline,
@@ -636,6 +668,7 @@ const loading = ref(false);
 const busy = ref(false);
 const saving = ref(false);
 const runningId = ref(0);
+const togglingId = ref(0);
 
 const filter = ref<'all' | 'bad' | 'live' | 'off'>('all');
 const kw = ref('');
@@ -650,14 +683,11 @@ const showEdit = ref(false);
 const form = reactive<any>({ id: 0, name: '', note: '', trigger: 'manual', triggerText: '', triggerDetail: '', enabled: true, steps: [] });
 const catalog = ref<{ key: string; label: string; target: string; kind: string }[]>([]);
 
-const toastText = ref('');
-const toastTone = ref('ok');
-let toastTimer: any = null;
+/** 提示统一走全局 toast：danger / warn / 其它按语义映射，不再维护页内药丸 */
 function toast(text: string, tone = 'ok') {
-  toastText.value = text;
-  toastTone.value = tone;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastText.value = ''), 2800);
+  if (tone === 'danger') appToast.error(text);
+  else if (tone === 'warn') appToast.warn(text);
+  else appToast.ok(text);
 }
 
 const FILTERS = [
@@ -976,7 +1006,7 @@ function askRelease() {
 }
 
 async function doRelease() {
-  if (!releaseCtx.value) return;
+  if (!releaseCtx.value || busy.value) return;
   busy.value = true;
   try {
     const res = await api<any>('POST', '/chains/step', {
@@ -1002,7 +1032,7 @@ async function doRelease() {
 }
 
 async function skipStep() {
-  if (!step.value) return;
+  if (!step.value || busy.value) return;
   busy.value = true;
   try {
     const res = await api<any>('POST', '/chains/step', {
@@ -1024,16 +1054,20 @@ async function skipStep() {
 }
 
 async function toggleChain(c: Chain) {
+  if (togglingId.value) return;
+  togglingId.value = c.id;
   try {
     const res = await api<any>('POST', '/chains/toggle', { id: c.id, enabled: !c.enabled });
     if (res?.code !== 0 && res?.code !== undefined) {
-      toast(res?.msg || '操作失败', 'danger');
+      toast(res?.msg || `「${c.name}」${c.enabled ? '停用' : '启用'}失败`, 'danger');
       return;
     }
-    toast(!c.enabled ? '已启用' : '已停用');
+    toast(`「${c.name}」${!c.enabled ? '已启用' : '已停用'}`);
     await load(true);
   } catch {
-    toast('操作失败', 'danger');
+    toast(`「${c.name}」${c.enabled ? '停用' : '启用'}失败`, 'danger');
+  } finally {
+    togglingId.value = 0;
   }
 }
 
@@ -1055,7 +1089,7 @@ function onMenu(k: string, c: Chain) {
 }
 
 async function doDelete() {
-  if (!pendingDelete.value) return;
+  if (!pendingDelete.value || busy.value) return;
   busy.value = true;
   try {
     const res = await api<any>('POST', '/chains/delete', { id: pendingDelete.value.id });
@@ -1108,10 +1142,9 @@ function onPick(s: any, e: Event) {
   }
 }
 
-async function openEdit(c?: Chain) {
+function openEdit(c?: Chain) {
   showEdit.value = true;
   touched.value = false;
-  await nextTick();
   if (c) {
     form.id = c.id;
     form.name = c.name;
@@ -1180,6 +1213,7 @@ function moveStep(i: number, dir: number) {
 }
 
 async function save() {
+  if (saving.value) return;
   touched.value = true;
   if (hasError.value) {
     toast('先把下面的问题改掉', 'warn');
@@ -1245,7 +1279,6 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
-  clearTimeout(toastTimer);
 });
 </script>
 
@@ -1306,18 +1339,22 @@ onBeforeUnmount(() => {
 .ch-search button svg { width: 13px; height: 13px; }
 .ch-count { margin-left: auto; font-size: 11px; color: var(--text-4); }
 
-/* ---------------- 骨架 ---------------- */
-.ch-skel { display: flex; flex-direction: column; gap: 12px; }
-.ch-sk {
-  display: flex; flex-direction: column; gap: 12px;
-  padding: 16px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
-}
-.ch-sk-b {
-  display: block; height: 12px; border-radius: 6px;
-  background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2));
-  background-size: 200% 100%; animation: chShine 1.6s linear infinite;
-}
-@keyframes chShine { to { background-position: -200% 0; } }
+/* ---------------- 骨架：与真实链卡片同结构（头 / 3 步流程 / 底栏） ---------------- */
+.ch-m-no, .ch-m-title, .ch-m-note, .ch-m-trig, .ch-m-pill,
+.ch-m-boxname, .ch-m-boxline, .ch-m-say, .ch-m-say2, .ch-m-btn { display: block; }
+.ch-card--mirror { pointer-events: none; }
+.ch-m-no { width: 22px; height: 18px; border-radius: 6px; flex: 0 0 auto; }
+.ch-m-title { width: 132px; height: 14px; }
+.ch-m-note { width: 64%; height: 9px; margin-top: 7px; }
+.ch-m-trig { width: 150px; height: 30px; border-radius: 9px; }
+.ch-m-pill { width: 58px; height: 18px; border-radius: 999px; }
+.ch-box--mirror { pointer-events: none; }
+.ch-m-boxname { width: 72%; height: 11px; }
+.ch-m-boxline { width: 88%; height: 9px; margin-top: 7px; }
+.ch-m-boxline.short { width: 56%; }
+.ch-m-say { width: 180px; height: 11px; }
+.ch-m-say2 { width: 72%; height: 9px; margin-top: 6px; }
+.ch-m-btn { width: 68px; height: 28px; border-radius: 8px; }
 
 /* ---------------- 空状态 ---------------- */
 /* 整页空态：在基础空态上补一圈虚线，表示「这里本该有内容」 */
@@ -1828,18 +1865,6 @@ onBeforeUnmount(() => {
 }
 .ch-enable input { accent-color: var(--accent); }
 
-/* ---------------- toast ---------------- */
-.ch-toast {
-  position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom));
-  transform: translateX(-50%); z-index: 90;
-  padding: 9px 16px; border-radius: var(--r-pill); font-size: 12px;
-  background: var(--surface-3); color: var(--text);
-  border: 1px solid var(--line-2); box-shadow: var(--shadow);
-  animation: chUp .2s var(--ease);
-}
-.ch-toast.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 34%, transparent); }
-.ch-toast.warn { color: var(--warn); }
-@keyframes chUp { from { opacity: 0; transform: translate(-50%, 8px); } }
 
 /* ---------------- 响应式 ---------------- */
 @container (max-width: 1180px) {
@@ -1915,7 +1940,6 @@ onBeforeUnmount(() => {
   .ch-foot { padding: 9px 14px 10px; }
   .ch-acts .btn { height: 30px; }
   .ch-say span { white-space: normal; }
-  .ch-toast { bottom: calc(80px + env(safe-area-inset-bottom)); max-width: calc(100% - 32px); text-align: center; }
   .ch-es-bot { grid-template-columns: 1fr; }
   .ch-es-time { justify-content: flex-start; }
   .ch-count { display: none; }

@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="probes">
+  <TopProgress :active="loading && loaded" />
   <div class="pb-page">
     <div class="page-head">
       <div>
@@ -8,15 +9,23 @@
         <p>每条策略看护一条解析记录：定时探主值通不通，连续失败达到确认次数后按策略动手——切到备用、暂停解析，或者只记一条日志。</p>
       </div>
       <div class="page-actions">
-        <button class="btn btn-sm" :disabled="loading" @click="load">
+        <AButton size="sm" :loading="loading" @click="load(true)">
           <RefreshOutline />刷新
-        </button>
-        <button class="btn btn-sm btn-primary" @click="openNew"><AddOutline />新建策略</button>
+        </AButton>
+        <AButton size="sm" variant="primary" @click="openNew"><AddOutline />新建策略</AButton>
       </div>
     </div>
 
     <!-- 结论带 -->
-    <div v-if="brief" class="pb-brief" :class="brief.tone">
+    <div v-if="firstLoading" class="pb-brief pb-brief--mirror" aria-busy="true" aria-label="正在加载容灾结论">
+      <span class="sk-b pb-m-bico" />
+      <div class="pb-brief-t" style="flex: 1">
+        <span class="sk-b pb-m-btitle" />
+        <span class="sk-b pb-m-bsub" />
+      </div>
+      <span class="sk-b pb-m-bbtn" />
+    </div>
+    <div v-else-if="brief" class="pb-brief" :class="brief.tone">
       <div class="pb-brief-ico">
         <CheckmarkCircleOutline v-if="brief.tone === 'ok'" />
         <AlertCircleOutline v-else />
@@ -35,23 +44,31 @@
     <div class="kpi-row">
       <div class="kpi">
         <div class="k-l"><PulseOutline />策略</div>
-        <div class="k-v tnum">{{ activeCount }}<i>/{{ tasks.length }}</i></div>
-        <div class="k-s">{{ tasks.length - activeCount }} 条已停用</div>
+        <div class="k-v tnum">
+          <span v-if="firstLoading" class="sk-b pb-m-kpi" /><template v-else>{{ activeCount }}<i>/{{ tasks.length }}</i></template>
+        </div>
+        <div class="k-s"><span v-if="firstLoading" class="sk-b pb-m-kpid" /><template v-else>{{ tasks.length - activeCount }} 条已停用</template></div>
       </div>
       <div class="kpi">
         <div class="k-l"><SwapHorizontalOutline />已触发</div>
-        <div class="k-v tnum">{{ switchedCount }}</div>
-        <div class="k-s">{{ switchedCount ? '停在备用值 / 暂停状态' : '全部在主值上' }}</div>
+        <div class="k-v tnum">
+          <span v-if="firstLoading" class="sk-b pb-m-kpi" /><template v-else>{{ switchedCount }}</template>
+        </div>
+        <div class="k-s"><span v-if="firstLoading" class="sk-b pb-m-kpid" /><template v-else>{{ switchedCount ? '停在备用值 / 暂停状态' : '全部在主值上' }}</template></div>
       </div>
       <div class="kpi">
         <div class="k-l"><WarningOutline />连续失败</div>
-        <div class="k-v tnum">{{ failingCount }}</div>
-        <div class="k-s">还没到确认次数，暂不动作</div>
+        <div class="k-v tnum">
+          <span v-if="firstLoading" class="sk-b pb-m-kpi" /><template v-else>{{ failingCount }}</template>
+        </div>
+        <div class="k-s"><span v-if="firstLoading" class="sk-b pb-m-kpid" /><template v-else>还没到确认次数，暂不动作</template></div>
       </div>
       <div class="kpi">
         <div class="k-l"><TimeOutline />24 小时动作</div>
-        <div class="k-v tnum">{{ o?.switch_count ?? 0 }}</div>
-        <div class="k-s">其中切到备用 {{ o?.fail_count ?? 0 }} 次</div>
+        <div class="k-v tnum">
+          <span v-if="firstLoading" class="sk-b pb-m-kpi" /><template v-else>{{ o?.switch_count ?? 0 }}</template>
+        </div>
+        <div class="k-s"><span v-if="firstLoading" class="sk-b pb-m-kpid" /><template v-else>其中切到备用 {{ o?.fail_count ?? 0 }} 次</template></div>
       </div>
     </div>
 
@@ -60,7 +77,7 @@
         <div class="pb-toolbar">
           <div class="pb-seg">
             <button v-for="f in FILTERS" :key="f.key" :class="{ on: filter === f.key }" @click="filter = f.key">
-              {{ f.label }}<em v-if="f.key !== 'all'">{{ countOf(f.key) }}</em>
+              {{ f.label }}<em v-if="f.key !== 'all' && !firstLoading">{{ countOf(f.key) }}</em><span v-else-if="f.key !== 'all'" class="sk-b pb-m-count" />
             </button>
           </div>
           <label class="pb-search">
@@ -70,12 +87,38 @@
           </label>
         </div>
 
-        <!-- 骨架 -->
-        <div v-if="loading && !loaded" class="pb-list">
-          <div v-for="i in 4" :key="i" class="pb-skel">
-            <span class="sk-b" style="width: 180px" />
-            <span class="sk-b" style="width: 60px" />
+        <!-- 首屏镜像骨架：与真实策略行同结构（状态点 / 名称 / 类型 / 主备值 / 副信息 / 右侧判定与时间） -->
+        <div v-if="firstLoading" class="pb-list" aria-busy="true" aria-label="正在加载容灾策略">
+          <div v-for="i in 4" :key="i" class="pb-item pb-item--mirror">
+            <div class="pb-item-main">
+              <div class="pb-item-top">
+                <span class="sk-b pb-m-dot" />
+                <span class="sk-b pb-m-name" />
+                <span class="sk-b pb-m-type" />
+                <span class="sk-b pb-m-int" />
+              </div>
+              <div class="pb-item-sub">
+                <span class="sk-b pb-m-sub" />
+                <span class="sk-b pb-m-sub short" />
+              </div>
+            </div>
+            <div class="pb-verdict">
+              <span class="sk-b pb-m-verdict" />
+              <span class="sk-b pb-m-sub short" />
+            </div>
+            <div class="pb-when">
+              <span class="sk-b pb-m-when" />
+              <span class="sk-b pb-m-sub short" />
+            </div>
+            <span class="sk-b pb-m-go" />
           </div>
+        </div>
+
+        <div v-else-if="loadFailed" class="empty-state pb-loaderr">
+          <WarningOutline />
+          <b>容灾策略加载失败</b>
+          <span>没有取到策略列表与调度状态；已有策略不会停止检测，请检查网络或服务后重试。</span>
+          <AButton size="sm" variant="primary" style="margin-top: 10px" :loading="loading" @click="load(true)"><RefreshOutline />重新加载</AButton>
         </div>
 
         <!-- 空态 -->
@@ -83,7 +126,7 @@
           <PulseOutline />
           <b>{{ loaded ? '没有符合条件的策略' : '还没有容灾策略' }}</b>
           <span>{{ loaded ? '换个筛选条件，或者清空搜索词。' : '新建一条策略：选一条解析记录，填主值和备用值（或检测方式），系统会按间隔去探。' }}</span>
-          <button v-if="!loaded" class="btn btn-sm" @click="openNew"><AddOutline />新建策略</button>
+          <AButton v-if="!loaded" size="sm" @click="openNew"><AddOutline />新建策略</AButton>
         </div>
 
         <!-- 列表 -->
@@ -142,6 +185,13 @@
 
       <!-- 右栏 -->
       <aside class="pb-side">
+        <template v-if="firstLoading">
+          <div v-for="n in 3" :key="n" class="card pb-card pb-card--mirror" aria-busy="true" aria-label="正在加载容灾侧栏">
+            <span class="sk-b pb-m-sideh" />
+            <span v-for="m in 3" :key="m" class="sk-b pb-m-siderow" />
+          </div>
+        </template>
+        <template v-else>
         <div class="card pb-card">
           <div class="pb-card-h">
             <b>调度引擎</b>
@@ -191,6 +241,7 @@
             </div>
           </div>
         </div>
+        </template>
       </aside>
     </div>
 
@@ -257,7 +308,20 @@
           执行记录
           <em v-if="logs.length">最近 {{ logs.length }} 条</em>
         </h4>
-        <div v-if="logsLoading" class="pb-side-empty">加载中…</div>
+        <div v-if="logsLoading" class="pb-timeline pb-mirror-logs" aria-busy="true" aria-label="正在读取执行记录">
+          <div v-for="n in 3" :key="n" class="pb-tl">
+            <span class="sk-b pb-m-logdot" />
+            <div class="pb-tl-b">
+              <span class="sk-b pb-m-logline" />
+              <span class="sk-b pb-m-logtime" />
+            </div>
+          </div>
+        </div>
+        <div v-else-if="logsError" class="pb-logerr">
+          <WarningOutline />
+          <span>执行记录读取失败</span>
+          <AButton size="sm" :loading="logsLoading" @click="retryLogs">重新读取</AButton>
+        </div>
         <div v-else-if="!logs.length" class="pb-side-empty">还没有执行记录。点下面的「立即检测」跑一次。</div>
         <div v-else class="pb-timeline">
           <div v-for="l in logs" :key="l.id" class="pb-tl">
@@ -274,15 +338,15 @@
       </section>
 
       <template #foot>
-        <button class="btn btn-sm" :disabled="probing" @click="runTask(sel)">
-          <SyncOutline :class="{ spin: probing }" />{{ probing ? '检测中…' : '立即检测' }}
-        </button>
-        <button class="btn btn-sm btn-ghost" @click="toggleTask(sel)">
+        <AButton size="sm" :loading="probing" :disabled="probing || toggling" @click="runTask(sel)">
+          <SyncOutline />立即检测
+        </AButton>
+        <AButton size="sm" variant="ghost" :loading="toggling" :disabled="probing || toggling" @click="toggleTask(sel)">
           {{ sel.active ? '停用策略' : '启用策略' }}
-        </button>
-        <button class="btn btn-sm btn-ghost" @click="openEdit(sel)"><CreateOutline />编辑</button>
+        </AButton>
+        <AButton size="sm" variant="ghost" :disabled="probing || toggling" @click="openEdit(sel)"><CreateOutline />编辑</AButton>
         <span style="flex: 1" />
-        <button class="btn btn-sm btn-ghost pb-del" @click="askDelete(sel)"><TrashOutline />删除</button>
+        <AButton size="sm" variant="ghost" :disabled="probing || toggling" @click="askDelete(sel)"><TrashOutline />删除</AButton>
       </template>
     </AuroraDrawer>
 
@@ -391,10 +455,8 @@
       </div>
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="saving" @click="editing = false">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="saveForm">
-          {{ saving ? '保存中…' : form.id ? '保存修改' : '创建策略' }}
-        </button>
+        <AButton :disabled="saving" @click="editing = false">取消</AButton>
+        <AButton variant="primary" :loading="saving" :disabled="saving" @click="saveForm">{{ form.id ? '保存修改' : '创建策略' }}</AButton>
       </template>
     </AppModal>
 
@@ -410,7 +472,6 @@
       @confirm="doDelete"
     />
 
-    <div class="pb-toast" :class="{ show: !!toastText }">{{ toastText }}</div>
   </div>
   </section>
 </template>
@@ -437,7 +498,10 @@ import {
 } from '@vicons/ionicons5';
 import { api } from '../../api';
 import AppModal from '../components/AppModal.vue';
+import { toast as appToast } from '../toast';
+import AButton from '../components/AButton.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import TopProgress from '../components/TopProgress.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import {
   CHECK_TYPES,
@@ -465,11 +529,17 @@ const FILTERS = [
   { key: 'off', label: '已停用' },
 ] as const;
 
-const loading = ref(false);
+const loading = ref(true);
 const loaded = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loaded.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !tasks.value.length && !firstLoading.value);
 const saving = ref(false);
 const probing = ref(false);
+const toggling = ref(false);
 const logsLoading = ref(false);
+const logsError = ref(false);
 
 const tasks = ref<DmTask[]>([]);
 const o = ref<DmOverview | null>(null);
@@ -504,14 +574,6 @@ const form = ref({
   remark: '',
   recordinfo: '',
 });
-
-const toastText = ref('');
-let toastTimer: number | undefined;
-function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2800);
-}
 
 const activeCount = computed(() => tasks.value.filter((t) => Number(t.active) === 1).length);
 const switched = computed(() => tasks.value.filter((t) => stateOf(t) === 'switched'));
@@ -592,42 +654,59 @@ function verdictOf(t: DmTask): string {
   return '主值可达，解析保持现状';
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loaded.value) loadError.value = false;
   try {
     const [ov, tk] = await Promise.all([
-      api<any>('GET', '/dmonitor/overview', { cache: false }),
-      api<any>('GET', '/dmonitor/tasks?limit=200&offset=0', { cache: false }),
+      api<any>('GET', '/dmonitor/overview', { cache: false }, { cache: false, force }).catch(() => null),
+      api<any>('GET', '/dmonitor/tasks?limit=200&offset=0', { cache: false }, { cache: false, force }),
     ]);
+    if (tk?.code !== 0) throw new Error(tk?.msg || '拉取容灾策略失败');
     if (ov?.code === 0) o.value = ov.data as DmOverview;
-    if (tk?.code === 0) {
-      tasks.value = (tk.data?.list || []) as DmTask[];
-      loaded.value = true;
-      if (sel.value) sel.value = tasks.value.find((x) => x.id === sel.value!.id) || null;
+    tasks.value = (tk.data?.list || []) as DmTask[];
+    loaded.value = true;
+    loadError.value = false;
+    if (sel.value) sel.value = tasks.value.find((x) => x.id === sel.value!.id) || null;
+  } catch (e: any) {
+    if (!loaded.value) {
+      loadError.value = true;
+      tasks.value = [];
+      o.value = null;
+    } else {
+      appToast.error('刷新失败，当前显示的是上一次的容灾策略');
     }
-  } catch {
-    toast('加载失败，稍后再试');
+    void e;
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
-
 async function open(t: DmTask) {
   sel.value = t;
   logs.value = [];
   logsLoading.value = true;
+  logsError.value = false;
   try {
     const [detail, lg] = await Promise.all([
-      api<any>('GET', `/dmonitor/tasks/${t.id}`, { cache: false }),
-      api<any>('GET', `/dmonitor/tasks/${t.id}/logs?limit=30&offset=0`, { cache: false }),
+      api<any>('GET', `/dmonitor/tasks/${t.id}`, { cache: false }).catch(() => null),
+      api<any>('GET', `/dmonitor/tasks/${t.id}/logs?limit=30&offset=0`, { cache: false }).catch(() => null),
     ]);
     if (detail?.code === 0 && detail.data) sel.value = { ...t, ...detail.data };
     if (lg?.code === 0) logs.value = (lg.data?.list || []) as DmLog[];
+    else logsError.value = true;
   } catch {
-    /* 详情拉不到时保留列表里的那份 */
+    logsError.value = true;
   } finally {
     logsLoading.value = false;
   }
+}
+
+function retryLogs() {
+  if (!sel.value || logsLoading.value) return;
+  void open(sel.value);
 }
 
 function closeSel() {
@@ -645,13 +724,13 @@ async function refreshSel() {
 }
 
 async function runTask(t: DmTask) {
-  if (probing.value) return;
+  if (probing.value || toggling.value) return;
   probing.value = true;
   const before = Number(t.errcount || 0);
   try {
     const res: any = await api('POST', `/dmonitor/tasks/${t.id}/run`, {});
     if (res?.code !== 0) {
-      toast(res?.msg || '提交失败');
+      appToast.error(res?.msg || '提交失败');
       return;
     }
     // 后台执行：最多等 4 次，看失败计数或检测时间有没有变
@@ -661,26 +740,30 @@ async function runTask(t: DmTask) {
       if (d?.code === 0 && (Number(d.data?.errcount || 0) !== before || Number(d.data?.checktime || 0) !== Number(t.checktime || 0))) break;
     }
     await refreshSel();
-    toast('检测完成，结果已刷新');
+    appToast.ok(`已检测「${fqdnOf(t)}」，结果已刷新`);
   } catch (e: any) {
-    toast(e?.message || '检测失败');
+    appToast.error(e?.message || '检测失败');
   } finally {
     probing.value = false;
   }
 }
 
 async function toggleTask(t: DmTask) {
+  if (probing.value || toggling.value) return;
   const next = Number(t.active) === 1 ? 0 : 1;
+  toggling.value = true;
   try {
     const res: any = await api('POST', `/dmonitor/tasks/${t.id}/active`, { active: next });
     if (res?.code !== 0) {
-      toast(res?.msg || '操作失败');
+      appToast.error(res?.msg || '操作失败');
       return;
     }
     await refreshSel();
-    toast(next ? '已启用，下一次调度会开始检测' : '已停用，不再自动检测');
+    appToast.ok(next ? '已启用，下一次调度会开始检测' : '已停用，不再自动检测');
   } catch {
-    toast('操作失败');
+    appToast.error('操作失败');
+  } finally {
+    toggling.value = false;
   }
 }
 
@@ -695,15 +778,15 @@ async function doDelete() {
   try {
     const res: any = await api('DELETE', `/dmonitor/tasks/${t.id}`);
     if (res?.code !== 0) {
-      toast(res?.msg || '删除失败');
+      appToast.error(res?.msg || '删除失败');
       return;
     }
     deleting.value = null;
     if (sel.value?.id === t.id) closeSel();
-    await load();
-    toast('已删除');
+    await load(true);
+    appToast.ok('已删除策略');
   } catch {
-    toast('删除失败');
+    appToast.error('删除失败');
   } finally {
     saving.value = false;
   }
@@ -847,21 +930,20 @@ async function saveForm() {
       ? await api('PUT', `/dmonitor/tasks/${f.id}`, payload)
       : await api('POST', '/dmonitor/tasks', payload);
     if (res?.code !== 0) {
-      toast(res?.msg || '保存失败');
+      appToast.error(res?.msg || '保存失败');
       return;
     }
     editing.value = false;
-    await load();
-    toast(f.id ? '已保存' : '策略已创建，下一次调度会开始检测');
+    await load(true);
+    appToast.ok(f.id ? '已保存' : '策略已创建，下一次调度会开始检测');
   } catch (e: any) {
-    toast(e?.message || '保存失败');
+    appToast.error(e?.message || '保存失败');
   } finally {
     saving.value = false;
   }
 }
 
 load();
-onBeforeUnmount(() => window.clearTimeout(toastTimer));
 </script>
 
 <style scoped>
@@ -1635,19 +1717,6 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
   gap: 10px;
 }
 
-.pb-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 30px;
-  transform: translateX(-50%);
-  z-index: 120;
-  padding: 9px 15px;
-  border-radius: 99px;
-  background: var(--text);
-  color: var(--bg);
-  font-size: 12px;
-  box-shadow: var(--shadow);
-}
 
 /* 响应式 */
 /* 四格文字都短，中等宽度保持一行，避免 2×2 把列表挤到第二屏 */
@@ -1781,5 +1850,185 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 @media (max-width: 640px) {
   .pb-form-3 { grid-template-columns: 1fr; }
   .pb-kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------------- 阶段 9：解析容灾镜像骨架与错误态 ---------------- */
+.pb-brief--mirror {
+  align-items: center;
+}
+.pb-m-bico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: 0 0 auto;
+}
+.pb-brief-t .pb-m-btitle {
+  display: block;
+  width: 190px;
+  max-width: 70%;
+  height: 12px;
+}
+.pb-m-bsub {
+  display: block;
+  width: 260px;
+  max-width: 90%;
+  height: 9px;
+  margin-top: 7px;
+}
+.pb-m-bbtn {
+  width: 82px;
+  height: 26px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+.pb-m-kpi {
+  display: inline-block;
+  width: 40px;
+  height: 24px;
+  vertical-align: middle;
+}
+.pb-m-kpid {
+  display: inline-block;
+  width: 128px;
+  height: 10px;
+  vertical-align: middle;
+}
+.pb-item--mirror {
+  cursor: default;
+  pointer-events: none;
+}
+.pb-item--mirror .sk-b {
+  display: inline-block;
+  vertical-align: middle;
+}
+.pb-m-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.pb-m-name {
+  width: 160px;
+  max-width: 42%;
+  height: 12px;
+}
+.pb-m-type {
+  width: 54px;
+  height: 16px;
+  border-radius: 99px;
+}
+.pb-m-int {
+  width: 140px;
+  max-width: 34%;
+  height: 10px;
+}
+.pb-item--mirror .pb-item-sub {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+.pb-m-sub {
+  width: 110px;
+  height: 9px;
+}
+.pb-m-sub.short {
+  width: 58px;
+}
+.pb-item--mirror .pb-verdict,
+.pb-item--mirror .pb-when {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.pb-m-verdict {
+  width: 52px;
+  height: 12px;
+}
+.pb-m-when {
+  width: 44px;
+  height: 10px;
+}
+.pb-m-go {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+.pb-mirror-logs .pb-tl-b {
+  flex: 1;
+  min-width: 0;
+}
+.pb-m-logdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+.pb-m-logline {
+  display: block;
+  width: 72%;
+  height: 10px;
+}
+.pb-m-logtime {
+  display: block;
+  width: 90px;
+  height: 8px;
+  margin-top: 6px;
+}
+.pb-logerr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 20%, transparent);
+  color: var(--danger);
+  font-size: 11px;
+}
+.pb-logerr svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+}
+.pb-logerr .btn {
+  margin-left: auto;
+}
+.pb-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.pb-m-count {
+  display: inline-block;
+  width: 16px;
+  height: 8px;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.pb-card--mirror {
+  pointer-events: none;
+}
+.pb-card--mirror .sk-b {
+  display: block;
+}
+.pb-m-sideh {
+  width: 96px;
+  height: 11px;
+  margin-bottom: 14px;
+}
+.pb-m-siderow {
+  width: 100%;
+  height: 28px;
+  margin-top: 8px;
+  border-radius: 7px;
 }
 </style>

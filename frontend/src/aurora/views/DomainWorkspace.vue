@@ -1,70 +1,85 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" label="正在刷新解析记录" />
     <button type="button" class="backlink" @click="router.push('/v2/domains')">
       <ArrowBackOutline />全部域名
     </button>
 
     <!-- ============ 工作台头部 ============ -->
-    <div class="workspace-head">
-      <div class="ava" :style="{ background: provider.color }">{{ provider.initial }}</div>
+    <div class="workspace-head" :aria-busy="!domainLoaded ? 'true' : undefined">
+      <div v-if="domainLoaded" class="ava" :style="{ background: provider.color }">{{ provider.initial }}</div>
+      <div v-else class="ava sk-b ws-m-ava" />
       <div class="ws-title">
-        <h1>
-          {{ domainName || (domainLoaded ? '域名不存在' : '加载中…') }}
-          <span class="chip" :class="health.cls"><i class="g" />{{ health.label }}</span>
-        </h1>
-        <div class="meta">
-          <span class="chip dns">{{ provider.name }}</span>
-          <span v-if="accountName" class="chip neutral">{{ accountName }}</span>
-          <span v-if="domain?.category" class="chip neutral">{{ domain.category }}</span>
-          <span class="mono dim">#{{ domainId }}</span>
-        </div>
+        <template v-if="domainLoaded">
+          <h1>
+            {{ domainName || (domainError ? '域名信息加载失败' : '域名不存在') }}
+            <span class="chip" :class="health.cls"><i class="g" />{{ health.label }}</span>
+          </h1>
+          <div class="meta">
+            <span class="chip dns">{{ provider.name }}</span>
+            <span v-if="accountName" class="chip neutral">{{ accountName }}</span>
+            <span v-if="domain?.category" class="chip neutral">{{ domain.category }}</span>
+            <span class="mono dim">#{{ domainId }}</span>
+          </div>
+        </template>
+        <template v-else>
+          <h1 class="ws-m-head"><span class="sk-b ws-m-line ws-m-title" /><span class="sk-b ws-m-chip" /></h1>
+          <div class="meta">
+            <span class="sk-b ws-m-chip" /><span class="sk-b ws-m-chip ws-m-chip-sm" />
+            <span class="sk-b ws-m-line ws-m-id" />
+          </div>
+        </template>
       </div>
       <div class="ws-actions">
-        <button class="btn" :disabled="!records.length" @click="router.push(`/v2/domains/${domainId}/copy`)">
+        <AButton :disabled="!records.length || !loadedOnce" @click="router.push(`/v2/domains/${domainId}/copy`)">
           <CopyOutline />复制到…
-        </button>
-        <button class="btn" :disabled="!records.length" @click="exportCsv">
+        </AButton>
+        <AButton :disabled="!records.length || !loadedOnce" @click="exportCsv">
           <DownloadOutline />导出
-        </button>
-        <button class="btn btn-primary" :disabled="!writable || !domain" @click="openAdd">
-          <AddOutline />添加记录
-        </button>
+        </AButton>
+        <AButton variant="primary" :disabled="!writable || !domain" @click="openAdd">
+          <AddOutline />添加解析记录
+        </AButton>
       </div>
     </div>
 
     <!-- ============ 状态带 ============ -->
-    <div class="healthstrip">
+    <div class="healthstrip" :aria-busy="bootLoading ? 'true' : undefined">
       <div class="hs">
-        <div class="ic" :style="health.tone">
+        <div class="ic" :style="domainLoaded ? health.tone : undefined">
           <CheckmarkCircleOutline v-if="health.ok" />
           <WarningOutline v-else />
         </div>
-        <div>
+        <div class="hs-body">
           <div class="l">解析状态</div>
-          <div class="v">{{ health.detail }}</div>
+          <div v-if="bootLoading" class="v"><span class="sk-b ws-m-line" style="width: 108px" /></div>
+          <div v-else class="v">{{ health.detail }}</div>
         </div>
       </div>
       <div class="hs">
         <div class="ic"><LayersOutline /></div>
-        <div>
-          <div class="l">{{ hasFilter ? '筛选结果' : '记录总数' }}</div>
-          <div class="v">{{ total }} 条{{ hasFilter ? '' : ` · ${enabledCount} 启用` }}</div>
+        <div class="hs-body">
+          <div class="l">{{ hasFilter ? '筛选结果' : '解析记录总数' }}</div>
+          <div v-if="bootLoading" class="v"><span class="sk-b ws-m-line" style="width: 72px" /></div>
+          <div v-else class="v">{{ total }} 条{{ hasFilter ? '' : ` · ${enabledCount} 启用` }}</div>
         </div>
       </div>
       <div class="hs">
         <div class="ic" style="background: color-mix(in srgb, var(--violet) 12%, transparent); color: var(--violet)">
           <GitBranchOutline />
         </div>
-        <div>
+        <div class="hs-body">
           <div class="l">类型分布</div>
-          <div class="v">{{ typeSummary }}</div>
+          <div v-if="bootLoading" class="v"><span class="sk-b ws-m-line" style="width: 120px" /></div>
+          <div v-else class="v">{{ typeSummary }}</div>
         </div>
       </div>
       <div class="hs">
-        <div class="ic" :style="expiryToneStyle"><TimeOutline /></div>
-        <div>
-          <div class="l">域名到期</div>
-          <div class="v">{{ expiryText }}</div>
+        <div class="ic" :style="domainLoaded ? expiryToneStyle : undefined"><TimeOutline /></div>
+        <div class="hs-body">
+          <div class="l">域名到期时间</div>
+          <div v-if="domainLoaded && loadedOnce" class="v">{{ expiryText }}</div>
+          <div v-else class="v"><span class="sk-b ws-m-line" style="width: 96px" /></div>
         </div>
       </div>
     </div>
@@ -81,44 +96,44 @@
     <template v-if="tab === 'records'">
       <div class="ws-grid">
         <div>
-          <!-- 快速添加 -->
-          <div v-if="domain" class="quickadd">
+          <!-- 快速添加：首屏即保留壳层，数据未就绪时按钮禁用，避免加载完成时整块跳动 -->
+          <div v-if="domain || !domainLoaded" class="quickadd">
             <div class="qform">
               <span class="ql">主机记录</span>
-              <input v-model="quick.name" class="qh" placeholder="@" />
+              <input v-model="quick.name" class="qh" placeholder="@" :disabled="!domain" />
               <span class="ql">类型</span>
-              <input v-model="quick.type" class="qt" placeholder="A" />
-              <span class="ql">记录值</span>
-              <input v-model="quick.value" class="qv" placeholder="203.0.113.10" @keyup.enter="submitQuick" />
+              <input v-model="quick.type" class="qt" placeholder="A" :disabled="!domain" />
+              <span class="ql">解析记录值</span>
+              <input v-model="quick.value" class="qv" placeholder="203.0.113.10" :disabled="!domain" @keyup.enter="submitQuick" />
             </div>
-            <button class="btn btn-primary" :disabled="quickBusy || !writable" @click="submitQuick">
-              {{ quickBusy ? '提交中…' : '快速添加' }}
-            </button>
+            <AButton variant="primary" :loading="quickBusy" :disabled="quickBusy || !writable || !domain" @click="submitQuick">
+              快速添加
+            </AButton>
           </div>
 
           <!-- 工具栏 -->
-          <div v-if="domain" class="record-toolbar">
+          <div v-if="domain || !domainLoaded" class="record-toolbar">
             <div class="left">
               <div class="input" style="width: 210px">
                 <SearchOutline />
-                <input v-model="filter.keyword" placeholder="搜索主机记录 / 记录值" @keyup.enter="reload" />
+                <input v-model="filter.keyword" placeholder="搜索主机记录 / 解析记录值" @keyup.enter="reload" />
               </div>
               <AuroraMenu :options="typeOptions" @select="setType">
                 <button class="btn btn-sm">{{ filter.type || '类型：全部' }}<ChevronDownOutline /></button>
               </AuroraMenu>
               <AuroraMenu :options="lineOptions" @select="setLine">
-                <button class="btn btn-sm">{{ filter.line || '线路：全部' }}<ChevronDownOutline /></button>
+                <button class="btn btn-sm">{{ filter.line || '解析线路：全部' }}<ChevronDownOutline /></button>
               </AuroraMenu>
               <button class="btn btn-sm" :class="{ on: filter.status === '0' }" @click="togglePaused">
                 {{ filter.status === '0' ? '只看暂停' : '全部状态' }}
               </button>
-              <button v-if="hasFilter" class="btn btn-sm btn-ghost" @click="clearFilter">清除</button>
+              <button v-if="hasFilter" class="btn btn-sm btn-ghost" @click="clearFilter">清除条件</button>
             </div>
             <div class="right">
-              <button class="btn btn-sm" @click="router.push('/v2/domains/' + domainId + '/import')">
-                <CloudUploadOutline />导入
+              <button class="btn btn-sm" :disabled="!domain" @click="router.push('/v2/domains/' + domainId + '/import')">
+                <CloudUploadOutline />批量导入
               </button>
-              <button class="btn btn-sm" :disabled="!records.length" @click="exportCsv">
+              <button class="btn btn-sm" :disabled="!records.length || !loadedOnce" @click="exportCsv">
                 <DownloadOutline />导出
               </button>
             </div>
@@ -126,30 +141,65 @@
 
           <!-- 批量操作条 -->
           <div class="selbar" v-if="selectedIds.size">
-            <div class="n">已选 <b>{{ selectedIds.size }}</b> 条</div>
-            <button class="btn btn-sm" @click="batch('open')">启用</button>
-            <button class="btn btn-sm" @click="batch('pause')">暂停</button>
-            <button class="btn btn-sm" @click="openBatchRemark">改备注</button>
-            <button class="btn btn-sm btn-danger" @click="askBatchDelete">删除</button>
-            <button class="linkbtn" style="margin-left: auto" @click="clearSelection">取消选择</button>
+            <div class="n">已选 <b>{{ selectedIds.size }}</b> 条解析记录</div>
+            <AButton size="sm" :loading="batchBusy === 'open'" :disabled="!!batchBusy" @click="batch('open')">启用</AButton>
+            <AButton size="sm" :loading="batchBusy === 'pause'" :disabled="!!batchBusy" @click="batch('pause')">暂停</AButton>
+            <AButton size="sm" :loading="batchBusy === 'remark'" :disabled="!!batchBusy" @click="openBatchRemark">改备注</AButton>
+            <AButton size="sm" variant="danger" :loading="batchBusy === 'delete'" :disabled="!!batchBusy" @click="askBatchDelete">删除</AButton>
+            <button class="linkbtn" style="margin-left: auto" :disabled="!!batchBusy" @click="clearSelection">取消选择</button>
           </div>
 
           <!-- 记录表 -->
           <div class="card tablecard">
-            <div v-if="loading" class="sk-table">
-              <div v-for="n in 8" :key="n" class="sk-row">
-                <span class="sk-b" style="width: 22%" /><span class="sk-b" style="width: 38%" />
-                <span class="sk-b" style="width: 10%" /><span class="sk-b" style="width: 12%" />
+            <Transition name="a-async-in">
+              <div v-if="loading && loadedOnce" class="ws-refreshing" role="status">
+                <AppSpinner size="sm" /><span>正在刷新解析记录…</span>
               </div>
+            </Transition>
+
+            <!-- 首屏镜像骨架：与真实表同表头、同列宽、同 8 列结构 -->
+            <table v-if="!loadedOnce && !loadError" class="dtable fixed ws-m-table" aria-busy="true" aria-label="正在加载解析记录">
+              <thead>
+                <tr>
+                  <th style="width: 34px"><span class="sk-b ws-m-ck" /></th>
+                  <th style="width: 126px">主机记录</th>
+                  <th style="width: 66px">类型</th>
+                  <th>解析记录值</th>
+                  <th class="hide-m" style="width: 98px">解析线路</th>
+                  <th class="hide-m" style="width: 64px">TTL</th>
+                  <th style="width: 54px">状态</th>
+                  <th style="width: 142px" />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="n in 8" :key="n" class="ws-m-row" aria-hidden="true">
+                  <td class="c-check"><span class="sk-b ws-m-ck" /></td>
+                  <td class="c-main"><span class="sk-b ws-m-line" :style="{ width: n % 3 ? '56%' : '36%' }" /></td>
+                  <td class="mobile-hide"><span class="sk-b ws-m-chip" /></td>
+                  <td><div class="ws-m-value"><span class="sk-b ws-m-line" :style="{ width: n % 2 ? '68%' : '48%' }" /><span class="sk-b ws-m-line ws-m-sub" v-if="n % 3 === 0" style="width: 34%" /></div></td>
+                  <td><span class="sk-b ws-m-chip" /></td>
+                  <td><span class="sk-b ws-m-line" style="width: 62%" /></td>
+                  <td style="text-align: center"><span class="sk-b ws-m-sw" /></td>
+                  <td><span class="sk-b ws-m-line ws-m-acts" /></td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div v-else-if="loadError && !records.length" class="empty-state">
+              <WarningOutline />
+              <div>解析记录加载失败</div>
+              <span>请检查网络或后端服务后重试；其它页面不受影响。</span>
+              <AButton size="sm" :loading="loading" @click="reloadAll">重新加载</AButton>
             </div>
 
             <div v-else-if="!records.length" class="empty-state">
               <SearchOutline />
-              <div>{{ !domain ? '域名不存在或无权访问' : hasFilter ? '没有匹配的记录' : '这个域名还没有解析记录' }}</div>
-              <span>{{ !domain ? '确认域名 ID，或回到域名列表重新进入' : hasFilter ? '换个关键词或清空筛选' : '添加第一条记录，或从其他域名批量导入' }}</span>
-              <button v-if="!domain" class="btn btn-sm" @click="router.push('/v2/domains')">返回域名列表</button>
-              <button v-else-if="hasFilter" class="btn btn-sm" @click="clearFilter">清空筛选</button>
-              <button v-else-if="writable" class="btn btn-sm btn-primary" @click="openAdd">添加记录</button>
+              <div>{{ !domain && domainLoaded ? (domainError ? '域名信息加载失败' : '域名不存在或无权访问') : hasFilter ? '没有匹配的解析记录' : '这个域名还没有解析记录' }}</div>
+              <span>{{ !domain && domainLoaded ? (domainError ? '请检查网络或后端服务后重试' : '确认域名 ID，或回到域名列表重新进入') : hasFilter ? '换个关键词或清空筛选条件' : '添加第一条解析记录，或从其他域名批量导入' }}</span>
+              <AButton v-if="!domain && domainLoaded && domainError" size="sm" :loading="loading" :disabled="loading" @click="reloadAll">重新加载</AButton>
+              <button v-else-if="!domain && domainLoaded" class="btn btn-sm" @click="router.push('/v2/domains')">返回域名列表</button>
+              <button v-else-if="hasFilter" class="btn btn-sm" @click="clearFilter">清空筛选条件</button>
+              <button v-else-if="writable" class="btn btn-sm btn-primary" @click="openAdd">添加解析记录</button>
             </div>
 
             <table v-else class="dtable fixed">
@@ -160,8 +210,8 @@
                   </th>
                   <th style="width: 126px">主机记录</th>
                   <th style="width: 66px">类型</th>
-                  <th>记录值</th>
-                  <th class="hide-m" style="width: 82px">线路</th>
+                  <th>解析记录值</th>
+                  <th class="hide-m" style="width: 98px">解析线路</th>
                   <th class="hide-m" style="width: 64px">TTL</th>
                   <th style="width: 54px">状态</th>
                   <th style="width: 142px" />
@@ -179,20 +229,27 @@
                     </div>
                   </td>
                   <td class="mobile-hide"><span class="rt" :class="rtype(r)">{{ rtype(r) }}</span></td>
-                  <td class="c-value" data-l="记录值">
+                  <td class="c-value" data-l="解析记录值">
                     <div class="vline">
                       <span class="mono v" :title="rvalue(r)">{{ rvalue(r) }}</span>
                       <span v-if="Number(rmx(r)) > 0" class="chip neutral">MX {{ rmx(r) }}</span>
-                      <span v-if="Number(rweight(r)) > 0" class="chip violet">权重 {{ rweight(r) }}</span>
+                      <span v-if="Number(rweight(r)) > 0" class="chip violet">解析权重 {{ rweight(r) }}</span>
                     </div>
                     <div v-if="rremark(r)" class="vremark" :title="rremark(r)">{{ rremark(r) }}</div>
                   </td>
-                  <td data-l="线路">
+                  <td data-l="解析线路">
                     <span class="chip" :class="String(rline(r)) === '默认' ? 'neutral' : 'info'">{{ rline(r) || '默认' }}</span>
                   </td>
                   <td class="mono" data-l="TTL">{{ rttl(r) }}</td>
                   <td data-l="状态" class="c-status" style="text-align: center">
-                    <button class="switch" :class="{ on: isOn(r) }" :disabled="!writable" @click="toggleStatus(r)" />
+                    <button
+                      class="switch"
+                      :class="{ on: isOn(r), 'is-busy': isStatusBusy(r) }"
+                      :disabled="!writable || isStatusBusy(r)"
+                      :aria-busy="isStatusBusy(r) ? 'true' : undefined"
+                      :aria-label="isOn(r) ? '暂停解析记录' : '启用解析记录'"
+                      @click="toggleStatus(r)"
+                    />
                   </td>
                   <td class="c-actions">
                     <div class="row-actions">
@@ -205,11 +262,11 @@
               </tbody>
             </table>
 
-            <div v-if="!loading && total > pageSize" class="pager">
+            <div v-if="loadedOnce && total > pageSize" class="pager">
               <span class="dim">共 {{ total }} 条 · 第 {{ page }} / {{ pageCount }} 页</span>
               <div class="pg">
-                <button class="btn btn-sm" :disabled="page <= 1" @click="goto(page - 1)">上一页</button>
-                <button class="btn btn-sm" :disabled="page >= pageCount" @click="goto(page + 1)">下一页</button>
+                <button class="btn btn-sm" :disabled="page <= 1 || loading" @click="goto(page - 1)">上一页</button>
+                <button class="btn btn-sm" :disabled="page >= pageCount || loading" @click="goto(page + 1)">下一页</button>
               </div>
             </div>
           </div>
@@ -219,11 +276,19 @@
         <aside class="ws-side">
           <div class="card rail-card">
             <h4>域名信息</h4>
-            <div class="info-row"><span class="k">解析服务商</span><span class="v">{{ provider.name }}</span></div>
-            <div class="info-row"><span class="k">解析账户</span><span class="v">{{ accountName || '—' }}</span></div>
-            <div class="info-row"><span class="k">记录数</span><span class="v tnum">{{ total }}</span></div>
-            <div class="info-row"><span class="k">分类</span><span class="v">{{ domain?.category || '未分类' }}</span></div>
-            <div class="info-row"><span class="k">到期时间</span><span class="v mono">{{ fmtDate(domain?.expiretime) }}</span></div>
+            <template v-if="bootLoading">
+              <div v-for="n in 5" :key="n" class="info-row">
+                <span class="sk-b ws-m-line" :style="{ width: n % 2 ? '56px' : '64px' }" />
+                <span class="sk-b ws-m-line" :style="{ width: n % 2 ? '84px' : '64px' }" />
+              </div>
+            </template>
+            <template v-else>
+              <div class="info-row"><span class="k">解析服务商</span><span class="v">{{ provider.name }}</span></div>
+              <div class="info-row"><span class="k">解析账户</span><span class="v">{{ accountName || '—' }}</span></div>
+              <div class="info-row"><span class="k">解析记录数</span><span class="v tnum">{{ total }}</span></div>
+              <div class="info-row"><span class="k">分类</span><span class="v">{{ domain?.category || '未分类' }}</span></div>
+              <div class="info-row"><span class="k">到期时间</span><span class="v mono">{{ fmtDate(domain?.expiretime) }}</span></div>
+            </template>
           </div>
 
           <div class="card rail-card">
@@ -255,19 +320,52 @@
         <div class="tab-intro">
           <div>
             <h3>权重解析</h3>
-            <p>同一主机记录下的多条 A / AAAA 记录按权重比例分流。权重不必凑满 100，系统按占比计算。</p>
+            <p>同一主机记录下的多条 A / AAAA 记录按解析权重比例分流。解析权重不必凑满 100，系统按占比计算。</p>
           </div>
           <span class="chip dns">阿里云专属</span>
         </div>
 
-        <div v-if="weightLoading" class="tab-skel">
-          <div v-for="i in 3" :key="i" class="tab-skel-row" />
+        <Transition name="a-async-in">
+          <div v-if="weightLoading && loadedTabs.weight" class="ws-refreshing ws-refreshing-inline" role="status">
+            <AppSpinner size="sm" /><span>正在刷新解析权重…</span>
+          </div>
+        </Transition>
+
+        <!-- 首屏镜像骨架：与真实分组卡片同结构（标题 / 状态 / 权重条 / 记录行 / 操作） -->
+        <div v-if="weightLoading && !loadedTabs.weight" class="wg-list ws-m-wg" aria-busy="true" aria-label="正在加载解析权重分组">
+          <article v-for="n in 3" :key="n" class="wg" aria-hidden="true">
+            <header class="wg-head">
+              <div class="wg-title ws-m-wg-title">
+                <span class="sk-b ws-m-line" :style="{ width: n % 2 ? '72px' : '54px' }" />
+                <span class="sk-b ws-m-line ws-m-sub" style="width: 132px" />
+              </div>
+              <span class="sk-b ws-m-chip" />
+              <span class="sk-b ws-m-line ws-m-meta" />
+              <div class="wg-actions"><span class="sk-b ws-m-btn" /><span class="sk-b ws-m-sw" /></div>
+            </header>
+            <div class="wg-bar"><i class="sk-b" style="width: 100%" /></div>
+            <div class="wg-rows">
+              <div v-for="i in 2" :key="i" class="wg-row">
+                <span class="sk-b ws-m-dot" />
+                <span class="sk-b ws-m-line" :style="{ width: i === 1 ? '42%' : '34%', flex: '1 1 auto' }" />
+                <span class="sk-b ws-m-line" style="width: 26px" />
+                <span class="sk-b ws-m-line" style="width: 30px" />
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div v-else-if="weightError && !weightGroups.length" class="empty-state">
+          <WarningOutline />
+          <div>解析权重分组加载失败</div>
+          <span>{{ weightError }}</span>
+          <AButton size="sm" :loading="weightLoading" @click="loadWeight">重新加载</AButton>
         </div>
 
         <div v-else-if="!weightGroups.length" class="empty-state">
           <GitBranchOutline />
-          <div>还没有可分配的权重记录</div>
-          <span>在记录里为同一主机添加两条以上 A / AAAA 记录后，即可按权重分流</span>
+          <div>还没有可分配的解析权重记录</div>
+          <span>在解析记录里为同一主机添加两条以上 A / AAAA 解析记录后，即可按解析权重分流</span>
         </div>
 
         <div v-else class="wg-list">
@@ -280,8 +378,16 @@
               <span class="chip" :class="wg.g.Open ? 'ok' : 'neutral'"><i class="g" />{{ wg.g.Open ? '分流中' : '已停用' }}</span>
               <span class="dim wg-meta">{{ wg.g.Line || '默认' }} · {{ wg.rows.length }} 条记录</span>
               <div class="wg-actions">
-                <button class="btn btn-sm" :disabled="!writable" @click="openWeights(wg)">调整权重</button>
-                <button class="switch" :class="{ on: wg.g.Open }" :disabled="!writable" title="启停分流" @click="toggleWeight(wg)" />
+                <button class="btn btn-sm" :disabled="!writable" @click="openWeights(wg)">调整解析权重</button>
+                <button
+                  class="switch"
+                  :class="{ on: wg.g.Open, 'is-busy': weightToggleBusy.has(weightKey(wg)) }"
+                  :disabled="!writable || weightToggleBusy.has(weightKey(wg))"
+                  :aria-busy="weightToggleBusy.has(weightKey(wg)) ? 'true' : undefined"
+                  :aria-label="wg.g.Open ? '停止解析权重分流' : '开启解析权重分流'"
+                  title="启停分流"
+                  @click="toggleWeight(wg)"
+                />
               </div>
             </header>
 
@@ -290,8 +396,8 @@
             </div>
 
             <div v-if="wg.rows.length" class="wg-cols">
-              <span>记录值</span>
-              <span>权重</span>
+              <span>解析记录值</span>
+              <span>解析权重</span>
               <span>占比</span>
             </div>
             <div v-if="wg.rows.length" class="wg-rows">
@@ -322,21 +428,43 @@
         <div class="alias-add">
           <div class="input grow">
             <LinkOutline />
-            <input v-model="aliasInput" placeholder="输入要指向本域名的别名，例如 shop-example.cn" @keyup.enter="addAlias" />
+            <input v-model="aliasInput" placeholder="输入要指向本域名的别名，例如 shop-example.cn" :disabled="aliasAdding" @keyup.enter="addAlias" />
           </div>
-          <button class="btn btn-primary" :disabled="aliasBusy || !aliasInput.trim()" @click="addAlias">
-            {{ aliasBusy ? '添加中…' : '添加别名' }}
-          </button>
+          <AButton variant="primary" :loading="aliasAdding" :disabled="aliasAdding || !aliasInput.trim()" @click="addAlias">
+            添加别名
+          </AButton>
         </div>
 
-        <div v-if="aliasLoading" class="tab-skel">
-          <div v-for="i in 3" :key="i" class="tab-skel-row" />
+        <Transition name="a-async-in">
+          <div v-if="aliasLoading && loadedTabs.alias" class="ws-refreshing ws-refreshing-inline" role="status">
+            <AppSpinner size="sm" /><span>正在刷新域名别名…</span>
+          </div>
+        </Transition>
+
+        <!-- 首屏镜像骨架：与真实别名行同结构（图标 / 域名与指向 / 状态 / 操作） -->
+        <div v-if="aliasLoading && !loadedTabs.alias" class="alias-list ws-m-alias" aria-busy="true" aria-label="正在加载域名别名">
+          <div v-for="n in 3" :key="n" class="alias-row ws-m-alias-row" aria-hidden="true">
+            <span class="sk-b ws-m-alias-ic" />
+            <div class="alias-name">
+              <span class="sk-b ws-m-line" :style="{ width: n % 2 ? '132px' : '108px' }" />
+              <span class="sk-b ws-m-line ws-m-sub" style="width: 168px" />
+            </div>
+            <span class="sk-b ws-m-chip" />
+            <span class="sk-b ws-m-line" style="width: 28px" />
+          </div>
+        </div>
+
+        <div v-else-if="aliasError && !aliasRows.length" class="empty-state">
+          <WarningOutline />
+          <div>域名别名加载失败</div>
+          <span>{{ aliasError }}</span>
+          <AButton size="sm" :loading="aliasLoading" @click="loadAlias">重新加载</AButton>
         </div>
 
         <div v-else-if="!aliasRows.length" class="empty-state">
           <LinkOutline />
           <div>还没有配置别名</div>
-          <span>添加后，别名域名的解析会直接复用本域名的记录</span>
+          <span>添加后，别名域名的解析会直接复用本域名的解析记录</span>
         </div>
 
         <div v-else class="alias-list">
@@ -347,7 +475,7 @@
               <span>指向 {{ domainName }}</span>
             </div>
             <span class="chip ok"><i class="g" />已生效</span>
-            <button class="linkbtn danger" @click="askRemoveAlias(a)">删除</button>
+            <button class="linkbtn danger" :disabled="aliasRemoving" @click="askRemoveAlias(a)">删除</button>
           </div>
         </div>
 
@@ -371,25 +499,50 @@
         <div class="toolbar" style="margin-bottom: 6px">
           <div class="input grow">
             <SearchOutline />
-            <input v-model="logKw" placeholder="搜索变更内容，例如 www、TXT、权重" @keyup.enter="reloadLog" />
+            <input v-model="logKw" placeholder="搜索变更内容，例如 www、TXT、解析权重" @keyup.enter="reloadLog" />
           </div>
-          <button class="btn btn-sm" :disabled="logLoading" @click="reloadLog">
-            {{ logLoading ? '查询中' : '查询' }}
-          </button>
-          <button v-if="logKw" class="btn btn-sm btn-ghost" @click="clearLogKw">清除</button>
+          <AButton size="sm" :loading="logLoading && logMode !== 'more'" :disabled="logLoading" @click="reloadLog">查询</AButton>
+          <button v-if="logKw" class="btn btn-sm btn-ghost" :disabled="logLoading" @click="clearLogKw">清除关键词</button>
         </div>
 
-        <div v-if="logLoading && !logRows.length" class="tab-skel">
-          <div v-for="i in 5" :key="i" class="tab-skel-row" />
+        <!-- 首屏镜像骨架：与真实日志分组同结构（日期头 + 条目） -->
+        <div v-if="!loadedTabs.log && logLoading" class="log-list ws-m-log" aria-busy="true" aria-label="正在加载变更日志">
+          <div v-for="n in 2" :key="n" class="log-day">
+            <div class="log-date">
+              <span class="sk-b ws-m-line" style="width: 56px" />
+              <em class="sk-b ws-m-count" />
+            </div>
+            <div class="log-items">
+              <div v-for="i in 3" :key="i" class="log-item">
+                <span class="sk-b ws-m-dot2" />
+                <div class="log-body">
+                  <span class="sk-b ws-m-line" :style="{ width: i % 2 ? '74%' : '58%' }" />
+                  <span class="sk-b ws-m-line ws-m-sub" style="width: 32px" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-else-if="!loadedTabs.log && logError" class="empty-state">
+          <WarningOutline />
+          <div>变更日志加载失败</div>
+          <span>{{ logError }}</span>
+          <AButton size="sm" :loading="logLoading" @click="reloadLog">重新加载</AButton>
         </div>
 
         <div v-else-if="!logRows.length" class="empty-state">
           <TimeOutline />
           <div>没有匹配的变更</div>
-          <span>{{ logKw ? '换个关键词，或清空筛选' : '这个域名还没有解析变更记录' }}</span>
+          <span>{{ logKw ? '换个关键词，或清空筛选条件' : '这个域名还没有解析变更记录' }}</span>
         </div>
 
         <div v-else class="log-list">
+          <Transition name="a-async-in">
+            <div v-if="logMode === 'reset'" class="ws-refreshing ws-refreshing-inline" role="status">
+              <AppSpinner size="sm" /><span>正在刷新变更日志…</span>
+            </div>
+          </Transition>
           <div v-for="grp in logGroups" :key="grp.date" class="log-day">
             <div class="log-date">
               <span>{{ grp.label }}</span>
@@ -407,10 +560,10 @@
           </div>
         </div>
 
-        <div v-if="logRows.length < logTotal" class="log-more">
-          <button class="btn btn-sm" :disabled="logLoading" @click="loadLog(false)">
-            {{ logLoading ? '加载中…' : `加载更多 · 还有 ${logTotal - logRows.length} 条` }}
-          </button>
+        <div v-if="loadedTabs.log && logRows.length < logTotal" class="log-more">
+          <AButton size="sm" :loading="logLoading && logMode === 'more'" :disabled="logLoading" @click="loadLog(false)">
+            加载更多 · 还有 {{ logTotal - logRows.length }} 条
+          </AButton>
         </div>
       </div>
     </template>
@@ -418,15 +571,15 @@
     <!-- ============ 调整权重 ============ -->
     <AppModal
       v-if="weightEdit"
-      title="调整权重"
+      title="调整解析权重"
       :subtitle="`${weightEdit.g.SubDomain || weightEdit.g.rr + '.' + domainName} · 按占比分流`"
       :icon="GitBranchOutline"
       :busy="weightSaving"
       @close="weightEdit = null"
     >
       <div class="wt-head">
-        <span>记录值</span>
-        <span>权重</span>
+        <span>解析记录值</span>
+        <span>解析权重</span>
         <span>占比</span>
       </div>
       <div class="wt-list">
@@ -447,7 +600,7 @@
       </div>
 
       <div class="wt-sum">
-        <span>权重合计</span>
+        <span>解析权重合计</span>
         <b class="mono">{{ draftTotal }}</b>
         <span class="dim">百分比按合计实时换算</span>
       </div>
@@ -457,10 +610,8 @@
       </p>
 
       <template #foot>
-        <button class="btn" :disabled="weightSaving" @click="weightEdit = null">取消</button>
-        <button class="btn btn-primary" :disabled="weightSaving || !draftTotal" @click="saveWeights">
-          {{ weightSaving ? '保存中…' : '保存权重' }}
-        </button>
+        <AButton :disabled="weightSaving" @click="weightEdit = null">取消</AButton>
+        <AButton variant="primary" :loading="weightSaving" :disabled="!draftTotal" @click="saveWeights">保存解析权重</AButton>
       </template>
     </AppModal>
 
@@ -471,7 +622,7 @@
       subtitle="本域名的解析记录不受影响"
       confirm-text="确认删除"
       danger
-      :busy="aliasBusy"
+      :busy="aliasRemoving"
       @close="aliasTarget = null"
       @confirm="removeAlias"
     />
@@ -518,7 +669,7 @@
         </div>
 
         <div class="field">
-          <label>线路</label>
+          <label>解析线路</label>
           <AuroraMenu :options="lineOptions" @select="(v: string | number) => (form.line = String(v))">
             <div class="select">
               <span>{{ form.line || '默认' }}</span>
@@ -529,7 +680,7 @@
         </div>
 
         <div class="field span2">
-          <label>记录值<span class="req">*</span></label>
+          <label>解析记录值<span class="req">*</span></label>
           <div class="control" :class="{ focus: focusField === 'value' }">
             <input
               v-model="form.value"
@@ -559,11 +710,11 @@
         </div>
 
         <div v-else class="field">
-          <label>权重</label>
+          <label>解析权重</label>
           <div class="control">
             <input v-model.number="form.weight" type="number" min="0" max="100" placeholder="0" />
           </div>
-          <div class="hint">同主机记录多条时按权重分流</div>
+          <div class="hint">同主机记录多条时按解析权重分流</div>
         </div>
 
         <div class="field span2">
@@ -578,22 +729,20 @@
 
       <template #foot>
         <span class="left">{{ editing ? '保存后立即同步到云端' : '提交后将在几秒内生效' }}</span>
-        <button class="btn" :disabled="saving" @click="closeForm">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="save">
-          {{ saving ? '保存中…' : editing ? '保存修改' : '添加记录' }}
-        </button>
+        <AButton :disabled="saving" @click="closeForm">取消</AButton>
+        <AButton variant="primary" :loading="saving" @click="save">{{ editing ? '保存修改' : '添加解析记录' }}</AButton>
       </template>
     </AppModal>
 
     <!-- ============ 批量改备注 ============ -->
-    <AppModal v-if="batchRemarkOpen" title="批量修改备注" :subtitle="`将覆盖 ${selectedIds.size} 条记录的备注`" size="sm" :busy="saving" @close="batchRemarkOpen = false">
+    <AppModal v-if="batchRemarkOpen" title="批量修改备注" :subtitle="`将覆盖 ${selectedIds.size} 条解析记录的备注`" size="sm" :busy="saving" @close="closeBatchRemark">
       <div class="field">
         <label>备注内容</label>
         <div class="control"><input v-model="batchRemark" placeholder="留空则清除备注" maxlength="255" /></div>
       </div>
       <template #foot>
-        <button class="btn" @click="batchRemarkOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="submitBatchRemark">应用</button>
+        <AButton :disabled="saving" @click="closeBatchRemark">取消</AButton>
+        <AButton variant="primary" :loading="saving" @click="submitBatchRemark">应用</AButton>
       </template>
     </AppModal>
 
@@ -614,6 +763,9 @@
 
 <script setup lang="ts">
 import AuroraMenu from '../components/AuroraMenu.vue';
+import AButton from '../components/AButton.vue';
+import AppSpinner from '../components/AppSpinner.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { toast } from '../toast';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -661,8 +813,12 @@ const total = ref(0);
 const page = ref(1);
 const pageSize = ref(50);
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref('');
 const saving = ref(false);
+const bootLoading = computed(() => !domainLoaded.value || (loading.value && !loadedOnce.value));
+let recordsInflight = false;
 
 const filter = reactive({ keyword: '', type: '', line: '', status: '' });
 const hasFilter = computed(() => !!(filter.keyword || filter.type || filter.line || filter.status));
@@ -672,7 +828,7 @@ const quickBusy = ref(false);
 const tab = ref('records');
 const TABS = [
   { key: 'records', label: '解析记录', icon: LayersOutline },
-  { key: 'weight', label: '权重', icon: GitBranchOutline },
+  { key: 'weight', label: '解析权重', icon: GitBranchOutline },
   { key: 'alias', label: '别名', icon: GitBranchOutline },
   { key: 'log', label: '变更日志', icon: TimeOutline },
 ];
@@ -719,7 +875,16 @@ const typeSummary = computed(() => {
   return list.length ? list.map(([t, n]) => `${t} ${n}`).join(' · ') : '—';
 });
 const health = computed(() => {
-  if (domainLoaded.value && !domain.value) {
+  if (!domainLoaded.value) {
+    return {
+      ok: true,
+      cls: 'info',
+      label: '加载中…',
+      detail: '正在读取域名信息',
+      tone: 'background:color-mix(in srgb,var(--info) 12%,transparent);color:var(--info)',
+    };
+  }
+  if (!domain.value) {
     return {
       ok: false,
       cls: 'danger',
@@ -804,13 +969,17 @@ const W_COLORS = ['var(--accent)', '#8ba4ff', 'var(--warn)', '#f472b6', '#7cc0ff
 const weightRows = ref<any[]>([]);
 const weightRecords = ref<any[]>([]);
 const weightLoading = ref(false);
+const weightError = ref('');
 const weightEdit = ref<any>(null);
 const weightSaving = ref(false);
 const weightDraft = reactive<Record<string, number>>({});
+const weightToggleBusy = ref<Set<string>>(new Set());
 
 const aliasRows = ref<any[]>([]);
 const aliasLoading = ref(false);
-const aliasBusy = ref(false);
+const aliasError = ref('');
+const aliasAdding = ref(false);
+const aliasRemoving = ref(false);
 const aliasInput = ref('');
 const aliasTarget = ref<any>(null);
 
@@ -819,6 +988,8 @@ const logTotal = ref(0);
 const logPage = ref(1);
 const logKw = ref('');
 const logLoading = ref(false);
+const logMode = ref<'' | 'reset' | 'more'>('');
+const logError = ref('');
 
 const loadedTabs = reactive<Record<string, boolean>>({ weight: false, alias: false, log: false });
 
@@ -837,19 +1008,29 @@ const weightGroups = computed(() =>
   }),
 );
 
+function weightKey(wg: any) {
+  return `${wg.g?.rr ?? ''}|${wg.g?.Line || ''}`;
+}
+
 async function loadWeight() {
+  if (weightLoading.value) return;
   weightLoading.value = true;
   try {
     const [w, recs] = await Promise.all([
       api<any>('GET', `/domains/${domainId.value}/weight`, { pagesize: 200 }),
       api<any>('GET', `/domains/${domainId.value}/records`, { pagesize: 500 }),
     ]);
-    if (w.code !== 0) throw new Error(w.msg || '权重列表加载失败');
+    if (w.code !== 0) throw new Error(w.msg || '解析权重分组加载失败');
     weightRows.value = w.data?.list || [];
-    if (recs.code === 0) weightRecords.value = recs.data?.list || [];
+    weightRecords.value = recs.code === 0 ? recs.data?.list || [] : weightRecords.value;
+    weightError.value = '';
     loadedTabs.weight = true;
   } catch (e: any) {
-    toast.error(e?.message || '权重列表加载失败');
+    if (loadedTabs.weight) toast.error('刷新失败，当前显示的是上一次的解析权重分组');
+    else {
+      weightError.value = e?.message || '请检查网络或后端服务后重试';
+      toast.error(e?.message || '解析权重分组加载失败');
+    }
   } finally {
     weightLoading.value = false;
   }
@@ -882,7 +1063,7 @@ async function saveWeights() {
   const g = weightEdit.value.g;
   weightSaving.value = true;
   try {
-    const res = await api('POST', `/domains/${domainId.value}/weight`, {
+    const res: any = await api('POST', `/domains/${domainId.value}/weight`, {
       act: 'update',
       subdomain: g.rr,
       status: '1',
@@ -890,44 +1071,57 @@ async function saveWeights() {
       line: g.Line,
       weight: { ...weightDraft },
     });
-    if (res.code !== 0) throw new Error(res.msg || '保存失败');
-    toast.ok('权重已更新');
+    if (res?.code !== 0) throw new Error(res?.msg || '保存解析权重失败');
+    toast.ok('解析权重已更新');
     weightEdit.value = null;
     await loadWeight();
   } catch (e: any) {
-    toast.error(e?.message || '保存失败');
+    toast.error(e?.message || '保存解析权重失败');
   } finally {
     weightSaving.value = false;
   }
 }
 
 async function toggleWeight(wg: any) {
+  const key = weightKey(wg);
+  if (weightToggleBusy.value.has(key)) return;
   const next = !wg.g.Open;
+  weightToggleBusy.value = new Set(weightToggleBusy.value).add(key);
   try {
-    const res = await api('POST', `/domains/${domainId.value}/weight`, {
+    const res: any = await api('POST', `/domains/${domainId.value}/weight`, {
       act: 'status',
       subdomain: wg.g.rr,
       status: next ? '1' : '0',
       type: wg.g.Type,
       line: wg.g.Line,
     });
-    if (res.code !== 0) throw new Error(res.msg || '操作失败');
+    if (res?.code !== 0) throw new Error(res?.msg || '解析权重分流状态更新失败');
     wg.g.Open = next;
-    toast.ok(next ? '已开启分流' : '已停止分流');
+    toast.ok(next ? '已开启解析权重分流' : '已停止解析权重分流');
   } catch (e: any) {
-    toast.error(e?.message || '操作失败');
+    toast.error(e?.message || '解析权重分流状态更新失败');
+  } finally {
+    const n = new Set(weightToggleBusy.value);
+    n.delete(key);
+    weightToggleBusy.value = n;
   }
 }
 
 async function loadAlias() {
+  if (aliasLoading.value) return;
   aliasLoading.value = true;
   try {
-    const res = await api<any>('GET', `/domains/${domainId.value}/aliases`);
-    if (res.code !== 0) throw new Error(res.msg || '别名加载失败');
+    const res: any = await api<any>('GET', `/domains/${domainId.value}/aliases`);
+    if (res.code !== 0) throw new Error(res.msg || '域名别名加载失败');
     aliasRows.value = res.data || [];
+    aliasError.value = '';
     loadedTabs.alias = true;
   } catch (e: any) {
-    toast.error(e?.message || '别名加载失败');
+    if (loadedTabs.alias) toast.error('刷新失败，当前显示的是上一次的域名别名');
+    else {
+      aliasError.value = e?.message || '请检查网络或后端服务后重试';
+      toast.error(e?.message || '域名别名加载失败');
+    }
   } finally {
     aliasLoading.value = false;
   }
@@ -935,18 +1129,18 @@ async function loadAlias() {
 
 async function addAlias() {
   const name = aliasInput.value.trim();
-  if (!name || aliasBusy.value) return;
-  aliasBusy.value = true;
+  if (!name || aliasAdding.value) return;
+  aliasAdding.value = true;
   try {
-    const res = await api('POST', `/domains/${domainId.value}/aliases`, { alias: name });
-    if (res.code !== 0) throw new Error(res.msg || '添加失败');
-    toast.ok('别名已添加');
+    const res: any = await api('POST', `/domains/${domainId.value}/aliases`, { alias: name });
+    if (res?.code !== 0) throw new Error(res?.msg || '添加域名别名失败');
+    toast.ok(`域名别名 ${name} 已添加`);
     aliasInput.value = '';
     await loadAlias();
   } catch (e: any) {
-    toast.error(e?.message || '添加失败');
+    toast.error(e?.message || '添加域名别名失败');
   } finally {
-    aliasBusy.value = false;
+    aliasAdding.value = false;
   }
 }
 
@@ -955,44 +1149,50 @@ function askRemoveAlias(a: any) {
 }
 
 async function removeAlias() {
-  if (!aliasTarget.value) return;
-  aliasBusy.value = true;
+  if (!aliasTarget.value || aliasRemoving.value) return;
+  const name = aliasTarget.value.DomainAlias;
+  aliasRemoving.value = true;
   try {
-    const res = await api('DELETE', `/domains/${domainId.value}/aliases/${aliasTarget.value.DomainAliasId}`);
-    if (res.code !== 0) throw new Error(res.msg || '删除失败');
-    toast.ok('别名已删除');
+    const res: any = await api('DELETE', `/domains/${domainId.value}/aliases/${aliasTarget.value.DomainAliasId}`);
+    if (res?.code !== 0) throw new Error(res?.msg || '删除域名别名失败');
+    toast.ok(`域名别名 ${name} 已删除`);
     aliasTarget.value = null;
     await loadAlias();
   } catch (e: any) {
-    toast.error(e?.message || '删除失败');
+    toast.error(e?.message || '删除域名别名失败');
   } finally {
-    aliasBusy.value = false;
+    aliasRemoving.value = false;
   }
 }
 
 async function loadLog(reset: boolean) {
   if (logLoading.value) return;
-  if (reset) {
-    logPage.value = 1;
-    logRows.value = [];
-  }
   logLoading.value = true;
+  logMode.value = reset ? 'reset' : 'more';
   try {
-    const res = await api<any>('GET', `/domains/${domainId.value}/recordlog`, {
-      page: logPage.value,
+    const pageNo = reset ? 1 : logPage.value;
+    const res: any = await api<any>('GET', `/domains/${domainId.value}/recordlog`, {
+      page: pageNo,
       pagesize: 20,
       keyword: logKw.value.trim() || undefined,
     });
-    if (res.code !== 0) throw new Error(res.msg || '日志加载失败');
+    if (res.code !== 0) throw new Error(res.msg || '变更日志加载失败');
     const list = res.data?.list || [];
     logRows.value = reset ? list : [...logRows.value, ...list];
     logTotal.value = Number(res.data?.total || 0);
-    logPage.value += 1;
+    logPage.value = pageNo + 1;
+    logError.value = '';
     loadedTabs.log = true;
   } catch (e: any) {
-    toast.error(e?.message || '日志加载失败');
+    if (reset && logRows.value.length) {
+      toast.error('刷新失败，当前显示的是上一次的变更日志');
+    } else {
+      if (!loadedTabs.log) logError.value = e?.message || '请检查网络或后端服务后重试';
+      toast.error(e?.message || '变更日志加载失败');
+    }
   } finally {
     logLoading.value = false;
+    logMode.value = '';
   }
 }
 
@@ -1060,19 +1260,24 @@ function clearSelection() {
 const selectedRecords = computed(() => records.value.filter((r) => selectedIds.value.has(rid(r))));
 
 /* ---------------- 加载 ---------------- */
+const domainError = ref(false);
 async function loadDomain() {
   try {
-    const res = await api<any>('GET', '/domains', { limit: 0 }, { cache: true });
+    const res: any = await api<any>('GET', '/domains', { limit: 0 }, { cache: true });
+    if (res?.code !== undefined && res.code !== 0) throw new Error(res.msg || '域名信息加载失败');
     const list = Array.isArray(res) ? res : res?.data || [];
     domain.value = list.find((d: any) => Number(d.id) === domainId.value) || null;
+    domainError.value = false;
   } catch {
-    domain.value = null;
+    domainError.value = true;
   } finally {
     domainLoaded.value = true;
   }
 }
 
 async function loadRecords() {
+  if (recordsInflight) return;
+  recordsInflight = true;
   loading.value = true;
   try {
     const raw: any = await api<any>('GET', `/domains/${domainId.value}/records`, {
@@ -1088,12 +1293,24 @@ async function loadRecords() {
     records.value = Array.isArray(res?.list) ? res.list : Array.isArray(res) ? res : [];
     total.value = Number(res?.total ?? records.value.length);
     if (res?._access) access.value = res._access;
+    loadError.value = '';
+    loadedOnce.value = true;
   } catch (e: any) {
-    toast.error(e?.message || '解析记录加载失败');
-    records.value = [];
+    if (loadedOnce.value) {
+      toast.error('刷新失败，当前显示的是上一次的解析记录');
+    } else {
+      loadError.value = e?.message || '请检查网络或后端服务后重试';
+      toast.error(e?.message || '解析记录加载失败');
+    }
   } finally {
+    recordsInflight = false;
     loading.value = false;
   }
+}
+
+async function reloadAll() {
+  if (loading.value) return;
+  await Promise.all([loadDomain(), loadLines(), loadRecords()]);
 }
 
 async function loadLines() {
@@ -1149,7 +1366,7 @@ const valuePlaceholder = computed(() => {
     SRV: '10 5 5060 sip.example.com.',
     CAA: '0 issue "letsencrypt.org"',
   };
-  return map[form.type] || '记录值';
+  return map[form.type] || '解析记录值';
 });
 const valueHint = computed(() => {
   if (form.type === 'CNAME' || form.type === 'MX' || form.type === 'NS') return '填写目标域名，建议以 . 结尾';
@@ -1197,7 +1414,7 @@ function closeForm() {
 }
 
 function validate() {
-  if (!form.value.trim()) return '记录值不能为空';
+  if (!form.value.trim()) return '解析记录值不能为空';
   if (form.type === 'A' && !/^(\d{1,3}\.){3}\d{1,3}$/.test(form.value.trim())) return 'A 记录需要合法的 IPv4 地址';
   if (form.type === 'AAAA' && !/^[0-9a-fA-F:]+$/.test(form.value.trim())) return 'AAAA 记录需要合法的 IPv6 地址';
   if (['CNAME', 'MX', 'NS'].includes(form.type) && form.value.trim() === domainName.value) return '不能指向域名自身';
@@ -1205,6 +1422,7 @@ function validate() {
 }
 
 async function save() {
+  if (saving.value) return;
   const err = validate();
   if (err) {
     formError.value = err;
@@ -1222,58 +1440,70 @@ async function save() {
     weight: Number(form.weight) || 0,
     remark: form.remark.trim(),
   };
+  const wasEditing = !!editing.value;
   try {
-    if (editing.value) {
-      await api('PUT', `/domains/${domainId.value}/records/${rid(editing.value)}`, body);
-      toast.ok('记录已更新');
-    } else {
-      await api('POST', `/domains/${domainId.value}/records`, body);
-      toast.ok('记录已添加');
-    }
+    const res: any = wasEditing
+      ? await api('PUT', `/domains/${domainId.value}/records/${rid(editing.value)}`, body)
+      : await api('POST', `/domains/${domainId.value}/records`, body);
+    if (res?.code !== 0) throw new Error(res?.msg || '保存解析记录失败');
+    toast.ok(wasEditing ? `解析记录 ${body.name} ${body.type} 已更新` : `解析记录 ${body.name} ${body.type} 已添加`);
     formOpen.value = false;
     editing.value = null;
     await loadRecords();
   } catch (e: any) {
-    formError.value = e?.message || '保存失败';
+    formError.value = e?.message || '保存解析记录失败';
   } finally {
     saving.value = false;
   }
 }
 
 async function submitQuick() {
-  if (!writable.value) return;
+  if (!writable.value || quickBusy.value) return;
   if (!quick.value.trim()) {
-    toast.warn('请填写记录值');
+    toast.warn('请填写解析记录值');
     return;
   }
   quickBusy.value = true;
   try {
-    await api('POST', `/domains/${domainId.value}/records`, {
+    const res: any = await api('POST', `/domains/${domainId.value}/records`, {
       name: quick.name.trim() || '@',
       type: quick.type.trim().toUpperCase() || 'A',
       value: quick.value.trim(),
       line: '默认',
       ttl: 600,
     });
-    toast.ok('记录已添加');
+    if (res?.code !== 0) throw new Error(res?.msg || '添加解析记录失败');
+    toast.ok('解析记录已添加');
     quick.value = '';
     await loadRecords();
   } catch (e: any) {
-    toast.error(e?.message || '添加失败');
+    toast.error(e?.message || '添加解析记录失败');
   } finally {
     quickBusy.value = false;
   }
 }
 
 /* ---------------- 状态 / 删除 / 批量 ---------------- */
+const statusBusy = ref<Set<string>>(new Set());
+function isStatusBusy(r: any) {
+  return statusBusy.value.has(rid(r));
+}
 async function toggleStatus(r: any) {
+  const id = rid(r);
+  if (!writable.value || statusBusy.value.has(id)) return;
   const next = isOn(r) ? '0' : '1';
+  statusBusy.value = new Set(statusBusy.value).add(id);
   try {
-    await api('POST', `/domains/${domainId.value}/records/${rid(r)}/status`, { status: next });
+    const res: any = await api('POST', `/domains/${domainId.value}/records/${id}/status`, { status: next });
+    if (res?.code !== 0) throw new Error(res?.msg || '解析记录状态更新失败');
     r.Status = next;
-    toast.ok(next === '1' ? '已启用' : '已暂停');
+    toast.ok(next === '1' ? `解析记录 ${rname(r) || '@'} 已启用` : `解析记录 ${rname(r) || '@'} 已暂停`);
   } catch (e: any) {
-    toast.error(e?.message || '状态更新失败');
+    toast.error(e?.message || '解析记录状态更新失败');
+  } finally {
+    const n = new Set(statusBusy.value);
+    n.delete(id);
+    statusBusy.value = n;
   }
 }
 
@@ -1295,19 +1525,21 @@ function askBatchDelete() {
 }
 
 async function confirmDelete() {
-  if (!delTarget.value) return;
+  if (!delTarget.value || saving.value) return;
   saving.value = true;
   try {
     if (delTarget.value.many) {
-      await batch('delete');
+      const ok = await batch('delete');
+      if (ok) delTarget.value = null;
     } else {
-      await api('DELETE', `/domains/${domainId.value}/records/${rid(delTarget.value.record)}`);
-      toast.ok('记录已删除');
+      const res: any = await api('DELETE', `/domains/${domainId.value}/records/${rid(delTarget.value.record)}`);
+      if (res?.code !== 0) throw new Error(res?.msg || '删除解析记录失败');
+      toast.ok('解析记录已删除');
+      delTarget.value = null;
       await loadRecords();
     }
-    delTarget.value = null;
   } catch (e: any) {
-    toast.error(e?.message || '删除失败');
+    toast.error(e?.message || '删除解析记录失败');
   } finally {
     saving.value = false;
   }
@@ -1315,16 +1547,24 @@ async function confirmDelete() {
 
 const batchRemarkOpen = ref(false);
 const batchRemark = ref('');
+const batchBusy = ref<'' | 'open' | 'pause' | 'delete' | 'remark'>('');
 function openBatchRemark() {
+  if (batchBusy.value) return;
   batchRemark.value = '';
   batchRemarkOpen.value = true;
 }
-async function submitBatchRemark() {
+function closeBatchRemark() {
+  if (saving.value) return;
   batchRemarkOpen.value = false;
-  await batch('remark', { remark: batchRemark.value });
+}
+async function submitBatchRemark() {
+  if (saving.value) return;
+  const ok = await batch('remark', { remark: batchRemark.value });
+  if (ok) batchRemarkOpen.value = false;
 }
 
-async function batch(action: string, extra: Record<string, any> = {}) {
+async function batch(action: string, extra: Record<string, any> = {}): Promise<boolean> {
+  if (batchBusy.value) return false;
   const items = selectedRecords.value.map((r) => ({
     RecordId: rid(r),
     Name: rname(r),
@@ -1333,34 +1573,39 @@ async function batch(action: string, extra: Record<string, any> = {}) {
     Line: rline(r),
     TTL: rttl(r),
   }));
-  if (!items.length) return;
+  if (!items.length) return false;
   saving.value = true;
+  batchBusy.value = action as typeof batchBusy.value;
   try {
     const res: any = await api('POST', `/domains/${domainId.value}/records/batch`, {
       action,
       records: items,
       ...extra,
     });
+    if (res?.code !== 0) throw new Error(res?.msg || '批量操作解析记录失败');
     const label: Record<string, string> = {
       open: '启用',
       pause: '暂停',
       delete: '删除',
       remark: '修改备注',
     };
-    toast.ok(res?.msg || `已${label[action] || action} ${items.length} 条记录`);
+    toast.ok(`已${label[action] || action} ${items.length} 条解析记录`);
     clearSelection();
     await loadRecords();
+    return true;
   } catch (e: any) {
-    toast.error(e?.message || '批量操作失败');
+    toast.error(e?.message || '批量操作解析记录失败');
+    return false;
   } finally {
     saving.value = false;
+    batchBusy.value = '';
   }
 }
 
 /* ---------------- 导出 / 复制 ---------------- */
 function exportCsv() {
   const rows = [
-    ['主机记录', '类型', '记录值', '线路', 'TTL', 'MX', '权重', '状态', '备注'],
+    ['主机记录', '类型', '解析记录值', '解析线路', 'TTL', 'MX', '解析权重', '状态', '备注'],
     ...records.value.map((r) => [
       rname(r) || '@',
       rtype(r),
@@ -1387,15 +1632,14 @@ async function copyValue(r: any) {
   const text = rvalue(r);
   try {
     await navigator.clipboard.writeText(text);
-    toast.ok('已复制记录值');
+    toast.ok('已复制解析记录值');
   } catch {
     toast.warn('浏览器不允许自动复制');
   }
 }
 
 onMounted(async () => {
-  await Promise.all([loadDomain(), loadLines()]);
-  await loadRecords();
+  await Promise.all([loadDomain(), loadLines(), loadRecords()]);
 });
 </script>
 
@@ -1490,17 +1734,159 @@ tr.off td.c-value .v {
   gap: 6px;
 }
 
-.sk-table {
-  padding: 8px 16px;
+/* ---------------- 加载 / 刷新反馈 ---------------- */
+.tablecard,
+.tab-card {
+  position: relative;
 }
-.sk-row {
+.ws-refreshing {
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+.ws-refreshing-inline {
+  top: 14px;
+  right: 18px;
+}
+
+/* 首屏镜像骨架：与真实结构共用尺寸，只替换内容 */
+.ws-m-ava {
+  display: inline-block;
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  flex: 0 0 auto;
+}
+.ws-m-head {
   display: flex;
-  gap: 16px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
 }
-.sk-row:last-child {
-  border-bottom: 0;
+.ws-m-title {
+  display: inline-block;
+  width: 220px;
+  height: 24px;
+  border-radius: 8px;
+}
+.ws-m-chip {
+  display: inline-block;
+  width: 88px;
+  height: 20px;
+  border-radius: 99px;
+  vertical-align: middle;
+}
+.ws-m-chip-sm {
+  width: 56px;
+  height: 18px;
+}
+.ws-m-line {
+  display: inline-block;
+  height: 10px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+.ws-m-id {
+  width: 44px;
+}
+.ws-m-sub {
+  height: 8px;
+  opacity: 0.72;
+}
+.ws-m-ck {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.ws-m-sw {
+  display: inline-block;
+  width: 30px;
+  height: 17px;
+  border-radius: 99px;
+  vertical-align: middle;
+}
+.ws-m-table td {
+  vertical-align: middle;
+}
+.ws-m-row {
+  pointer-events: none;
+}
+.ws-m-value {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ws-m-acts {
+  width: 96px;
+}
+.ws-m-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+}
+.ws-m-btn {
+  display: inline-block;
+  width: 96px;
+  height: 28px;
+  border-radius: 8px;
+}
+.ws-m-meta {
+  width: 84px;
+  margin-left: 4px;
+}
+.ws-m-wg .wg-row {
+  min-height: 20px;
+}
+.ws-m-alias-ic {
+  display: inline-block;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+.ws-m-alias-row .alias-name .sk-b {
+  display: block;
+}
+.ws-m-alias-row .alias-name .ws-m-line + .ws-m-line {
+  margin-top: 6px;
+}
+.ws-m-log .log-body {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.ws-m-log .log-body .ws-m-line {
+  margin-left: 0;
+}
+.ws-m-count {
+  display: inline-block;
+  width: 16px;
+  height: 9px;
+  border-radius: 4px;
+  padding: 0;
+}
+.ws-m-dot2 {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin: 6px 0 0 2px;
 }
 
 
@@ -1714,19 +2100,6 @@ tr.off td.c-value .v {
   flex: 0 0 auto;
 }
 
-.tab-skel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 6px 0;
-}
-.tab-skel-row {
-  height: 56px;
-  border-radius: 10px;
-  background: linear-gradient(90deg, var(--surface-2), color-mix(in srgb, var(--text) 7%, var(--surface-2)), var(--surface-2));
-  background-size: 200% 100%;
-  animation: shimmer 1.5s linear infinite;
-}
 
 /* 权重 */
 .wg-list {

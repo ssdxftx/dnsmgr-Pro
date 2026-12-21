@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="tasks">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Automation / Tasks</div>
@@ -7,9 +8,7 @@
         <p>容灾切换、优选 IP、解析检测、证书部署、预热刷新——一张表看全，但先看它们还在不在动。</p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load()">
-          <RefreshOutline />{{ loading ? '同步中' : '刷新' }}
-        </button>
+        <AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新</AButton>
         <AuroraMenu :options="createOptions" @select="createTask">
           <button class="btn btn-primary"><AddOutline />新建任务</button>
         </AuroraMenu>
@@ -17,7 +16,22 @@
     </div>
 
     <!-- ============ 调度结论 ============ -->
-    <div class="tk-brief" :class="briefTone">
+    <div v-if="firstLoading" class="tk-brief tk-brief--mirror" aria-busy="true" aria-label="正在加载调度结论">
+      <div class="tk-brief-main">
+        <span class="sk-b tk-m-bico" />
+        <div style="flex: 1; min-width: 0">
+          <span class="sk-b tk-m-btitle" />
+          <span class="sk-b tk-m-bsub" />
+        </div>
+      </div>
+      <div class="tk-brief-stats">
+        <div v-for="n in 3" :key="n">
+          <span class="sk-b tk-m-bstat" />
+          <span class="sk-b tk-m-blab" />
+        </div>
+      </div>
+    </div>
+    <div v-else class="tk-brief" :class="briefTone">
       <div class="tk-brief-main">
         <span class="tk-brief-ico">
           <WarningOutline v-if="fleet.stalled || fleet.late" />
@@ -47,6 +61,15 @@
       </button>
     </div>
 
+    <!-- 首次加载失败：不能掉进「还没有自动化任务」的空态 -->
+    <div v-if="loadFailed" class="card empty-state tk-loaderr">
+      <WarningOutline />
+      <div>任务数据加载失败</div>
+      <span>没有取到任务列表与调度心跳；已有任务不受影响，请检查网络或服务后重试。</span>
+      <AButton size="sm" variant="primary" :loading="loading" @click="load(true)"><RefreshOutline />重新加载</AButton>
+    </div>
+
+    <template v-else>
     <!-- ============ 工具行 ============ -->
     <div class="tk-bar">
       <div class="seg tk-viewseg">
@@ -56,7 +79,7 @@
 
       <div class="seg tk-stateseg">
         <button v-for="s in STATE_FILTERS" :key="s.key" :class="{ on: state === s.key }" @click="state = s.key">
-          {{ s.label }}<em v-if="s.key !== 'all'">{{ countOf(s.key) }}</em>
+          {{ s.label }}<em v-if="s.key !== 'all' && !firstLoading">{{ countOf(s.key) }}</em>
         </button>
       </div>
 
@@ -66,35 +89,75 @@
       </div>
 
       <button v-if="kw || state !== 'all' || kind !== 'all'" class="btn btn-sm btn-ghost" @click="clearFilter">清除</button>
-      <span class="tk-count">{{ filtered.length }} 个任务</span>
+      <span class="tk-count">
+        <span v-if="firstLoading" class="sk-b tk-m-count" />
+        <template v-else>{{ filtered.length }} 个任务</template>
+      </span>
     </div>
 
     <!-- 类型快筛 -->
     <div class="tk-kinds">
       <button class="tk-kind" :class="{ on: kind === 'all' }" @click="kind = 'all'">
-        全部<em>{{ tasks.length }}</em>
+        全部<em v-if="!firstLoading">{{ tasks.length }}</em><span v-else class="sk-b tk-m-kindcount" />
       </button>
       <button
         v-for="k in KIND_ORDER"
         :key="k"
         class="tk-kind"
-        :class="{ on: kind === k, bad: kindBad[k] > 0 }"
+        :class="{ on: kind === k, bad: !firstLoading && kindBad[k] > 0 }"
         @click="kind = k"
       >
         <i :style="{ background: KIND_META[k].tone }" />{{ KIND_META[k].label }}
-        <em>{{ kindCount[k] }}</em>
-        <b v-if="kindBad[k]" class="tk-kind-bad">{{ kindBad[k] }}</b>
+        <em v-if="!firstLoading">{{ kindCount[k] }}</em><span v-else class="sk-b tk-m-kindcount" />
+        <b v-if="!firstLoading && kindBad[k]" class="tk-kind-bad">{{ kindBad[k] }}</b>
       </button>
     </div>
 
     <!-- ============ 按类型：表格 ============ -->
     <div v-if="view === 'kind'" class="card tk-tablecard">
-      <div v-if="loading" class="sk-table">
-        <div v-for="n in 7" :key="n" class="sk-row">
-          <span class="sk-b" style="width: 26%" /><span class="sk-b" style="width: 18%" />
-          <span class="sk-b" style="width: 26%" /><span class="sk-b" style="width: 12%" />
-        </div>
-      </div>
+      <!-- 首屏镜像骨架：同表头 8 列 × 8 行（勾选 / 任务 / 目标 / 调度 / 心跳 / 近 7 天 / 状态 / 操作） -->
+      <table v-if="firstLoading" class="dtable fixed tk-table tk-mtable" aria-busy="true" aria-label="正在加载任务列表">
+        <thead>
+          <tr>
+            <th class="tk-c-check"><span class="sk-b tk-m-check" /></th>
+            <th>任务</th>
+            <th class="hide-m tk-col-target" style="width: 152px">目标</th>
+            <th class="hide-m" style="width: 126px">调度</th>
+            <th style="width: 186px">心跳</th>
+            <th class="hide-s tk-col-week" style="width: 112px">近 7 天</th>
+            <th class="hide-m tk-col-state" style="width: 92px">状态</th>
+            <th style="width: 76px" />
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="n in 8" :key="n">
+            <td class="tk-c-check"><span class="sk-b tk-m-check" /></td>
+            <td class="c-main">
+              <div class="tk-name">
+                <span class="sk-b tk-m-dot" />
+                <div class="tk-name-txt">
+                  <div class="tk-name-l1"><span class="sk-b tk-m-name" /><span class="sk-b tk-m-chip" /></div>
+                  <div class="tk-name-l2"><span class="sk-b tk-m-sub" /><span class="sk-b tk-m-heart" /></div>
+                </div>
+              </div>
+            </td>
+            <td class="hide-m tk-col-target"><span class="sk-b tk-m-line" /></td>
+            <td class="hide-m"><span class="sk-b tk-m-line short" /></td>
+            <td class="tk-pulse-cell">
+              <div class="tk-pulse tk-m-pulse">
+                <div class="tk-pulse-top"><span class="sk-b tk-m-pulse-t" /></div>
+                <div class="tk-pulse-line"><span class="sk-b tk-m-pbar" /></div>
+                <span class="sk-b tk-m-pulse-s" />
+              </div>
+            </td>
+            <td class="hide-s tk-col-week">
+              <div class="tk-week"><span v-for="w in 7" :key="w" class="sk-b tk-m-beat" /></div>
+            </td>
+            <td class="hide-m tk-col-state"><span class="sk-b tk-m-state" /></td>
+            <td class="c-actions"><span class="sk-b tk-m-act" /></td>
+          </tr>
+        </tbody>
+      </table>
 
       <div v-else-if="!filtered.length" class="empty-state">
         <FlashOutline />
@@ -190,10 +253,22 @@
             </td>
             <td class="c-actions" @click.stop>
               <div class="tk-rowacts">
-                <button class="icon-btn" title="立即运行" :disabled="running === t.key" @click="runTask(t)">
+                <button
+                  class="icon-btn"
+                  :class="{ 'is-busy': running === t.key }"
+                  :disabled="running === t.key"
+                  :title="running === t.key ? '正在触发' : '立即运行'"
+                  @click="runTask(t)"
+                >
                   <PlayOutline />
                 </button>
-                <button class="icon-btn" :title="t.active ? '暂停调度' : '恢复调度'" @click="toggleTask(t)">
+                <button
+                  class="icon-btn"
+                  :class="{ 'is-busy': toggling === t.key }"
+                  :disabled="toggling === t.key"
+                  :title="t.active ? '暂停调度' : '恢复调度'"
+                  @click="toggleTask(t)"
+                >
                   <PauseOutline v-if="t.active" />
                   <PlayCircleOutline v-else />
                 </button>
@@ -206,9 +281,28 @@
 
     <!-- ============ 按目标：分组 ============ -->
     <div v-else class="tk-groups">
-      <div v-if="loading" class="card tk-skel">
-        <div v-for="n in 4" :key="n" class="sk-row"><span class="sk-b" style="width: 30%" /><span class="sk-b" style="width: 50%" /></div>
-      </div>
+      <template v-if="firstLoading">
+        <div v-for="n in 3" :key="n" class="card tk-group tk-group--mirror" aria-busy="true" aria-label="正在加载任务分组">
+          <div class="tk-group-head">
+            <span class="sk-b tk-m-gava" />
+            <div class="tk-group-t">
+              <span class="sk-b tk-m-gname" />
+              <span class="sk-b tk-m-gsub" />
+            </div>
+            <span class="sk-b tk-m-gchip" />
+          </div>
+          <div class="tk-group-body">
+            <div v-for="m in 3" :key="m" class="tk-grow tk-grow--mirror">
+              <span class="sk-b tk-m-gdot" />
+              <span class="tk-grow-name">
+                <span class="sk-b tk-m-grow-n" />
+                <span class="sk-b tk-m-grow-s" />
+              </span>
+              <span class="sk-b tk-m-grow-h" />
+            </div>
+          </div>
+        </div>
+      </template>
       <div v-else-if="!groups.length" class="card empty-state">
         <GlobeOutline />
         <div>没有匹配的域名</div>
@@ -256,12 +350,13 @@
         <b>{{ picked.size }}</b>
         <span>个任务已选</span>
         <span class="tk-bulk-sep" />
-        <button class="btn btn-sm" @click="bulkActive(true)"><PlayCircleOutline />恢复调度</button>
-        <button class="btn btn-sm" @click="bulkActive(false)"><PauseCircleOutline />暂停调度</button>
-        <button class="btn btn-sm btn-danger-ghost" @click="askBulkDelete"><TrashOutline />删除</button>
-        <button class="icon-btn tk-bulk-x" title="取消选择" @click="picked = new Set()"><CloseOutline /></button>
+        <AButton size="sm" :loading="bulkAct === 'on'" :disabled="!!bulkAct" @click="bulkActive(true)"><PlayCircleOutline />恢复调度</AButton>
+        <AButton size="sm" :loading="bulkAct === 'off'" :disabled="!!bulkAct" @click="bulkActive(false)"><PauseCircleOutline />暂停调度</AButton>
+        <AButton size="sm" variant="danger" :disabled="!!bulkAct" @click="askBulkDelete"><TrashOutline />删除</AButton>
+        <button class="icon-btn tk-bulk-x" title="取消选择" :disabled="!!bulkAct" @click="picked = new Set()"><CloseOutline /></button>
       </div>
     </transition>
+    </template>
 
     <!-- ============ 任务详情 ============ -->
     <AuroraDrawer
@@ -359,13 +454,13 @@
             <button class="linkbtn danger" @click="askDelete(selected)"><TrashOutline />删除这个任务</button>
           </div>
       <template #foot>
-        <button class="btn btn-sm" @click="openEdit(selected)"><CreateOutline />编辑参数</button>
-        <button class="btn btn-sm" @click="openClone(selected)"><CopyOutline />克隆</button>
+        <AButton size="sm" :disabled="running === selected.key" @click="openEdit(selected)"><CreateOutline />编辑参数</AButton>
+        <AButton size="sm" :disabled="running === selected.key" @click="openClone(selected)"><CopyOutline />克隆</AButton>
         <span class="tk-foot-spacer" />
-        <button class="btn" @click="selected = null">关闭</button>
-        <button class="btn btn-primary" :disabled="running === selected.key" @click="runTask(selected)">
-          <PlayOutline />{{ running === selected.key ? '执行中' : '立即运行' }}
-        </button>
+        <AButton @click="selected = null">关闭</AButton>
+        <AButton variant="primary" :loading="running === selected.key" :disabled="running === selected.key" @click="runTask(selected)">
+          <PlayOutline />立即运行
+        </AButton>
       </template>
     </AuroraDrawer>
 
@@ -409,7 +504,9 @@
 <script setup lang="ts">
 import AuroraMenu from '../components/AuroraMenu.vue';
 import { toast } from '../toast';
+import AButton from '../components/AButton.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -478,10 +575,18 @@ const beatsBlank = computed(() =>
   (selHealth.value?.beats || []).every((b) => b.state === 'off' || b.state === 'none'),
 );
 const rawBeats = ref<Record<string, { code: string; times: string[] }>>({});
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !tasks.value.length && !firstLoading.value);
 const running = ref('');
+const toggling = ref('');
+const bulkAct = ref<'' | 'on' | 'off'>('');
 /** 刚操作过的那一行：列表按状态重排后它会跳走，闪一下让人跟得上 */
 const flashKey = ref('');
+let flashTimer: number | undefined;
 const selected = ref<TaskVM | null>(null);
 const editing = ref<{ kind: TaskKind; task: TaskVM | null; cloneFrom?: TaskVM | null; prefill?: Record<string, any> } | null>(null);
 const pendingDelete = ref<TaskVM | null>(null);
@@ -611,10 +716,16 @@ function toggleAll() {
 const pickedActiveCount = computed(() => tasks.value.filter((t) => picked.value.has(t.key) && t.active).length);
 
 /* ---------------- 数据 ---------------- */
-async function load(silent = false) {
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const [list, res] = await Promise.all([fetchTasks(), api<any>('GET', '/tasks/health').catch(() => null)]);
+    const [list, res] = await Promise.all([
+      fetchTasks(),
+      api<any>('GET', '/tasks/health', undefined, { cache: false, force }).catch(() => null),
+    ]);
     const payload = (res as any)?.data ?? res;
     const beats: Record<string, { code: string; times: string[] }> = payload?.beats || {};
     const days: string[] = payload?.days || [];
@@ -640,6 +751,8 @@ async function load(silent = false) {
 
     tasks.value = list;
     healthMap.value = map;
+    loadedOnce.value = true;
+    loadError.value = false;
 
     // 选中项要重新指向新对象，否则抽屉里显示的是旧快照
     const key = selected.value?.key;
@@ -648,13 +761,20 @@ async function load(silent = false) {
     const alive = new Set(list.map((t) => t.key));
     picked.value = new Set([...picked.value].filter((k) => alive.has(k)));
   } catch (e: any) {
-    toast.error(e?.message || '任务数据加载失败');
+    if (!loadedOnce.value) {
+      loadError.value = true;
+      tasks.value = [];
+      healthMap.value = new Map();
+    } else if (!silent) {
+      toast.error('刷新失败，当前显示的是上一次的任务列表');
+    }
+    void e;
   } finally {
-    if (!silent) loading.value = false;
+    loading.value = false;
+    inflight.value = false;
   }
   openFocused();
 }
-
 function openFocused() {
   const key = String(route.query.focus || '');
   if (key) {
@@ -671,7 +791,7 @@ function openFocused() {
 
 /* ---------------- 操作 ---------------- */
 async function runTask(t: TaskVM) {
-  if (running.value) return;
+  if (running.value || toggling.value === t.key) return;
   running.value = t.key;
   try {
     t.lastRun = await runTaskNow(t);
@@ -682,7 +802,7 @@ async function runTask(t: TaskVM) {
     toast.ok(`已触发「${t.title}」`);
     markFlash(t.key);
     // 后端会顺手把「下次运行」往后推；不重新拉一次，这一行会一直停在「本该跑」
-    await load(true);
+    await load(true, true);
   } catch (e: any) {
     toast.error(e?.message || '触发失败');
   } finally {
@@ -691,45 +811,58 @@ async function runTask(t: TaskVM) {
 }
 
 async function toggleTask(t: TaskVM) {
+  if (toggling.value || running.value === t.key) return;
   const target = !t.active;
+  toggling.value = t.key;
   try {
     await setTaskActive(t, target);
     t.active = target;
     recompute(t);
     toast.ok(target ? '已恢复调度' : '已暂停调度');
     markFlash(t.key);
-    await load(true);
+    await load(true, true);
   } catch (e: any) {
     toast.error(e?.message || '操作失败');
+  } finally {
+    toggling.value = '';
   }
 }
 
 async function bulkActive(active: boolean) {
+  if (bulkAct.value) return;
   const list = tasks.value.filter((t) => picked.value.has(t.key) && t.active !== active);
   if (!list.length) {
     toast.info(active ? '选中的任务都已经在跑' : '选中的任务都已经暂停');
     return;
   }
+  bulkAct.value = active ? 'on' : 'off';
   const fails: string[] = [];
-  await Promise.all(
-    list.map(async (t) => {
-      try {
-        await setTaskActive(t, active);
-        t.active = active;
-        recompute(t);
-      } catch {
-        fails.push(t.title);
-      }
-    }),
-  );
-  if (fails.length) toast.warn(`${list.length - fails.length} 个已${active ? '恢复' : '暂停'}，${fails.length} 个失败`);
-  else toast.ok(`${list.length} 个任务已${active ? '恢复调度' : '暂停调度'}`);
+  try {
+    await Promise.all(
+      list.map(async (t) => {
+        try {
+          await setTaskActive(t, active);
+          t.active = active;
+          recompute(t);
+        } catch {
+          fails.push(t.title);
+        }
+      }),
+    );
+    if (fails.length) toast.warn(`${list.length - fails.length} 个已${active ? '恢复' : '暂停'}，${fails.length} 个失败`);
+    else toast.ok(`${list.length} 个任务已${active ? '恢复调度' : '暂停调度'}`);
+    await load(true, true);
+  } finally {
+    bulkAct.value = '';
+  }
 }
 
 function markFlash(key: string) {
   flashKey.value = key;
-  window.setTimeout(() => {
+  if (flashTimer) window.clearTimeout(flashTimer);
+  flashTimer = window.setTimeout(() => {
     if (flashKey.value === key) flashKey.value = '';
+    flashTimer = undefined;
   }, 2400);
 }
 
@@ -749,7 +882,7 @@ async function doDelete() {
     toast.ok(`已删除「${t.title}」`);
     if (selected.value?.key === t.key) selected.value = null;
     pendingDelete.value = null;
-    await load();
+    await load(true, true);
   } catch (e: any) {
     toast.error(e?.message || '删除失败');
   } finally {
@@ -779,7 +912,7 @@ async function doBulkDelete() {
   toast[fails.length ? 'warn' : 'ok'](
     fails.length ? `删了 ${list.length - fails.length} 个，${fails.length} 个失败` : `已删除 ${list.length} 个任务`,
   );
-  await load();
+  await load(true, true);
 }
 
 function openEdit(t: TaskVM) {
@@ -795,7 +928,7 @@ function createTask(k: TaskKind) {
 async function onSaved() {
   const created = editing.value && !editing.value.task ? editing.value.kind : '';
   const isClone = !!editing.value?.cloneFrom;
-  await load();
+  await load(true, true);
   if (created) kind.value = created;
   if (isClone) selected.value = null;
 }
@@ -873,7 +1006,10 @@ onMounted(() => {
   if (route.query.tab === 'runs') router.replace('/v2/runs');
   load();
 });
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey);
+  if (flashTimer) window.clearTimeout(flashTimer);
+});
 </script>
 
 <style scoped>
@@ -2165,5 +2301,216 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   height: 12px;
   flex: 0 0 auto;
   color: var(--text-4);
+}
+
+/* ---------------- 阶段 9：任务中心镜像骨架与错误态 ---------------- */
+.tk-m-bico {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex: 0 0 auto;
+}
+.tk-m-btitle {
+  display: block;
+  width: 190px;
+  max-width: 60%;
+  height: 13px;
+}
+.tk-m-bsub {
+  display: block;
+  width: 280px;
+  max-width: 82%;
+  height: 9px;
+  margin-top: 8px;
+}
+.tk-brief-stats .tk-m-bstat {
+  display: block;
+  width: 34px;
+  height: 18px;
+  margin: 0 auto 7px;
+}
+.tk-brief-stats .tk-m-blab {
+  display: block;
+  width: 30px;
+  height: 8px;
+  margin: 0 auto;
+}
+.tk-m-count {
+  display: inline-block;
+  width: 52px;
+  height: 10px;
+  vertical-align: middle;
+}
+.tk-m-kindcount {
+  display: inline-block;
+  width: 18px;
+  height: 9px;
+  margin-left: 3px;
+  vertical-align: middle;
+}
+.tk-mtable .sk-b {
+  display: inline-block;
+  vertical-align: middle;
+}
+.tk-mtable th .sk-b {
+  display: block;
+}
+.tk-m-check {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+}
+.tk-mable .tk-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.tk-mtable .tk-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.tk-m-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.tk-mtable .tk-name-txt {
+  flex: 1;
+  min-width: 0;
+}
+.tk-mtable .tk-name-l1,
+.tk-mtable .tk-name-l2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.tk-mtable .tk-name-l2 {
+  margin-top: 7px;
+}
+.tk-m-name {
+  width: 140px;
+  max-width: 48%;
+  height: 12px;
+}
+.tk-m-chip {
+  width: 46px;
+  height: 15px;
+  border-radius: 99px;
+}
+.tk-m-sub {
+  width: 96px;
+  height: 9px;
+}
+.tk-m-heart {
+  width: 74px;
+  height: 9px;
+}
+.tk-m-line {
+  width: 104px;
+  height: 10px;
+}
+.tk-m-line.short {
+  width: 66px;
+}
+.tk-m-pulse {
+  gap: 8px;
+}
+.tk-m-pulse-t {
+  width: 110px;
+  height: 11px;
+}
+.tk-m-pbar {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+}
+.tk-m-pulse-s {
+  width: 76%;
+  height: 9px;
+}
+.tk-m-beat {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+}
+.tk-m-state {
+  width: 54px;
+  height: 19px;
+  border-radius: 99px;
+}
+.tk-m-act {
+  width: 54px;
+  height: 22px;
+  border-radius: 7px;
+}
+.tk-group--mirror .tk-m-gava {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+.tk-group--mirror .tk-group-t {
+  flex: 1;
+  min-width: 0;
+}
+.tk-m-gname {
+  display: block;
+  width: 140px;
+  max-width: 50%;
+  height: 12px;
+}
+.tk-m-gsub {
+  display: block;
+  width: 200px;
+  max-width: 70%;
+  height: 8px;
+  margin-top: 6px;
+}
+.tk-m-gchip {
+  width: 54px;
+  height: 19px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+}
+.tk-grow--mirror {
+  cursor: default;
+  pointer-events: none;
+}
+.tk-m-gdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.tk-m-grow-n {
+  display: block;
+  width: 130px;
+  max-width: 80%;
+  height: 11px;
+}
+.tk-m-grow-s {
+  display: block;
+  width: 180px;
+  max-width: 90%;
+  height: 8px;
+  margin-top: 5px;
+}
+.tk-m-grow-h {
+  width: 92px;
+  height: 10px;
+  flex: 0 0 auto;
+}
+.tk-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
 }
 </style>

@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="account-security">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Account / Security</div>
@@ -10,14 +11,158 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="!otherSessions.length" @click="askRevokeOthers">
+        <AButton :loading="loading" :disabled="loading" @click="load(true)">
+          <RefreshOutline />{{ loading && loadedOnce ? '刷新中…' : '刷新' }}
+        </AButton>
+        <AButton :disabled="!otherSessions.length || firstLoading || loadFailed" @click="askRevokeOthers">
           <LogOutOutline />退出其他会话
-        </button>
+        </AButton>
       </div>
     </div>
 
     <!-- 四张卡的说明都要能对上自己的数：
          「0 台设备 · 最近 30 天都在使用」这种自相矛盾，比空着更让人不信任整页 -->
+    <template v-if="firstLoading">
+      <div class="kpi-row" aria-busy="true" aria-label="正在加载安全设置统计">
+        <div v-for="n in 4" :key="n" class="kpi">
+          <div class="l"><span class="sk-b ac-m-kl" /></div>
+          <div class="v tnum"><span class="sk-b ac-m-kv" /></div>
+          <div class="d"><span class="sk-b ac-m-kd" /></div>
+        </div>
+      </div>
+      <div class="ac-grid" aria-busy="true" aria-label="正在加载安全设置">
+        <div class="ac-main">
+          <div class="card ac-id">
+            <span class="ac-avatar ac-m-ava" />
+            <div class="ac-id-txt">
+              <span class="sk-b ac-m-name" />
+              <span class="sk-b ac-m-sub" />
+              <span class="sk-b ac-m-meta" />
+            </div>
+            <span class="sk-b ac-m-smbtn" />
+          </div>
+          <div class="card ac-totp">
+            <div class="card-head">
+              <h3>二次验证</h3>
+              <span class="sk-b ac-m-chip" />
+              <div class="right"><span class="sk-b ac-m-smbtn" /></div>
+            </div>
+            <div class="ac-totp-body">
+              <span class="ac-shield ac-m-shield" />
+              <div class="ac-totp-info">
+                <span class="sk-b ac-m-line" />
+                <span class="sk-b ac-m-line short" />
+                <span class="sk-b ac-m-kv2" />
+              </div>
+            </div>
+            <div class="ac-totp-foot">
+              <span class="sk-b ac-m-line short" />
+              <span class="sk-b ac-m-smbtn" />
+            </div>
+          </div>
+          <div class="card ac-codes">
+            <div class="card-head">
+              <h3>恢复码</h3>
+              <span class="sub">正在读取恢复码状态</span>
+              <div class="right"><span class="sk-b ac-m-chip" /><span class="sk-b ac-m-smbtn" /></div>
+            </div>
+            <div class="ac-code-grid">
+              <span v-for="n in 10" :key="n" class="sk-b ac-m-code" />
+            </div>
+          </div>
+          <div class="card ac-devices">
+            <div class="card-head">
+              <h3>可信设备</h3>
+              <span class="sub">正在读取已记住的设备</span>
+              <div class="right"><span class="sk-b ac-m-chip" /></div>
+            </div>
+            <div class="ac-list">
+              <div v-for="n in 2" :key="n" class="ac-row ac-row--mirror">
+                <span class="ac-ico ac-m-ico" />
+                <div class="ac-row-main">
+                  <span class="sk-b ac-m-rowt" />
+                  <span class="sk-b ac-m-rows" />
+                </div>
+                <div class="ac-row-side"><span class="sk-b ac-m-rowd" /></div>
+              </div>
+            </div>
+          </div>
+          <div class="card ac-sessions">
+            <div class="card-head">
+              <h3>活跃会话</h3>
+              <span class="sub">正在读取登录会话</span>
+              <div class="right"><span class="sk-b ac-m-smbtn" /></div>
+            </div>
+            <div class="ac-list">
+              <div v-for="n in 2" :key="n" class="ac-row ac-row--mirror">
+                <span class="ac-ico ac-m-ico" />
+                <div class="ac-row-main">
+                  <span class="sk-b ac-m-rowt" />
+                  <span class="sk-b ac-m-rows" />
+                </div>
+                <div class="ac-row-side"><span class="sk-b ac-m-rowd" /></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <aside class="ac-side">
+          <div class="card ac-score">
+            <div class="ac-ring"><span class="sk-b ac-m-ring" /></div>
+            <span class="sk-b ac-m-scoreline" />
+            <div class="ac-checks">
+              <div v-for="n in 5" :key="n" class="ac-check ac-check--mirror">
+                <i class="ac-check-dot" />
+                <div class="ac-check-txt">
+                  <span class="sk-b ac-m-checkn" />
+                  <span class="sk-b ac-m-checkd" />
+                </div>
+                <span class="sk-b ac-m-checkp" />
+              </div>
+            </div>
+          </div>
+          <div class="card ac-pwd">
+            <div class="card-head"><h3>密码</h3></div>
+            <div class="ac-pwd-body">
+              <span class="sk-b ac-m-line" />
+              <span class="sk-b ac-m-line short" />
+              <span class="sk-b ac-m-blockbtn" />
+            </div>
+          </div>
+          <div class="card ac-sso">
+            <div class="card-head"><h3>单点登录</h3><span class="sk-b ac-m-chip" /></div>
+            <div class="ac-sso-body">
+              <span class="sk-b ac-m-line" />
+              <span class="sk-b ac-m-line short" />
+            </div>
+          </div>
+        </aside>
+      </div>
+      <div class="card ac-history" aria-busy="true" aria-label="正在加载登录历史">
+        <div class="card-head">
+          <h3>登录历史</h3>
+          <span class="sub">正在读取登录记录</span>
+          <div class="right"><span class="sk-b ac-m-smbtn" /></div>
+        </div>
+        <div class="ac-h-head">
+          <span>时间</span><span>结果</span><span>方式</span><span>地点 / IP</span><span>浏览器</span><span>说明</span>
+        </div>
+        <div v-for="n in 4" :key="n" class="ac-h-row ac-h-row--mirror">
+          <span class="sk-b ac-m-hat" /><span class="sk-b ac-m-hres" /><span class="sk-b ac-m-hm" />
+          <span class="sk-b ac-m-hip" /><span class="sk-b ac-m-hbr" /><span class="sk-b ac-m-hnote" />
+        </div>
+      </div>
+    </template>
+
+    <div v-else-if="loadFailed" class="card empty-state ac-loaderr">
+      <WarningOutline />
+      <b>安全设置加载失败</b>
+      <span>没有取到你的二次验证、恢复码、可信设备与登录会话；此时不展示内置示例数据，请检查服务后重试。</span>
+      <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load(true)">
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+
+    <template v-else>
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><ShieldCheckmarkOutline />安全评分</div>
@@ -75,7 +220,7 @@
               <span>上次登录 {{ profile.lastLoginAt }} · {{ profile.lastLoginIp }}</span>
             </div>
           </div>
-          <button class="btn btn-sm" @click="goAudit"><DocumentTextOutline />我的操作记录</button>
+          <AButton size="sm" @click="goAudit"><DocumentTextOutline />我的操作记录</AButton>
         </div>
 
         <!-- 二次验证 -->
@@ -84,8 +229,8 @@
             <h3>二次验证</h3>
             <span class="chip" :class="totp.enabled ? 'ok' : 'warn'">{{ totp.enabled ? '已开启' : '未开启' }}</span>
             <div class="right">
-              <button v-if="totp.enabled" class="btn btn-sm" @click="startBind(true)">重新绑定</button>
-              <button v-else class="btn btn-sm btn-primary" @click="startBind(false)">立即绑定</button>
+              <AButton v-if="totp.enabled" size="sm" :loading="bindOpening" :disabled="bindOpening" @click="startBind(true)">重新绑定</AButton>
+              <AButton v-else size="sm" variant="primary" :loading="bindOpening" :disabled="bindOpening" @click="startBind(false)">立即绑定</AButton>
             </div>
           </div>
 
@@ -112,7 +257,7 @@
           <div v-if="totp.enabled" class="ac-totp-foot">
             <span v-if="recovery && recovery.total">恢复码剩余 <b>{{ recovery.remaining }}</b> / {{ recovery.total }}</span>
             <span v-else>还没有恢复码，验证器丢了就进不来</span>
-            <button class="btn btn-sm ac-btn-quiet" @click="askDisableTotp">关闭二次验证</button>
+            <AButton size="sm" class="ac-btn-quiet" @click="askDisableTotp">关闭二次验证</AButton>
           </div>
         </div>
 
@@ -127,17 +272,18 @@
               <span v-if="recovery && recovery.total" class="chip" :class="recovery.warn ? 'warn' : 'neutral'">
                 剩 {{ recovery.remaining }} / {{ recovery.total }}
               </span>
-              <button class="btn btn-sm" :disabled="!totp.enabled" @click="askRegenCodes">
+              <AButton size="sm" :disabled="!totp.enabled" @click="askRegenCodes">
                 <RefreshOutline v-if="recovery && recovery.total" /><KeyOutline v-else />
                 {{ recovery && recovery.total ? '重新生成' : '生成 10 个' }}
-              </button>
-              <button
+              </AButton>
+              <AButton
                 v-if="recovery && recovery.remaining > 0"
-                class="btn btn-sm ac-btn-quiet"
+                size="sm"
+                class="ac-btn-quiet"
                 @click="askRevokeCodes"
               >
                 全部作废
-              </button>
+              </AButton>
             </div>
           </div>
 
@@ -182,7 +328,7 @@
             <span class="sub">这段时间里输完密码就不用再输动态码</span>
             <div class="right">
               <span class="chip" :class="devices.length ? 'neutral' : 'ok'">{{ devices.length }} 台</span>
-              <button v-if="devices.length" class="btn btn-sm" @click="askRevokeAllDevices">全部撤销</button>
+              <AButton v-if="devices.length" size="sm" @click="askRevokeAllDevices">全部撤销</AButton>
             </div>
           </div>
 
@@ -239,7 +385,7 @@
             <h3>活跃会话</h3>
             <span class="sub">一次登录一行，退出或改密后消失</span>
             <div class="right">
-              <button class="btn btn-sm" :disabled="!otherSessions.length" @click="askRevokeOthers">全部退出</button>
+              <AButton size="sm" :disabled="!otherSessions.length" @click="askRevokeOthers">全部退出</AButton>
             </div>
           </div>
 
@@ -320,9 +466,9 @@
             其余 {{ score.total - score.scored }} 项缺数据源（{{ missingNames }}），不计分——补上依据后才会进这个环。
           </p>
 
-          <button v-if="warnCheck" class="btn btn-sm btn-block" @click="goCheck(warnCheck)">
+          <AButton v-if="warnCheck" size="sm" block @click="goCheck(warnCheck)">
             {{ warnCheck.key === 'totp' ? '去开启二次验证' : '去处理' }}
-          </button>
+          </AButton>
         </div>
 
         <div class="card ac-pwd">
@@ -333,7 +479,7 @@
             <p class="ac-pwd-note">
               密码只存哈希，服务端看不到强度和上次修改时间。改密码会立即作废所有已签发的登录态。
             </p>
-            <button class="btn btn-sm btn-block" @click="openPwd"><KeyOutline />修改密码</button>
+            <AButton size="sm" block @click="openPwd"><KeyOutline />修改密码</AButton>
           </div>
         </div>
 
@@ -356,7 +502,7 @@
         <h3>登录历史</h3>
         <span class="sub">最近 {{ history.length }} 次 · 含失败</span>
         <div class="right">
-          <button class="btn btn-sm" @click="goAudit"><DocumentTextOutline />完整审计</button>
+          <AButton size="sm" @click="goAudit"><DocumentTextOutline />完整审计</AButton>
         </div>
       </div>
 
@@ -382,6 +528,7 @@
         <span class="ac-h-n">{{ h.note || '—' }}</span>
       </div>
     </div>
+    </template>
 
 
     <!-- ============ 绑定向导 ============ -->
@@ -416,7 +563,7 @@
             <!-- 密钥来自服务端本次下发的 bind_token，不是写死的示例值：
                  两边（二维码 / 手抄）必须是同一把，否则绑出两个不同的验证器 -->
             <div class="ac-secret mono">{{ secret || '—' }}</div>
-            <button class="btn btn-sm" :disabled="!secret" @click="copySecret"><CopyOutline />复制</button>
+            <AButton size="sm" :disabled="!secret" @click="copySecret"><CopyOutline />复制</AButton>
             <div class="ac-secret-tip">类型：基于时间（TOTP） · 30 秒刷新 · 6 位</div>
           </div>
         </div>
@@ -476,21 +623,21 @@
           <div v-for="c in newCodes" :key="c" class="ac-code"><span class="mono">{{ c }}</span></div>
         </div>
         <div class="ac-bind3-actions">
-          <button class="btn btn-sm" @click="copyText(newCodes.join('\n'), '恢复码已复制')"><CopyOutline />复制</button>
-          <button class="btn btn-sm" @click="downloadNewCodes"><DownloadOutline />下载 txt</button>
+          <AButton size="sm" @click="copyText(newCodes.join('\n'), '恢复码已复制')"><CopyOutline />复制</AButton>
+          <AButton size="sm" @click="downloadNewCodes"><DownloadOutline />下载 txt</AButton>
         </div>
       </div>
 
       <template #foot>
         <span class="left" />
-        <button v-if="bindStep > 1 && bindStep < 3" class="btn" :disabled="bindBusy" @click="bindStep--">上一步</button>
-        <button v-if="bindStep === 1" class="btn btn-primary" :disabled="!qrImg" @click="bindStep = 2">
+        <AButton v-if="bindStep > 1 && bindStep < 3" :disabled="bindBusy" @click="bindStep--">上一步</AButton>
+        <AButton v-if="bindStep === 1" variant="primary" :disabled="!qrImg" @click="bindStep = 2">
           {{ qrImg ? '我扫好了' : '等待密钥…' }}
-        </button>
-        <button v-else-if="bindStep === 2" class="btn btn-primary" :disabled="bindBusy" @click="verifyBind">
+        </AButton>
+        <AButton v-else-if="bindStep === 2" variant="primary" :loading="bindBusy" :disabled="bindBusy" @click="verifyBind">
           {{ bindBusy ? '验证中…' : '验证并绑定' }}
-        </button>
-        <button v-else class="btn btn-primary" @click="finishBind">我已保存，完成</button>
+        </AButton>
+        <AButton v-else variant="primary" :loading="bindBusy" :disabled="bindBusy" @click="finishBind">我已保存，完成</AButton>
       </template>
     </AppModal>
 
@@ -529,13 +676,15 @@
       <div v-if="offErr" class="ac-err">{{ offErr }}</div>
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="offBusy" @click="cancelDisableTotp">取消</button>
-        <button class="btn btn-danger" :disabled="offBusy" @click="doDisableTotp">{{ offBusy ? '关闭中…' : '关闭二次验证' }}</button>
+        <AButton :disabled="offBusy" @click="cancelDisableTotp">取消</AButton>
+        <AButton variant="danger" :loading="offBusy" :disabled="offBusy" @click="doDisableTotp">
+          {{ offBusy ? '关闭中…' : '关闭二次验证' }}
+        </AButton>
       </template>
     </AppModal>
 
     <!-- ============ 修改密码 ============ -->
-    <AppModal v-if="pwdOpen" title="修改密码" subtitle="修改后其他会话会自动退出" :icon="KeyOutline" @close="pwdOpen = false">
+    <AppModal v-if="pwdOpen" title="修改密码" subtitle="修改后其他会话会自动退出" :icon="KeyOutline" @close="pwdOpen = false" :busy="pwdBusy">
       <div class="ac-field">
         <label>当前密码</label>
         <input v-model="pwd.cur" type="password" class="ac-input" placeholder="用于确认是你本人" />
@@ -559,8 +708,10 @@
       </div>
       <template #foot>
         <span class="left" />
-        <button class="btn" @click="pwdOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="pwdBusy" @click="savePwd">{{ pwdBusy ? '保存中…' : '修改密码' }}</button>
+        <AButton :disabled="pwdBusy" @click="pwdOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="pwdBusy" :disabled="pwdBusy" @click="savePwd">
+          {{ pwdBusy ? '保存中…' : '修改密码' }}
+        </AButton>
       </template>
     </AppModal>
 
@@ -591,9 +742,9 @@
       </p>
 
       <template #foot>
-        <button class="btn btn-sm" @click="copyGenerated"><CopyOutline />复制全部</button>
-        <button class="btn btn-sm" @click="downloadGenerated"><DownloadOutline />下载 txt</button>
-        <button class="btn primary" @click="closeGenerated">我已保存</button>
+        <AButton size="sm" @click="copyGenerated"><CopyOutline />复制全部</AButton>
+        <AButton size="sm" @click="downloadGenerated"><DownloadOutline />下载 txt</AButton>
+        <AButton variant="primary" @click="closeGenerated">我已保存</AButton>
       </template>
     </AppModal>
 
@@ -608,12 +759,11 @@
       @confirm="runConfirm"
     />
 
-    <div class="ac-toast" :class="{ show: !!toastText }">{{ toastText }}</div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import {
   CopyOutline,
   DesktopOutline,
@@ -635,10 +785,12 @@ import {
 } from '@vicons/ionicons5';
 import { useRouter } from 'vue-router';
 import { api, setToken } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
-  ACCOUNT,
   scoreOf,
   unusedCodes,
   type AccountSecurity,
@@ -652,7 +804,27 @@ const router = useRouter();
 
 const METHOD: Record<string, string> = { password: '密码', totp: '动态码', sso: '单点登录' };
 
-const data = ref<AccountSecurity>(JSON.parse(JSON.stringify(ACCOUNT)));
+/** 首屏未返回前的空结构：不展示内置示例账号，避免把假的二次验证状态当成自己的 */
+function emptyAccount(): AccountSecurity {
+  return {
+    profile: { name: '', username: '', email: '', role: '', dept: '', joinedAt: '', lastLoginAt: '', lastLoginIp: '', hue: 210 },
+    totp: { enabled: false, boundAt: '', app: '', device: '', lastUsedAt: '' },
+    codes: [],
+    recovery: null,
+    devices: [],
+    sessions: [],
+    history: [],
+    sso: { enabled: false, provider: '', note: '' },
+  };
+}
+
+const data = ref<AccountSecurity>(emptyAccount());
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const profile = computed(() => data.value.profile);
 const totp = computed(() => data.value.totp);
 const codes = computed(() => data.value.codes);
@@ -775,13 +947,9 @@ const warnCount = computed(() => checks.value.filter((c) => c.status !== 'ok').l
 const warnCheck = computed(() => checks.value.find((c) => c.status === 'warn'));
 const ringLen = computed(() => 2 * Math.PI * 36);
 
-/* ---------------- toast ---------------- */
-const toastText = ref('');
-let toastTimer: number | undefined;
+/* ---------------- 提示：统一走全局 toast ---------------- */
 function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2400);
+  appToast.ok(t);
 }
 
 /* ---------------- 复制 / 下载 ---------------- */
@@ -804,7 +972,7 @@ function fallbackCopy(text: string, msg: string) {
     document.execCommand('copy');
     toast(msg);
   } catch {
-    toast('复制失败，请手动选择');
+    appToast.warn('复制失败，请手动选择');
   }
   document.body.removeChild(ta);
 }
@@ -826,6 +994,7 @@ function copySecret() {
 const bindOpen = ref(false);
 const bindStep = ref(1);
 const bindBusy = ref(false);
+const bindOpening = ref(false);
 const bindError = ref('');
 const rebinding = ref(false);
 const digits = ref(['', '', '', '', '', '']);
@@ -846,6 +1015,8 @@ const newCodes = ref<string[]>([]);
  * 用户扫了绑不上，手动输入绑到的是别人文档里的示例值。
  */
 async function startBind(again: boolean) {
+  if (bindOpening.value) return;
+  bindOpening.value = true;
   rebinding.value = again;
   bindStep.value = 1;
   bindError.value = '';
@@ -869,6 +1040,8 @@ async function startBind(again: boolean) {
     qrImg.value = await qrDataUrl(String(d.qrcode || ''));
   } catch (e: any) {
     genError.value = e?.message || '生成密钥失败，请重试';
+  } finally {
+    bindOpening.value = false;
   }
 }
 
@@ -887,6 +1060,7 @@ function onDigitKey(i: number, e: KeyboardEvent) {
 }
 
 async function verifyBind() {
+  if (bindBusy.value) return;
   const code = digits.value.join('');
   if (code.length < 6) {
     bindError.value = '输入完整的 6 位动态码';
@@ -928,7 +1102,7 @@ async function verifyBind() {
     const list: string[] = gen?.code === 0 ? (gen.data?.codes || []).map(String) : [];
     if (!list.length) {
       bindOpen.value = false;
-      toast('二次验证已开启，但恢复码没生成成功，请在安全页点「生成 10 个」重试');
+      appToast.warn('二次验证已开启，但恢复码没生成成功，请在安全页点「生成 10 个」重试');
       await load();
       return;
     }
@@ -942,12 +1116,18 @@ async function verifyBind() {
 }
 
 async function finishBind() {
-  newCodes.value = [];
-  bindOpen.value = false;
-  /* 不再本地拼一个「绑定于刚刚 / 新验证器」：绑定时间和设备型号后端都没记录，
-     拼出来的字符串会让用户以为系统记着这件事。以服务端返回为准。 */
-  await load();
-  toast(rebinding.value ? '已重新绑定，旧验证器已失效' : '二次验证已开启');
+  if (bindBusy.value) return;
+  bindBusy.value = true;
+  try {
+    /* 不再本地拼一个「绑定于刚刚 / 新验证器」：绑定时间和设备型号后端都没记录，
+       拼出来的字符串会让用户以为系统记着这件事。以服务端返回为准。 */
+    await load();
+    newCodes.value = [];
+    bindOpen.value = false;
+    toast(rebinding.value ? '已重新绑定，旧验证器已失效' : '二次验证已开启');
+  } finally {
+    bindBusy.value = false;
+  }
 }
 
 function cancelBind() {
@@ -991,7 +1171,9 @@ function cancelDisableTotp() {
   offOpen.value = false;
 }
 
-async function doDisableTotp() {  offErr.value = '';
+async function doDisableTotp() {
+  if (offBusy.value) return;
+  offErr.value = '';
   if (!offPwd.value) {
     offErr.value = '请输入登录密码';
     return;
@@ -1164,8 +1346,8 @@ async function runConfirm() {
     await fn();
     confirm.value = null;
   } catch (e: any) {
-    toast(e?.message || '操作失败');
-    confirm.value = null;
+    // 失败保留确认弹窗，用户可以修正密码/条件后直接重试
+    appToast.error(e?.message || '操作失败，请重试');
   } finally {
     confirmBusy.value = false;
   }
@@ -1197,6 +1379,7 @@ function openPwd() {
 }
 
 async function savePwd() {
+  if (pwdBusy.value) return;
   if (!pwd.cur) {
     pwdError.value = '请输入当前密码';
     return;
@@ -1253,19 +1436,32 @@ function nowText() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api('GET', '/account/security', { cache: false });
-    if (res?.code !== 0) return;
-    const d = res.data ?? res;
-    if (d.profile) data.value = { ...data.value, ...d };
-  } catch {
-    /* 接口不可用时保留内置数据，至少能看到当前绑定状态 */
+    const res = await api<any>('GET', '/account/security', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
+    const d = res?.data ?? res;
+    if (!d?.profile) throw new Error('安全设置数据格式异常');
+    data.value = { ...data.value, ...d };
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新安全设置失败：${e?.message || '当前显示的是上一次的结果'}`);
+    }
+  } finally {
+    loading.value = false;
+    inflight.value = false;
   }
 }
 
-onMounted(load);
-onBeforeUnmount(() => window.clearTimeout(toastTimer));
+onMounted(() => load());
 </script>
 
 <style scoped>
@@ -2170,28 +2366,54 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
   color: var(--warn);
 }
 
-/* ---------- toast ---------- */
-.ac-toast {
-  position: fixed;
-  left: 50%;
-  top: 78px;
-  transform: translate(-50%, -8px);
-  z-index: 90;
-  padding: 9px 15px;
-  border-radius: 10px;
-  border: 1px solid var(--line-2);
-  background: var(--surface-3);
-  color: var(--text);
-  font-size: 12px;
-  box-shadow: var(--shadow);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--dur-2), transform var(--dur-2) var(--ease);
+/* ---------- 首次加载镜像骨架 ---------- */
+.ac-m-kl, .ac-m-kv, .ac-m-kd, .ac-m-ava, .ac-m-name, .ac-m-sub, .ac-m-meta,
+.ac-m-smbtn, .ac-m-chip, .ac-m-shield, .ac-m-line, .ac-m-kv2, .ac-m-code,
+.ac-m-ico, .ac-m-rowt, .ac-m-rows, .ac-m-rowd, .ac-m-ring, .ac-m-scoreline,
+.ac-m-checkn, .ac-m-checkd, .ac-m-checkp, .ac-m-blockbtn,
+.ac-m-hat, .ac-m-hres, .ac-m-hm, .ac-m-hip, .ac-m-hbr, .ac-m-hnote {
+  display: block;
 }
-.ac-toast.show {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
+.ac-m-kl { width: 62px; height: 9px; }
+.ac-m-kv { width: 92px; height: 24px; margin-top: 4px; }
+.ac-m-kd { width: 74%; height: 9px; margin-top: 6px; }
+.ac-m-ava { background: color-mix(in srgb, var(--text) 7%, transparent); box-shadow: none; flex: 0 0 auto; }
+.ac-m-name { width: 96px; height: 16px; }
+.ac-m-sub { width: 152px; height: 10px; margin-top: 8px; }
+.ac-m-meta { width: 62%; height: 9px; margin-top: 8px; }
+.ac-m-smbtn { width: 74px; height: 28px; border-radius: 8px; flex: 0 0 auto; }
+.ac-m-chip { width: 46px; height: 18px; border-radius: 999px; flex: 0 0 auto; }
+.ac-m-shield { background: color-mix(in srgb, var(--text) 6%, transparent); border-color: transparent; color: transparent; }
+.ac-shield.ac-m-shield { flex: 0 0 auto; }
+.ac-m-line { width: 88%; height: 11px; }
+.ac-m-line.short { width: 58%; }
+.ac-m-kv2 { width: 44%; height: 9px; margin-top: 10px; }
+.ac-m-code { height: 32px; border-radius: 8px; }
+.ac-totp-foot .ac-m-smbtn { margin-left: auto; }
+.ac-row--mirror { pointer-events: none; }
+.ac-m-ico { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.ac-m-rowt { width: 118px; height: 12px; }
+.ac-m-rows { width: 68%; height: 9px; margin-top: 6px; }
+.ac-m-rowd { width: 42px; height: 10px; }
+.ac-m-ring { width: 88px; height: 88px; border-radius: 50%; }
+.ac-m-scoreline { width: 96px; height: 12px; margin: 10px auto 0; }
+.ac-check--mirror { pointer-events: none; }
+.ac-check--mirror .ac-check-dot { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.ac-check--mirror .ac-check-txt { flex: 1; }
+.ac-m-checkn { width: 62px; height: 11px; }
+.ac-m-checkd { width: 86%; height: 9px; margin-top: 5px; }
+.ac-m-checkp { width: 30px; height: 9px; }
+.ac-m-blockbtn { width: 100%; height: 30px; border-radius: 8px; }
+.ac-history.ac-history { overflow: hidden; }
+.ac-h-row--mirror { pointer-events: none; }
+.ac-m-hat { width: 82%; height: 10px; }
+.ac-m-hres { width: 34px; height: 10px; }
+.ac-m-hm { width: 40px; height: 10px; }
+.ac-m-hip { width: 70%; height: 10px; }
+.ac-m-hbr { width: 76%; height: 10px; }
+.ac-m-hnote { width: 56%; height: 10px; }
+.ac-loaderr { padding: 44px 20px; }
+.ac-loaderr > svg { width: 26px; height: 26px; stroke: var(--text-3); fill: none; stroke-width: 1.6; }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1240px) {

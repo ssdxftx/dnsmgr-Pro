@@ -122,7 +122,7 @@ export interface ApprovalRule {
 
 export const KIND_META: Record<ChangeKind, { label: string; short: string }> = {
   domain: { label: '域名', short: '域名' },
-  dns: { label: '解析记录', short: '解析' },
+  dns: { label: '解析记录', short: '解析记录' },
   cert: { label: '证书', short: '证书' },
   backup: { label: '备份任务', short: '备份' },
   task: { label: '自动化任务', short: '任务' },

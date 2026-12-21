@@ -92,7 +92,7 @@ export const EVENT_META: Record<IncEventKind, { label: string; tone: string }> =
   manual: { label: '人工', tone: 'accent' },
   mitigate: { label: '缓解', tone: 'warn' },
   recover: { label: '恢复', tone: 'ok' },
-  note: { label: '记录', tone: 'muted' },
+  note: { label: '备注', tone: 'muted' },
 };
 
 export const ACTION_META: Record<ActionState, { label: string; tone: string }> = {

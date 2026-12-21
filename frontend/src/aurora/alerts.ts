@@ -105,7 +105,7 @@ export const TARGET_META: Record<TargetKind, { label: string; path: (a: Alert) =
   cert: { label: '证书', path: () => '/v2/certificates' },
   task: { label: '任务', path: () => '/v2/tasks' },
   // 凭据告警点进去不是「看详情」，而是「去换钥匙」——两个页面在这里接上
-  account: { label: '账户', path: () => '/v2/credentials' },
+  account: { label: '解析账户', path: () => '/v2/credentials' },
 };
 
 /**
@@ -123,7 +123,7 @@ export const EVENT_META: Record<EventKind, { label: string }> = {
   ack: { label: '认领' },
   action: { label: '自动动作' },
   resolve: { label: '恢复' },
-  note: { label: '记录' },
+  note: { label: '备注' },
 };
 
 /** 分钟数转人话：26 分钟 / 1 小时 12 分 / 2 天 3 小时 */

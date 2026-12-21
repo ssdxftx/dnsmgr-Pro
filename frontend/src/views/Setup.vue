@@ -9,7 +9,7 @@
     <div v-else-if="checked" class="anote ok">{{ t('setup.dbConnected') }}</div>
     <div v-if="statusError" class="anote danger">
       <div>{{ t('common.loadFailedHint') }}</div>
-      <button class="btn btn-sm" type="button" style="margin-top: 8px" @click="probeStatus">{{ t('common.retry') }}</button>
+      <AButton size="sm" class="auth-retry" :loading="probeBusy" :disabled="probeBusy" @click="probeStatus">{{ t('common.retry') }}</AButton>
     </div>
 
     <div class="afield">
@@ -72,9 +72,10 @@
       <input id="su-admin-pass" v-model="form.admin_password" class="ainput" type="password" :placeholder="t('setup.freshOnly')" autocomplete="new-password" />
     </div>
 
+    <div v-if="formError" id="su-err" class="anote danger auth-err" role="alert">{{ formError }}</div>
     <div class="asetup-actions">
-      <button class="btn" type="button" :disabled="checkBusy" @click="onCheck">{{ checkBusy ? `${t('setup.testConnection')}…` : t('setup.testConnection') }}</button>
-      <button class="btn btn-primary" type="button" :disabled="installBusy" @click="onInstall">{{ installBusy ? `${t('setup.installNow')}…` : t('setup.installNow') }}</button>
+      <AButton :loading="checkBusy" :disabled="checkBusy || installBusy" @click="onCheck">{{ t('setup.testConnection') }}</AButton>
+      <AButton variant="primary" :loading="installBusy" :disabled="installBusy || checkBusy" @click="onInstall">{{ t('setup.installNow') }}</AButton>
     </div>
 
     <!-- 安装成功后才会出现：把旧站备份导进来 -->
@@ -94,9 +95,10 @@
         <label for="su-ipass">{{ t('setup.importPassphrase') }}</label>
         <input id="su-ipass" v-model="importPass" class="ainput" type="password" :placeholder="t('setup.importPassphrase')" autocomplete="off" />
       </div>
+      <div v-if="importError" id="su-ierr" class="anote danger auth-err" role="alert">{{ importError }}</div>
       <div class="asetup-actions">
-        <button class="btn btn-primary" type="button" :disabled="importBusy || !importFile" @click="doImport">{{ t('setup.importNow') }}</button>
-        <button class="btn btn-ghost" type="button" :disabled="importBusy" @click="skipImport">{{ t('setup.skip') }}</button>
+        <AButton variant="primary" :loading="importBusy" :disabled="importBusy || skipBusy || !importFile" @click="doImport">{{ t('setup.importNow') }}</AButton>
+        <AButton variant="ghost" :loading="skipBusy" :disabled="skipBusy || importBusy" @click="skipImport">{{ t('setup.skip') }}</AButton>
       </div>
     </div>
   </AuthLayout>
@@ -111,12 +113,17 @@ import { CloudUploadOutline } from '@vicons/ionicons5';
 import { api } from '../api';
 import { markSetupInstalled } from '../router';
 import AuthLayout from '../aurora/AuthLayout.vue';
+import AButton from '../aurora/components/AButton.vue';
 
 const { t } = useI18n();
 const router = useRouter();
 const checkBusy = ref(false);
 const installBusy = ref(false);
 const importBusy = ref(false);
+const skipBusy = ref(false);
+const probeBusy = ref(false);
+const formError = ref('');
+const importError = ref('');
 const showImport = ref(false);
 const installToken = ref('');
 const importFile = ref<File | null>(null);
@@ -157,43 +164,45 @@ function pickDb(v: 'mysql' | 'sqlite') {
   detected.value = false;
 }
 
-function validateConnection(): boolean {
+function validateConnection(msgKey: 'setup.dbInfoRequired' | 'setup.dbConnRequired'): boolean {
   if (form.db_type === 'sqlite') return true;
   if (!form.db_host || !form.db_user || !form.db_name) {
-    toast.warn(t('setup.dbInfoRequired'));
+    formError.value = t(msgKey);
     return false;
   }
   return true;
 }
 
 async function onCheck() {
-  if (!validateConnection()) return;
+  if (checkBusy.value || installBusy.value) return;
+  formError.value = '';
+  if (!validateConnection('setup.dbInfoRequired')) return;
   checkBusy.value = true;
   try {
     const res = await api<any>('POST', '/setup/check', form);
     if (res.code === 0) {
       checked.value = true;
       detected.value = !!res.data.initialized;
+      formError.value = '';
       toast.ok(t('setup.dbOk'));
     } else {
       checked.value = false;
       detected.value = false;
-      toast.error(res.msg);
+      formError.value = res?.msg || '数据库连接测试失败，请检查连接信息';
     }
   } catch (e: any) {
-    toast.error(e.message || t('setup.networkError'));
+    formError.value = e?.message || t('setup.networkError');
   } finally {
     checkBusy.value = false;
   }
 }
 
 async function onInstall() {
-  if (!validateConnection()) {
-    toast.warn(t('setup.dbConnRequired'));
-    return;
-  }
+  if (installBusy.value || checkBusy.value) return;
+  formError.value = '';
+  if (!validateConnection('setup.dbConnRequired')) return;
   if (!detected.value && (!form.admin_username || !form.admin_password)) {
-    toast.warn(t('setup.adminRequired'));
+    formError.value = t('setup.adminRequired');
     return;
   }
   installBusy.value = true;
@@ -204,16 +213,17 @@ async function onInstall() {
       if (token) {
         installToken.value = token;
         showImport.value = true;
-        toast.ok(t('setup.installed'));
+        importError.value = '';
+        toast.ok(t('setup.installedReady'));
       } else {
         toast.ok(t('setup.installed'));
         await waitRestart();
       }
     } else {
-      toast.error(res.msg);
+      formError.value = res?.msg || '安装失败，请稍后重试';
     }
   } catch (e: any) {
-    toast.error(e.message || t('setup.networkError'));
+    formError.value = e?.message || t('setup.networkError');
   } finally {
     installBusy.value = false;
   }
@@ -224,7 +234,8 @@ function onFile(e: Event) {
 }
 
 async function doImport() {
-  if (!importFile.value) return;
+  if (!importFile.value || importBusy.value || skipBusy.value) return;
+  importError.value = '';
   importBusy.value = true;
   try {
     const fd = new FormData();
@@ -239,18 +250,23 @@ async function doImport() {
       body: fd,
     });
     const json = await res.json();
-    if (json.code !== 0) return toast.error(json.msg || t('setup.importFailed'));
+    if (json.code !== 0) {
+      importError.value = json.msg || t('setup.importFailed');
+      return;
+    }
     toast.ok(t('setup.importDone'));
     await waitRestart();
   } catch (e: any) {
-    toast.error(e?.message || t('setup.importFailed'));
+    importError.value = e?.message || t('setup.importFailed');
   } finally {
     importBusy.value = false;
   }
 }
 
 async function skipImport() {
-  importBusy.value = true;
+  if (skipBusy.value || importBusy.value) return;
+  importError.value = '';
+  skipBusy.value = true;
   try {
     const res = await fetch('/api/setup/skip', {
       method: 'POST',
@@ -259,14 +275,14 @@ async function skipImport() {
     });
     const json = await res.json().catch(() => ({}));
     if (json.code !== 0) {
-      toast.error(json.msg || t('setup.importFailed'));
+      importError.value = json.msg || t('setup.importFailed');
       return;
     }
     await waitRestart();
   } catch (e: any) {
-    toast.error(e?.message || t('setup.networkError'));
+    importError.value = e?.message || t('setup.networkError');
   } finally {
-    importBusy.value = false;
+    skipBusy.value = false;
   }
 }
 
@@ -308,10 +324,12 @@ async function waitRestart() {
 }
 
 async function probeStatus() {
-  statusError.value = false;
+  if (probeBusy.value) return;
+  probeBusy.value = true;
   try {
     const res = await api<any>('GET', '/setup/status');
     if (res.code === 0 && res.data?.installed) {
+      statusError.value = false;
       router.replace('/login');
       return;
     }
@@ -321,9 +339,13 @@ async function probeStatus() {
     dataDir.value = String(data.data_dir || '');
     sqliteReason.value = String(data.sqlite_reason || '');
     form.db_type = data.default_db_type === 'sqlite' && sqliteAvailable.value ? 'sqlite' : 'mysql';
+    statusError.value = false;
   } catch {
+    /* 重试期间保留错误条：按钮在原地转圈，成功后整条消失 */
     statusError.value = true;
     sqliteReason.value = t('setup.networkError');
+  } finally {
+    probeBusy.value = false;
   }
 }
 
@@ -351,6 +373,9 @@ onBeforeUnmount(() => {
 }
 .asetup-actions .btn {
   flex: 1;
+  height: 42px;
+  border-radius: 10px;
+  font-size: 13.5px;
 }
 .asetup-import {
   margin-top: 22px;

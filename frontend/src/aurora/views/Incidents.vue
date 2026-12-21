@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="incidents">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="in-page">
       <div class="page-head">
         <div>
@@ -11,17 +12,30 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn" :disabled="loading" @click="load()">
-            <RefreshOutline />{{ loading ? '同步中' : '刷新' }}
-          </button>
-          <button class="btn btn-primary" @click="openNew">
+          <AButton :loading="loading" :disabled="loading" @click="load(true)">
+            <RefreshOutline />刷新
+          </AButton>
+          <AButton variant="primary" :disabled="firstLoading || loadFailed || createBusy" @click="openNew">
             <AddOutline />记录一起事故
-          </button>
+          </AButton>
         </div>
       </div>
 
       <!-- ============ 结论 ============ -->
-      <div class="in-brief" :class="brief.tone">
+      <div
+        v-if="firstLoading"
+        class="in-brief in-brief--mirror"
+        aria-busy="true"
+        aria-label="正在加载事故结论"
+      >
+        <span class="sk-b in-m-bico" />
+        <div class="in-brief-t" style="flex: 1">
+          <span class="sk-b in-m-btitle" />
+          <span class="sk-b in-m-bsub" />
+        </div>
+        <span class="sk-b in-m-bbtn" />
+      </div>
+      <div v-else-if="!loadFailed" class="in-brief" :class="brief.tone">
         <div class="in-brief-ico">
           <WarningOutline v-if="brief.tone !== 'calm'" />
           <CheckmarkCircleOutline v-else />
@@ -36,27 +50,57 @@
       </div>
 
       <div class="kpi-row">
-        <div class="kpi" :class="{ 'kpi-danger': live.length > 0 }">
+        <div class="kpi" :class="{ 'kpi-danger': !firstLoading && !loadFailed && live.length > 0 }">
           <div class="l"><AlertCircleOutline />本月事故</div>
-          <div class="v tnum">{{ list.length }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b in-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ list.length }}</template>
+          </div>
           <div class="d">
-            {{ live.length ? `${live.length} 起还在进行` : `${stat.sev1} 起一级，${closedCount} 起已恢复` }}
+            <span v-if="firstLoading" class="sk-b in-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ live.length ? `${live.length} 起还在进行` : `${stat.sev1} 起一级，${closedCount} 起已恢复` }}</template>
           </div>
         </div>
         <div class="kpi">
           <div class="l"><TimeOutline />待复盘</div>
-          <div class="v tnum">{{ list.filter((i) => i.state === 'mitigated' || i.state === 'reviewing').length }}</div>
-          <div class="d">已缓解或复盘中，还没关闭</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b in-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ list.filter((i) => i.state === 'mitigated' || i.state === 'reviewing').length }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b in-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>已缓解或复盘中，还没关闭</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><CheckmarkCircleOutline />平均持续</div>
-          <div class="v tnum in-kv-sm">{{ closedCount ? fmtDur(stat.mttr) : '—' }}</div>
-          <div class="d">只算已关闭的 {{ closedCount }} 起</div>
+          <div class="v tnum in-kv-sm">
+            <span v-if="firstLoading" class="sk-b in-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ closedCount ? fmtDur(stat.mttr) : '—' }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b in-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>只算已关闭的 {{ closedCount }} 起</template>
+          </div>
         </div>
-        <div class="kpi" :class="{ accent: openActions === 0, 'kpi-danger': overdueActions > 0 }">
+        <div class="kpi" :class="{ accent: !firstLoading && !loadFailed && openActions === 0, 'kpi-danger': !firstLoading && !loadFailed && overdueActions > 0 }">
           <div class="l"><FlagOutline />行动项</div>
-          <div class="v tnum">{{ openActions }}</div>
-          <div class="d">{{ overdueActions ? `${overdueActions} 条已经逾期` : '都在期内，没有拖着的' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b in-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ openActions }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b in-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ overdueActions ? `${overdueActions} 条已经逾期` : '都在期内，没有拖着的' }}</template>
+          </div>
         </div>
       </div>
 
@@ -65,14 +109,48 @@
         <aside class="in-list">
           <div class="in-filters">
             <div class="seg in-seg">
-              <button v-for="f in FILTERS" :key="f.key" :class="{ on: filter === f.key }" @click="filter = f.key">
-                {{ f.label }}<em>{{ countOf(f.key) }}</em>
+              <button
+                v-for="f in FILTERS"
+                :key="f.key"
+                :class="{ on: filter === f.key }"
+                :disabled="firstLoading || loadFailed"
+                @click="filter = f.key"
+              >
+                {{ f.label }}<em v-if="!firstLoading && !loadFailed">{{ countOf(f.key) }}</em>
               </button>
             </div>
           </div>
 
-          <div v-if="loading" class="in-items">
-            <div v-for="i in 3" :key="i" class="in-skel" />
+          <div v-if="firstLoading" class="in-items" aria-busy="true" aria-label="正在加载事故列表">
+            <div v-for="n in 3" :key="n" class="in-item in-item--mirror">
+              <span class="sk-b in-m-sev" />
+              <div class="in-item-main">
+                <span class="sk-b in-m-title" />
+                <div class="in-item-meta">
+                  <span class="sk-b in-m-meta" />
+                  <span class="sk-b in-m-meta sm" />
+                  <span class="sk-b in-m-meta sm" />
+                </div>
+                <span class="sk-b in-m-bar" />
+              </div>
+              <span class="sk-b in-m-state" />
+            </div>
+          </div>
+
+          <div v-else-if="loadFailed" class="empty-state in-loaderr">
+            <WarningOutline />
+            <b>事故数据加载失败</b>
+            <span>没有取到事故列表与复盘内容，请检查网络或服务后重试。</span>
+            <AButton
+              size="sm"
+              variant="primary"
+              style="margin-top: 10px"
+              :loading="loading"
+              :disabled="loading"
+              @click="load(true)"
+            >
+              <RefreshOutline />重新加载
+            </AButton>
           </div>
 
           <div v-else-if="!filtered.length" class="in-list-empty">
@@ -108,8 +186,53 @@
           </div>
         </aside>
 
-        <main class="in-detail">
-          <template v-if="cur">
+        <main v-if="!loadFailed" class="in-detail">
+          <template v-if="firstLoading">
+            <div class="in-dhead in-dhead--mirror" aria-busy="true" aria-label="正在加载事故详情">
+              <div class="in-dhead-top">
+                <span class="sk-b in-m-code" />
+                <span class="sk-b in-m-sevtag" />
+                <span class="sk-b in-m-badge" />
+                <span class="sk-b in-m-acts" style="margin-left: auto" />
+              </div>
+              <span class="sk-b in-m-dtitle" />
+              <div class="in-dhead-meta">
+                <span class="sk-b in-m-dmeta" />
+                <span class="sk-b in-m-dmeta sm" />
+                <span class="sk-b in-m-dmeta lg" />
+              </div>
+            </div>
+            <div class="in-scroll in-scroll--mirror">
+              <span class="sk-b in-m-dsum" />
+              <div class="in-sec">
+                <div class="in-sech"><span class="sk-b in-m-sech" /></div>
+                <div class="in-track">
+                  <div class="in-track-bar in-track-bar--mirror">
+                    <span class="sk-b in-m-seg a" /><span class="sk-b in-m-seg b" /><span class="sk-b in-m-seg c" />
+                  </div>
+                </div>
+              </div>
+              <div class="in-sec">
+                <div class="in-sech"><span class="sk-b in-m-sech" /></div>
+                <div class="in-tl-mirror">
+                  <div v-for="n in 3" :key="n" class="in-tl-row">
+                    <span class="sk-b in-m-dot" />
+                    <div style="flex: 1">
+                      <span class="sk-b in-m-tlhead" />
+                      <span class="sk-b in-m-tltext" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="in-sec">
+                <div class="in-sech"><span class="sk-b in-m-sech" /></div>
+                <span class="sk-b in-m-block" />
+                <span class="sk-b in-m-block" />
+                <span class="sk-b in-m-block short" />
+              </div>
+            </div>
+          </template>
+          <template v-else-if="cur">
             <div class="in-dhead">
               <div class="in-dhead-top">
                 <button class="in-back" title="返回列表" @click="mobileDetail = false">
@@ -122,10 +245,19 @@
                   {{ cur.announced ? '已对外公告' : '对外可见 · 未公告' }}
                 </span>
                 <div class="in-dhead-acts">
-                  <button class="btn btn-sm" :disabled="!cur.canManage" @click="openReview">编辑复盘</button>
-                  <button v-if="cur.canManage && cur.state !== 'closed'" class="btn btn-sm btn-primary" :disabled="!!acting" @click="advance">
+                  <AButton size="sm" :disabled="!cur.canManage || reviewBusy || advanceBusy" @click="openReview">
+                    编辑复盘
+                  </AButton>
+                  <AButton
+                    v-if="cur.canManage && cur.state !== 'closed'"
+                    size="sm"
+                    variant="primary"
+                    :loading="advanceBusy"
+                    :disabled="advanceBusy || reviewBusy"
+                    @click="advance"
+                  >
                     {{ nextLabel }}
-                  </button>
+                  </AButton>
                 </div>
               </div>
               <h2>{{ cur.title }}</h2>
@@ -254,7 +386,14 @@
                     class="in-act"
                     :class="{ done: a.state === 'done', dropped: a.state === 'dropped' }"
                   >
-                    <button class="in-check" :class="a.state" :disabled="!!acting || !cur.canManage" @click="cycle(a)">
+                    <button
+                      class="in-check"
+                      :class="[a.state, { 'is-busy': cycleBusy === a.id }]"
+                      :disabled="cycleBusy !== null || !cur.canManage"
+                      :aria-busy="cycleBusy === a.id ? 'true' : undefined"
+                      :aria-label="`切换「${a.text}」的状态`"
+                      @click="cycle(a)"
+                    >
                       <CheckmarkOutline v-if="a.state === 'done'" />
                       <span v-else-if="a.state === 'doing'" class="in-half" />
                     </button>
@@ -262,7 +401,12 @@
                       <b>{{ a.text }}</b>
                       <div class="in-act-meta">
                         <span>{{ a.owner }}</span>
-                        <button class="in-due" :class="dueTone(a.dueDay, a.state)" :disabled="!cur.canManage" @click="openDue(a)">
+                        <button
+                          class="in-due"
+                          :class="dueTone(a.dueDay, a.state)"
+                          :disabled="!cur.canManage || cycleBusy === a.id"
+                          @click="openDue(a)"
+                        >
                           {{ dueText(a.dueDay) }}
                         </button>
                       </div>
@@ -272,8 +416,20 @@
                     </span>
                   </div>
                   <div v-if="cur.canManage" class="in-addact">
-                    <input v-model="newAction" placeholder="新增改进项，例如：延长 ACME 校验等待时间" @keyup.enter="addAction" />
-                    <button class="btn btn-sm" :disabled="!!acting || newAction.trim().length < 4" @click="addAction">添加</button>
+                    <input
+                      v-model="newAction"
+                      :disabled="addBusy"
+                      placeholder="新增改进项，例如：延长 ACME 校验等待时间"
+                      @keyup.enter="addAction"
+                    />
+                    <AButton
+                      size="sm"
+                      :loading="addBusy"
+                      :disabled="addBusy || newAction.trim().length < 4"
+                      @click="addAction"
+                    >
+                      添加改进项
+                    </AButton>
                   </div>
                 </div>
               </div>
@@ -309,7 +465,7 @@
       subtitle="先记录事实，根因与改进项可以稍后补"
       :icon="AddOutline"
       size="md"
-      :busy="!!acting"
+      :busy="createBusy"
       @close="newOpen = false"
     >
       <div class="in-form">
@@ -330,8 +486,15 @@
       </div>
       <template #foot>
         <span class="left" />
-        <button class="btn btn-ghost" :disabled="!!acting" @click="newOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="!!acting || newInc.title.trim().length < 4" @click="createIncident">记录事故</button>
+        <AButton variant="ghost" :disabled="createBusy" @click="newOpen = false">取消</AButton>
+        <AButton
+          variant="primary"
+          :loading="createBusy"
+          :disabled="createBusy || newInc.title.trim().length < 4"
+          @click="createIncident"
+        >
+          记录事故
+        </AButton>
       </template>
     </AppModal>
 
@@ -342,7 +505,7 @@
       :subtitle="cur ? cur.code + ' · ' + cur.title : ''"
       :icon="DocumentTextOutline"
       size="lg"
-      :busy="!!acting"
+      :busy="reviewBusy"
       @close="reviewOpen = false"
     >
       <div class="in-form">
@@ -363,8 +526,8 @@
       </div>
       <template #foot>
         <span class="left">复盘不是写给上级看的，是写给下一次的自己</span>
-        <button class="btn btn-ghost" @click="reviewOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="!!acting" @click="saveReview">保存</button>
+        <AButton variant="ghost" :disabled="reviewBusy" @click="reviewOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="reviewBusy" :disabled="reviewBusy" @click="saveReview">保存复盘</AButton>
       </template>
     </AppModal>
 
@@ -375,7 +538,7 @@
       :subtitle="dueFor.action.text"
       :icon="CalendarOutline"
       size="sm"
-      :busy="!!acting"
+      :busy="dueBusy"
       @close="dueFor = null"
     >
       <div class="in-duepick">
@@ -386,12 +549,11 @@
       <div class="in-formhint">改期不会掩盖逾期：历史里仍会记一笔「原定那天没做完」。</div>
       <template #foot>
         <span class="left">负责人会收到通知</span>
-        <button class="btn btn-ghost" @click="dueFor = null">取消</button>
-        <button class="btn btn-primary" :disabled="!!acting" @click="saveDue">确定</button>
+        <AButton variant="ghost" :disabled="dueBusy" @click="dueFor = null">取消</AButton>
+        <AButton variant="primary" :loading="dueBusy" :disabled="dueBusy" @click="saveDue">确定改期</AButton>
       </template>
     </AppModal>
 
-    <div v-if="toastText" class="in-toast" :class="toastTone">{{ toastText }}</div>
   </section>
 </template>
 
@@ -418,7 +580,10 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import { vRow } from '../a11y';
 import {
   actionStats,
@@ -446,8 +611,18 @@ import {
 
 const router = useRouter();
 
-const loading = ref(false);
-const acting = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !list.value.length && !firstLoading.value);
+const createBusy = ref(false);
+const reviewBusy = ref(false);
+const advanceBusy = ref(false);
+const addBusy = ref(false);
+const dueBusy = ref(false);
+const cycleBusy = ref<number | null>(null);
 const canManage = ref(false);
 const list = ref<Incident[]>([]);
 const base = ref(0);
@@ -481,30 +656,21 @@ const DUE_OPTS = [
   { day: 30, label: '1 个月', hint: '要立项' },
 ];
 
-const toastText = ref('');
-const toastTone = ref('ok');
-let toastTimer: any = null;
-
-function toast(text: string, tone = 'ok') {
-  toastText.value = text;
-  toastTone.value = tone;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastText.value = ''), 2800);
-}
-
 /* ---------------- 数据 ---------------- */
-async function load() {
-  loading.value = true;
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<any>('GET', '/incidents/overview');
-    if (res && res.code !== 0) {
-      toast(res.msg || '加载失败', 'danger');
-      return;
-    }
+    const res = await api<any>('GET', '/incidents/overview', undefined, { force });
+    if (res && res.code !== 0) throw new Error(res.msg || '加载失败');
     const d = res?.data ?? res ?? {};
     list.value = d.incidents || [];
     canManage.value = d.canManage !== false;
     if (!base.value) base.value = Date.now();
+    loadedOnce.value = true;
+    loadError.value = false;
     if (selId.value == null && list.value.length) {
       const first = live.value[0] || list.value[0];
       selId.value = first.id;
@@ -513,10 +679,15 @@ async function load() {
       const cur = list.value.find((x) => x.id === selId.value);
       if (!cur) selId.value = list.value[0]?.id ?? null;
     }
-  } catch {
-    toast('加载失败，稍后再试', 'danger');
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error('刷新失败，当前显示的是上一次的事故列表');
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -608,7 +779,7 @@ function open(inc: Incident) {
 
 function openNew() {
   if (!canManage.value) {
-    toast('只有管理员可以记录事故', 'warn');
+    appToast.warn('只有管理员可以记录事故');
     return;
   }
   newInc.title = '';
@@ -620,6 +791,7 @@ function openNew() {
 }
 
 async function createIncident() {
+  if (createBusy.value) return;
   if (newInc.title.trim().length < 4) {
     newInc.err = '标题至少写 4 个字';
     return;
@@ -628,7 +800,7 @@ async function createIncident() {
     .split(/[,，\s]+/)
     .map((x) => Number(x.trim()))
     .filter((x) => Number.isInteger(x) && x > 0);
-  acting.value = true;
+  createBusy.value = true;
   newInc.err = '';
   try {
     const res = await api<any>('POST', '/incidents/create', {
@@ -639,37 +811,40 @@ async function createIncident() {
     });
     if (res && res.code !== 0) {
       newInc.err = res.msg || '记录失败';
+      appToast.error(`记录事故「${newInc.title.trim()}」失败：${res.msg || '请稍后重试'}`);
       return;
     }
     newOpen.value = false;
-    await load();
+    await load(true);
     if (res?.data?.id != null) selId.value = Number(res.data.id);
-    toast(`已记录事故 ${res?.data?.code || ''}`);
+    appToast.ok(`已记录事故 ${res?.data?.code || newInc.title.trim()}`);
   } catch {
     newInc.err = '记录失败，稍后再试';
+    appToast.error(`记录事故「${newInc.title.trim()}」失败：网络异常`);
   } finally {
-    acting.value = false;
+    createBusy.value = false;
   }
 }
 
 async function addAction() {
-  if (!cur.value) return;
+  if (!cur.value || addBusy.value) return;
   const text = newAction.value.trim();
   if (text.length < 4) return;
-  acting.value = true;
+  const code = cur.value.code;
+  addBusy.value = true;
   try {
     const res = await api<any>('POST', '/incidents/action', { id: cur.value.id, text, dueDay: 7 });
     if (res && res.code !== 0) {
-      toast(res.msg || '添加失败', 'danger');
+      appToast.error(`添加改进项失败（${code}）：${res.msg || '请稍后重试'}`);
       return;
     }
     newAction.value = '';
-    await load();
-    toast('已添加改进项');
+    await load(true);
+    appToast.ok(`已为 ${code} 添加改进项「${text}」`);
   } catch {
-    toast('添加失败，稍后再试', 'danger');
+    appToast.error(`添加改进项失败（${code}）：网络异常`);
   } finally {
-    acting.value = false;
+    addBusy.value = false;
   }
 }
 
@@ -683,12 +858,13 @@ function openReview() {
 }
 
 async function saveReview() {
-  if (!cur.value) return;
+  if (!cur.value || reviewBusy.value) return;
   if (draft.rootCause.trim().length < 8) {
     draft.err = '根因至少写 8 个字，别写「操作失误」';
     return;
   }
-  acting.value = true;
+  const code = cur.value.code;
+  reviewBusy.value = true;
   try {
     const res = await api<any>('POST', '/incidents/review', {
       id: cur.value.id,
@@ -698,55 +874,62 @@ async function saveReview() {
     });
     if (res && res.code !== 0) {
       draft.err = res.msg || '保存失败';
+      appToast.error(`保存复盘失败（${code}）：${res.msg || '请稍后重试'}`);
       return;
     }
     reviewOpen.value = false;
-    await load();
-    toast('复盘已保存');
+    await load(true);
+    appToast.ok(`已保存 ${code} 的复盘`);
   } catch {
     draft.err = '保存失败，稍后再试';
+    appToast.error(`保存复盘失败（${code}）：网络异常`);
   } finally {
-    acting.value = false;
+    reviewBusy.value = false;
   }
 }
 
 async function advance() {
-  if (!cur.value) return;
+  if (!cur.value || advanceBusy.value) return;
+  const id = cur.value.id;
+  const title = cur.value.title;
   const next =
     cur.value.state === 'ongoing' ? 'mitigated' : cur.value.state === 'mitigated' ? 'reviewing' : 'closed';
-  acting.value = true;
+  const nextText = STATE_META[next].label;
+  advanceBusy.value = true;
   try {
-    const res = await api<any>('POST', '/incidents/state', { id: cur.value.id, state: next });
+    const res = await api<any>('POST', '/incidents/state', { id, state: next });
     if (res && res.code !== 0) {
-      toast(res.msg || '操作失败', 'danger');
+      appToast.error(`推进「${title}」失败：${res.msg || '请稍后重试'}`);
       return;
     }
-    await load();
-    toast(res?.msg || '已更新');
+    await load(true);
+    appToast.ok(`已把「${title}」推进到「${nextText}」`);
   } catch {
-    toast('操作失败，稍后再试', 'danger');
+    appToast.error(`推进「${title}」失败：网络异常`);
   } finally {
-    acting.value = false;
+    advanceBusy.value = false;
   }
 }
 
 const CYCLE: Record<ActionState, ActionState> = { todo: 'doing', doing: 'done', done: 'todo', dropped: 'todo' };
 
 async function cycle(a: IncAction) {
-  if (!cur.value) return;
+  if (!cur.value || cycleBusy.value !== null) return;
+  const incId = cur.value.id;
   const next = CYCLE[a.state];
-  acting.value = true;
+  cycleBusy.value = a.id;
   try {
-    const res = await api<any>('POST', '/incidents/action', { id: cur.value.id, actionId: a.id, state: next });
+    const res = await api<any>('POST', '/incidents/action', { id: incId, actionId: a.id, state: next });
     if (res && res.code !== 0) {
-      toast(res.msg || '操作失败', 'danger');
+      appToast.error(`更新行动项「${a.text}」失败：${res.msg || '请稍后重试'}`);
       return;
     }
-    await load();
+    await load(true);
+    appToast.ok(`「${a.text}」已标记为「${ACTION_META[next].label}」`);
   } catch {
-    toast('操作失败，稍后再试', 'danger');
+    appToast.error(`更新行动项「${a.text}」失败：网络异常`);
   } finally {
-    acting.value = false;
+    cycleBusy.value = null;
   }
 }
 
@@ -755,25 +938,27 @@ function openDue(a: IncAction) {
 }
 
 async function saveDue() {
-  if (!cur.value || !dueFor.value) return;
-  acting.value = true;
+  if (!cur.value || !dueFor.value || dueBusy.value) return;
+  const action = dueFor.value.action;
+  const day = dueFor.value.day;
+  dueBusy.value = true;
   try {
     const res = await api<any>('POST', '/incidents/action', {
       id: cur.value.id,
-      actionId: dueFor.value.action.id,
-      dueDay: dueFor.value.day,
+      actionId: action.id,
+      dueDay: day,
     });
     if (res && res.code !== 0) {
-      toast(res.msg || '改期失败', 'danger');
+      appToast.error(`给「${action.text}」改期失败：${res.msg || '请稍后重试'}`);
       return;
     }
     dueFor.value = null;
-    await load();
-    toast('已改期');
+    await load(true);
+    appToast.ok(`已把「${action.text}」改期到 ${day} 天内`);
   } catch {
-    toast('改期失败，稍后再试', 'danger');
+    appToast.error(`给「${action.text}」改期失败：网络异常`);
   } finally {
-    acting.value = false;
+    dueBusy.value = false;
   }
 }
 
@@ -783,7 +968,6 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   clearInterval(timer);
-  clearTimeout(toastTimer);
 });
 </script>
 
@@ -1056,22 +1240,54 @@ onBeforeUnmount(() => {
   color: var(--ok);
   background: color-mix(in srgb, var(--ok) 11%, transparent);
 }
-.in-skel {
-  height: 92px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: linear-gradient(100deg, var(--surface) 20%, color-mix(in srgb, var(--text) 5%, var(--surface)) 40%, var(--surface) 60%);
-  background-size: 240% 100%;
-  animation: in-shine 1.4s linear infinite;
+/* ================= 首屏镜像骨架 / 错误态 ================= */
+.in-brief--mirror::before {
+  background: var(--line-2);
 }
-@keyframes in-shine {
-  from {
-    background-position: 140% 0;
-  }
-  to {
-    background-position: -40% 0;
-  }
-}
+.in-m-bico { width: 30px; height: 30px; border-radius: 9px; flex: 0 0 auto; }
+.in-m-btitle { display: block; width: 42%; height: 12px; border-radius: 6px; }
+.in-m-bsub { display: block; width: 68%; height: 9px; margin-top: 4px; }
+.in-m-bbtn { width: 108px; height: 26px; border-radius: 8px; flex: 0 0 auto; }
+.in-m-kpi { display: inline-block; width: 52px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.in-m-kpid { display: block; width: 72%; height: 9px; border-radius: 5px; margin-top: 1px; }
+.in-item--mirror { cursor: default; }
+.in-item--mirror:hover { border-color: var(--line); background: var(--surface); }
+.in-item--mirror::before { background: var(--line-2); }
+.in-m-sev { width: 30px; height: 16px; border-radius: 5px; flex: 0 0 auto; }
+.in-m-title { display: block; width: 76%; height: 13px; border-radius: 6px; }
+.in-m-meta { display: inline-block; width: 84px; height: 9px; border-radius: 5px; }
+.in-m-meta.sm { width: 54px; }
+.in-m-bar { display: block; height: 4px; border-radius: 2px; margin-top: 9px; }
+.in-m-state { width: 48px; height: 18px; border-radius: 6px; flex: 0 0 auto; }
+.in-loaderr { border: 1px dashed var(--line-2); border-radius: var(--r-md); padding: 44px 16px; }
+.in-loaderr svg { width: 24px; height: 24px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: 0.85; }
+.in-loaderr b { font-size: 13px; color: var(--text); }
+.in-loaderr span { font-size: 11.5px; color: var(--text-3); line-height: 1.6; max-width: 280px; }
+.in-dhead--mirror .in-dhead-top { gap: 8px; }
+.in-m-code { width: 76px; height: 18px; border-radius: 5px; }
+.in-m-sevtag { width: 46px; height: 16px; border-radius: 5px; }
+.in-m-badge { width: 92px; height: 18px; border-radius: 5px; }
+.in-m-acts { width: 132px; height: 28px; border-radius: 8px; flex: 0 0 auto; }
+.in-m-dtitle { display: block; width: 58%; height: 24px; border-radius: 8px; margin-top: 10px; }
+.in-dhead--mirror .in-dhead-meta { gap: 10px; margin-top: 10px; }
+.in-m-dmeta { display: inline-block; width: 96px; height: 10px; border-radius: 5px; }
+.in-m-dmeta.sm { width: 68px; }
+.in-m-dmeta.lg { width: 126px; }
+.in-scroll--mirror { padding-bottom: 24px; }
+.in-m-dsum { display: block; height: 11px; width: 88%; border-radius: 5px; margin: 14px 0 6px; }
+.in-track-bar--mirror { display: flex; gap: 2px; background: transparent; height: 8px; }
+.in-m-seg { display: block; height: 100%; border-radius: 3px; }
+.in-m-seg.a { width: 24%; }
+.in-m-seg.b { width: 42%; }
+.in-m-seg.c { width: 34%; }
+.in-sech .in-m-sech { display: inline-block; width: 108px; height: 12px; border-radius: 6px; }
+.in-tl-mirror { display: flex; flex-direction: column; gap: 12px; }
+.in-tl-row { display: flex; align-items: flex-start; gap: 10px; }
+.in-m-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 2px; flex: 0 0 auto; }
+.in-m-tlhead { display: block; width: 46%; height: 10px; border-radius: 5px; }
+.in-m-tltext { display: block; width: 86%; height: 10px; border-radius: 5px; margin-top: 6px; }
+.in-m-block { display: block; height: 11px; border-radius: 5px; margin-top: 8px; }
+.in-m-block.short { width: 66%; }
 .in-list-empty {
   display: flex;
   flex-direction: column;
@@ -1950,37 +2166,6 @@ onBeforeUnmount(() => {
 }
 .in-duebtn.on b {
   color: var(--accent);
-}
-
-.in-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 9px 16px;
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--surface) 88%, #000);
-  border: 1px solid var(--line-2);
-  color: var(--text);
-  font-size: 12px;
-  box-shadow: 0 18px 50px -16px rgba(0, 0, 0, 0.7);
-  animation: in-toastin var(--dur-3) var(--ease);
-  max-width: 86vw;
-}
-.in-toast.danger {
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-  color: var(--danger);
-}
-@keyframes in-toastin {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 12px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
 }
 
 /* ================= 响应式 ================= */

@@ -883,7 +883,7 @@ const USER_ROLES = [
 
 const USER_MATRIX = [
   {
-    group: '解析',
+    group: '域名与解析',
     items: [
       { label: '查看域名与记录', owner: 'yes', ops: 'yes', viewer: 'yes' },
       { label: '新增 / 修改记录', owner: 'yes', ops: 'yes', viewer: 'no' },

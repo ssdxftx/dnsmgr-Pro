@@ -117,7 +117,8 @@ while (queue.length) {
 }
 
 // 语言包是 import.meta.glob 动态汇总的，静态引用图看不到，单独放行
-const WHITELIST = [/^i18n[\\/]locales[\\/]/, /\.d\.ts$/];
+// 术语表 aurora/terms.ts 由 scripts/check-polish.mjs 与文档消费，不是运行时入口，单独放行
+const WHITELIST = [/^i18n[\\/]locales[\\/]/, /\.d\.ts$/, /^aurora[\\/]terms\.ts$/];
 const orphans = walk(src)
   .filter((f) => /\.(ts|vue)$/.test(f))
   .filter((f) => !seen.has(f))

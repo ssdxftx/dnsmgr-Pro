@@ -2,6 +2,33 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.0] - 2026-12-21
+
+Aurora UI 细节打磨（阶段 0–14）：统一文案术语、加载态分级、按钮交互反馈与静态门禁。**不新增或修改后端接口**。
+
+### 优化
+
+- **文案术语**：孤立缩写「记录 / 到期 / 提醒 / 账户 / 线路 / 权重 / 解析 / 管理」全站清零（27 → 0），桌面表头、移动端标签、筛选、空态、弹窗与 Toast 统一完整业务术语；认证页登录 / 验证 / 注册文案不再拆字，密码口径统一「至少 8 位」。
+- **加载态分级**：45 个业务页与认证页统一首次镜像骨架（49 套碎片骨架收敛为唯一底座 `.sk-b`）、首次失败错误态 + 重试、刷新保留旧数据并叠加顶部进度条与失败 toast；认证页注册配置加载支持镜像骨架与失败重试，壳层汇总计数首次加载使用骨架占位。
+- **按钮与反馈**：新增 `AButton` / `AppSpinner` / `TopProgress` / `AsyncBlock`，共享弹窗 / 抽屉 / 确认框 / 菜单 / Toast 统一按压、`loading` 转圈、禁用与焦点环；全站可点击元素按压覆盖 100%（非按钮缺按压 46 → 0），异步按钮统一绑定 `loading/disabled/aria-busy` 并防重复提交；loading 按钮不再被 disabled 压暗，浅色主按钮 hover 保留主题渐变。
+- **认证页与壳层**：Login / Register / Setup / AcceptInvite 提交按钮迁到 `AButton`，表单错误统一在提交按钮上方 `.auth-err` 行内呈现，SSO / 应急登录 / 验证码倒计时反馈补齐；`AuthLayout` 主题切换并入统一 `theme-mode` 入口；壳层补充侧栏 / 分区 / 底部导航选中动效与 `aria-current`、抽屉开关与 Esc、命令面板空态与焦点归还、头像菜单分隔线与危险色退出登录；390 窄屏保留头像入口，49 页无横向溢出。
+- **无障碍**：统一 `focus-visible` 焦点环、`aria-busy` / `aria-invalid` / `aria-describedby` / `aria-expanded` / `aria-pressed`；Backup 计划名、Preferences 审计号、RecordImport 清除文件名改为语义化 `<button>`。
+
+### 工程与门禁
+
+- `check:polish` 由阶段 0 报告模式转为**默认强制门禁**：文案孤立缩写、标签一致、骨架白名单、异步按钮 busy、可点击元素按压五类任一非 0 退出 1（`--report` 仅排查）；异步按钮按 `async + await` 处理器实现判定，不做逐文件白名单。
+- 门禁接入 CI（`.github/workflows/ci.yml`）与 `scripts/release.mjs`；`docs/aurora-terms.md` 更新为默认门禁口径。
+- `check:shell` 扩充至 **447 项**；`capture-polish-baseline.mjs` 支持 `--label` 与 `--fixtures=auth`，归档阶段 14 最终截图 376 张与逐页前后对比画廊。
+- 修复门禁发现的问题：AccountSecurity 绑定 / 完成二次验证、Schedules 新建 / 编辑计划、DomainWorkspace 与 Users 重新加载补 busy；Alerts 目标、Approvals 标题、Schedule 日程条补按压；Graph 节点按压改用独立 `scale` 属性避免覆盖 SVG 坐标。
+
+### 验证
+
+- 前端检查：`check:polish`（强制）、`check:shell` 447 项、`check:ui` 44 路由、`check:api`、`check:i18n`、`test:logic` 419 项、`vue-tsc`、`build` 全部通过。
+- 路由巡检：`check:v2` 在 mock 与真实后端（SQLite 测试库 + 生产构建）下各 43 条路由全部通过。
+- 真实后端关键流程 E2E：12 项通过；49 页 390 窄屏横向溢出 0、JS 错误 0；阶段 14 最终截图 376 张、页面 JS 错误 0。
+- 详细报告：`/workspace/dnsmgr-UI细节打磨报告.md`；对比画廊：`/workspace/dnsmgr-v2/img/polish-final/compare/index.html`。
+- 版本号统一升至 `1.39.0`（前端、后端与文档站点）。
+
 ## [1.38.0] - 2026-12-17
 
 Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/unbacked.ts` 的 17 组接口缺口收口为 16 组真实接入、1 组明确移除（依赖编排）。
@@ -60,4 +87,5 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.0]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.0
 [1.38.0]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.38.0

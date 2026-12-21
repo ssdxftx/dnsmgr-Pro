@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="sites">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Assets / Sites</div>
@@ -7,33 +8,44 @@
         <p>所有 CDN 与边缘加速站点收在一处：证书、接入状态和最近变更，不用再按账户逐个翻。</p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="reload"><RefreshOutline />{{ loading ? '同步中' : '同步状态' }}</button>
-        <button class="btn btn-primary" @click="openCreate"><AddOutline />接入站点</button>
+        <AButton :loading="loading" @click="reload"><RefreshOutline />同步状态</AButton>
+        <AButton variant="primary" @click="openCreate"><AddOutline />接入站点</AButton>
       </div>
     </div>
 
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><CloudOutline />站点总数</div>
-        <div class="v tnum">{{ sites.length }}</div>
-        <div class="d">{{ accountCount }} 个加速账户</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b site-m-kpi-v" /><template v-else>{{ sites.length }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b site-m-kpi-d" /><template v-else>{{ accountCount }} 个加速账户</template></div>
       </div>
       <div class="kpi">
         <div class="l"><PulseOutline />运行中</div>
-        <div class="v tnum">{{ stat.active }}<small>/ {{ sites.length }}</small></div>
-        <div class="d">{{ stat.activeRate }}% 正常对外服务</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b site-m-kpi-v" />
+          <template v-else>{{ stat.active }}<small>/ {{ sites.length }}</small></template>
+        </div>
+        <div class="d"><span v-if="firstLoading" class="sk-b site-m-kpi-d" /><template v-else>{{ stat.activeRate }}% 正常对外服务</template></div>
       </div>
       <!-- 流量按账户采集：一个站点都没采到时，显示 0 会让人以为「今天没人访问」 -->
-      <div class="kpi" :class="{ 'kpi-na': !anyMetrics }">
+      <div class="kpi" :class="{ 'kpi-na': !firstLoading && !anyMetrics }">
         <div class="l"><SwapHorizontalOutline />近 24h 请求</div>
-        <div class="v tnum">{{ anyMetrics ? fmtNum(stat.requests) : '—' }}</div>
-        <div class="d">{{ anyMetrics ? `合计 ${fmtGB(stat.flux)} 流量` : '按账户采集，暂无站点维度' }}</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b site-m-kpi-v" /><template v-else>{{ anyMetrics ? fmtNum(stat.requests) : '—' }}</template></div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b site-m-kpi-d" />
+          <template v-else>{{ anyMetrics ? `合计 ${fmtGB(stat.flux)} 流量` : '按账户采集，暂无站点维度' }}</template>
+        </div>
       </div>
       <div class="kpi">
         <div class="l"><WarningOutline />待处理</div>
-        <div class="v tnum" :style="{ color: stat.issues ? 'var(--warn)' : undefined }">{{ stat.issues }}</div>
+        <div class="v tnum" :style="{ color: !firstLoading && stat.issues ? 'var(--warn)' : undefined }">
+          <span v-if="firstLoading" class="sk-b site-m-kpi-v" /><template v-else>{{ stat.issues }}</template>
+        </div>
         <div class="d">
-          {{ stat.errors }} 异常 · {{ stat.pending }} 待验证<template v-if="stat.paused"> · {{ stat.paused }} 停用</template>
+          <span v-if="firstLoading" class="sk-b site-m-kpi-d" />
+          <template v-else>
+            {{ stat.errors }} 异常 · {{ stat.pending }} 待验证<template v-if="stat.paused"> · {{ stat.paused }} 停用</template>
+          </template>
         </div>
       </div>
     </div>
@@ -44,7 +56,7 @@
       <InformationCircleOutline />
       <div>
         <template v-if="!stats.metricsAvailable">
-          流量、命中率、带宽按<b>账户</b>采集，还没有站点维度，所以这几项是空的——不是 0。
+          流量、命中率、带宽按<b>CDN 账户</b>采集，还没有站点维度，所以这几项是空的——不是 0。
         </template>
         <template v-if="stats.unanchored">
           另有 <b>{{ stats.unanchored }}</b> 个加速域名没有 zone 归属，归不到站点，列表里看不到。
@@ -52,23 +64,43 @@
       </div>
     </div>
 
-    <div class="split">
+    <!-- 首次加载失败：不能掉进「还没有加速站点」的空态 -->
+    <div v-if="loadError && !sites.length" class="card empty-state site-loaderr">
+      <WarningOutline />
+      <div>站点列表加载失败</div>
+      <span>请检查网络或后端服务后重试；已同步过的站点不会在这里丢失。</span>
+      <AButton size="sm" variant="primary" :loading="loading" @click="reload">重新加载</AButton>
+    </div>
+
+    <div v-else class="split">
       <div class="facets">
         <div class="facet">
           <h4>加速账户</h4>
           <button type="button" class="facet-i" :class="{ on: !providerFilter }" @click="providerFilter = ''">
-            <i class="dot" style="background: var(--accent)" />全部<span class="c">{{ sites.length }}</span>
+            <i class="dot" style="background: var(--accent)" />全部
+            <span class="c">
+              <span v-if="firstLoading" class="sk-b site-m-facet" />
+              <template v-else>{{ sites.length }}</template>
+            </span>
           </button>
-          <button
-            v-for="p in providerFacets"
-            :key="p.route"
-            type="button"
-            class="facet-i"
-            :class="{ on: providerFilter === p.route }"
-            @click="providerFilter = p.route"
-          >
-            <i class="dot" :style="{ background: providerMeta(p.route).color }" />{{ p.name }}<span class="c">{{ p.count }}</span>
-          </button>
+          <template v-if="firstLoading">
+            <div v-for="n in 3" :key="n" class="facet-i facet-mirror" aria-hidden="true">
+              <i class="dot sk-b site-m-fdot" />
+              <span class="sk-b site-m-fname" />
+            </div>
+          </template>
+          <template v-else>
+            <button
+              v-for="p in providerFacets"
+              :key="p.route"
+              type="button"
+              class="facet-i"
+              :class="{ on: providerFilter === p.route }"
+              @click="providerFilter = p.route"
+            >
+              <i class="dot" :style="{ background: providerMeta(p.route).color }" />{{ p.name }}<span class="c">{{ p.count }}</span>
+            </button>
+          </template>
         </div>
         <div class="facet">
           <h4>运行状态</h4>
@@ -81,16 +113,18 @@
             :class="{ on: statusFilter === s.key }"
             @click="statusFilter = s.key"
           >
-            <i class="dot" :style="{ background: s.color }" />{{ s.label }}<span class="c">{{ statusCount(s.key) }}</span>
+            <i class="dot" :style="{ background: s.color }" />{{ s.label }}<span class="c"><span v-if="firstLoading" class="sk-b site-m-facet" /><template v-else>{{ statusCount(s.key) }}</template></span>
           </button>
         </div>
       </div>
 
       <div>
         <div class="site-mobilebar">
-          <button :class="{ on: !statusFilter }" @click="statusFilter = ''">全部 <span>{{ sites.length }}</span></button>
+          <button :class="{ on: !statusFilter }" @click="statusFilter = ''">
+            全部 <span v-if="!firstLoading">{{ sites.length }}</span><span v-else class="sk-b site-m-mc" />
+          </button>
           <button v-for="s in STATUS_FILTERS" :key="s.key" :class="{ on: statusFilter === s.key }" @click="statusFilter = s.key">
-            {{ s.label }} <span>{{ statusCount(s.key) }}</span>
+            {{ s.label }} <span v-if="!firstLoading">{{ statusCount(s.key) }}</span><span v-else class="sk-b site-m-mc" />
           </button>
         </div>
 
@@ -106,13 +140,67 @@
           </div>
         </div>
 
-        <div v-if="loading" class="site-grid">
-          <div v-for="n in 6" :key="n" class="card site-skel">
-            <div class="sk-b" style="width: 42%; height: 15px" />
-            <div class="sk-b" style="width: 100%; height: 48px; margin-top: 14px" />
-            <div class="sk-b" style="width: 68%; height: 12px; margin-top: 14px" />
+        <!-- 首屏镜像骨架：卡片视图与真实卡片同结构（顶部 / 图表区 / 三列统计 / 页脚），列表视图同表头列宽 -->
+        <template v-if="firstLoading">
+          <div v-if="view === 'card'" class="site-grid" aria-busy="true" aria-label="正在加载站点列表">
+            <div v-for="n in 6" :key="n" class="site-card site-card--mirror">
+              <div class="site-card__top">
+                <span class="site-m-ava sk-b" />
+                <div class="site-card__id">
+                  <span class="sk-b site-m-name" />
+                  <span class="sk-b site-m-sub" />
+                </div>
+                <span class="sk-b site-m-chip" />
+              </div>
+              <span class="sk-b site-m-chart" />
+              <div class="site-card__stats">
+                <div v-for="k in 3" :key="k">
+                  <span class="sk-b site-m-num" />
+                  <span class="sk-b site-m-cap" />
+                </div>
+              </div>
+              <div class="site-card__foot">
+                <span class="sk-b site-m-foot" />
+              </div>
+            </div>
           </div>
-        </div>
+          <div v-else class="card tablecard">
+            <table class="dtable site-mtable" aria-busy="true" aria-label="正在加载站点列表">
+              <thead>
+                <tr>
+                  <th>站点</th>
+                  <th class="hide-s">加速账户</th>
+                  <th class="hide-m">套餐</th>
+                  <th>加速域名</th>
+                  <th>近 24h 流量</th>
+                  <th class="hide-m">命中率</th>
+                  <th>状态</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="n in 8" :key="n">
+                  <td class="c-main">
+                    <div class="main-cell">
+                      <span class="ava site-m-ava sk-b" />
+                      <div class="cell-name">
+                        <span class="sk-b site-m-name" />
+                        <span class="sk-b site-m-sub" />
+                      </div>
+                    </div>
+                  </td>
+                  <td class="hide-s"><span class="sk-b site-m-tag" /></td>
+                  <td class="hide-m"><span class="sk-b site-m-sub" /></td>
+                  <td><span class="sk-b site-m-num" /></td>
+                  <td><span class="sk-b site-m-num" /></td>
+                  <td class="hide-m"><span class="sk-b site-m-num" /></td>
+                  <td><span class="sk-b site-m-chip" /></td>
+                  <td class="c-actions"><span class="sk-b site-m-act" /></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
 
         <template v-else-if="filtered.length">
           <div v-if="view === 'card'" class="site-grid">
@@ -125,6 +213,7 @@
               :aria-label="`打开站点 ${s.name}`"
               @click="openSite(s)"
               @keydown.enter="openSite(s)"
+              @keydown.space.prevent="openSite(s)"
             >
               <div class="site-card__top">
                 <span class="logo" :style="{ background: providerMeta(s.route).color }">{{ providerMeta(s.route).initial }}</span>
@@ -201,8 +290,8 @@
                   <td class="mono" data-l="近 24h 流量">{{ hasMetrics(s) ? fmtGB(s.metrics?.fluxGB) : '—' }}</td>
                   <td class="hide-m" data-l="命中率">{{ hasMetrics(s) ? `${s.metrics?.hitRate ?? 0}%` : '—' }}</td>
                   <td data-l="状态"><span class="chip" :class="statusMeta(s).cls"><i class="g" />{{ statusMeta(s).label }}</span></td>
-                  <td class="c-actions" @click.stop>
-                    <div class="row-actions"><button class="linkbtn" @click="openSite(s)">管理</button></div>
+                  <td class="c-actions">
+                    <div class="row-actions"><button class="linkbtn" @click.stop="openSite(s)">管理站点</button></div>
                   </td>
                 </tr>
               </tbody>
@@ -219,8 +308,8 @@
           <CloudOutline />
           <div>{{ sites.length ? '没有匹配的站点' : '还没有加速站点' }}</div>
           <span>{{ sites.length ? '换个账户或状态筛选试试' : '接入站点后，流量、证书与缓存配置都会汇总到这里' }}</span>
-          <button v-if="sites.length" class="btn btn-sm" @click="clearFilter">清空筛选</button>
-          <button v-else class="btn btn-sm btn-primary" @click="openCreate">接入第一个站点</button>
+          <AButton v-if="sites.length" size="sm" @click="clearFilter">清空筛选条件</AButton>
+          <AButton v-else size="sm" variant="primary" @click="openCreate">接入第一个站点</AButton>
         </div>
       </div>
     </div>
@@ -277,10 +366,10 @@
       </div>
       <template #foot>
         <span class="left">接入后会自动创建 CNAME 或分配 NS 地址</span>
-        <button class="btn" @click="createOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="creating || !form.name.trim() || !form.aid" @click="submitCreate">
-          {{ creating ? '提交中…' : '开始接入' }}
-        </button>
+        <AButton :disabled="creating" @click="createOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="creating" :disabled="creating || !form.name.trim() || !form.aid" @click="submitCreate">
+          开始接入
+        </AButton>
       </template>
     </AppModal>
   </section>
@@ -303,6 +392,8 @@ import {
 } from '@vicons/ionicons5';
 import SparkChart from '../components/SparkChart.vue';
 import AppModal from '../components/AppModal.vue';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { api } from '../../api';
 import { providerMeta } from '../lib';
 import {
@@ -321,6 +412,9 @@ import { vRow } from '../a11y';
 const router = useRouter();
 
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
 const sites = ref<SiteSummary[]>([]);
 /** 聚合接口的整体统计。空值说明这一屏哪些数字是空的、为什么空 */
 const stats = ref<SitesStats | null>(null);
@@ -329,6 +423,7 @@ const kw = ref('');
 const providerFilter = ref('');
 const statusFilter = ref('');
 const view = ref<'card' | 'table'>('card');
+const firstLoading = computed(() => loading.value && !loadedOnce.value);
 
 const STATUS_FILTERS = [
   { key: 'active', label: '运行中', color: 'var(--ok)' },
@@ -436,7 +531,7 @@ function openCreate() {
 }
 
 async function submitCreate() {
-  if (!form.value.aid || !form.value.name.trim()) return;
+  if (creating.value || !form.value.aid || !form.value.name.trim()) return;
   creating.value = true;
   try {
     const res = await api<any>('POST', `/cdn/accounts/${form.value.aid}/sites`, {
@@ -457,15 +552,28 @@ async function submitCreate() {
 }
 
 async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
     const res = await fetchSitesWithStats(force);
     stats.value = res.stats;
     sites.value = res.sites.sort((a, b) => Number(b.metrics?.fluxGB || 0) - Number(a.metrics?.fluxGB || 0));
+    loadedOnce.value = true;
+    loadError.value = false;
   } catch (e: any) {
-    toast.error(e?.message || '站点加载失败');
+    if (!loadedOnce.value) {
+      loadError.value = true;
+      sites.value = [];
+      stats.value = null;
+    } else {
+      toast.error('刷新失败，当前显示的是上一次的站点列表');
+    }
+    void e;
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -528,10 +636,140 @@ onMounted(async () => {
   color: var(--text-3);
   gap: 10px;
 }
-.site-skel {
-  padding: 16px;
-  min-height: 170px;
+
+/* ---------- 首屏镜像骨架（阶段 7） ---------- */
+.site-loaderr {
+  margin-top: 8px;
 }
+.site-card--mirror {
+  cursor: default;
+  pointer-events: none;
+}
+.site-card--mirror .site-card__id {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 3px;
+}
+.site-card--mirror .site-card__stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.site-m-ava {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  flex: 0 0 auto;
+}
+.site-m-name {
+  display: block;
+  width: 66%;
+  height: 13px;
+  border-radius: 5px;
+}
+.site-m-sub {
+  display: block;
+  width: 48%;
+  height: 9px;
+  border-radius: 4px;
+}
+.site-m-chip {
+  width: 54px;
+  height: 20px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.site-m-chart {
+  display: block;
+  width: 100%;
+  height: 52px;
+  border-radius: 10px;
+}
+.site-m-num {
+  display: block;
+  width: 42px;
+  height: 13px;
+  border-radius: 5px;
+}
+.site-m-cap {
+  display: block;
+  width: 54px;
+  height: 8px;
+  border-radius: 4px;
+  margin-top: 2px;
+}
+.site-m-foot {
+  display: block;
+  width: 62%;
+  height: 9px;
+  border-radius: 4px;
+}
+.site-m-kpi-v {
+  display: inline-block;
+  width: 58px;
+  height: 26px;
+  border-radius: 7px;
+  vertical-align: middle;
+}
+.site-m-kpi-d {
+  display: inline-block;
+  width: 72%;
+  height: 9px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.site-m-facet {
+  display: inline-block;
+  width: 16px;
+  height: 8px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.facet-mirror {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+}
+.site-m-fdot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.site-m-fname {
+  display: inline-block;
+  width: 84px;
+  height: 10px;
+  border-radius: 4px;
+}
+.site-m-mc {
+  display: inline-block;
+  width: 14px;
+  height: 7px;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+.site-mtable .cell-name {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.site-m-tag {
+  display: inline-block;
+  width: 64px;
+  height: 18px;
+  border-radius: 99px;
+}
+.site-m-act {
+  display: inline-block;
+  width: 62px;
+  height: 10px;
+  border-radius: 4px;
+}
+
 .site-mobilebar {
   display: none;
 }

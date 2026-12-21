@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="(loading || detailLoading) && !!overview" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Observability / Traffic</div>
@@ -10,16 +11,21 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading || detailLoading" @click="load(true)">
-          <RefreshOutline />{{ loading || detailLoading ? '拉取中' : '刷新' }}
-        </button>
-        <button class="btn" :disabled="!detail" @click="exportCsv"><DownloadOutline />导出 CSV</button>
+        <AButton :loading="loading || detailLoading" :disabled="detailLoading" @click="load(true)"><RefreshOutline />刷新</AButton>
+        <AButton :disabled="!detail || detailLoading" @click="exportCsv"><DownloadOutline />导出 CSV</AButton>
       </div>
     </div>
 
     <!-- 数据源 + 时间范围 -->
     <div class="src-bar">
-      <div v-if="providers.length" class="src-scroll">
+      <div v-if="firstLoading" class="src-scroll" aria-busy="true" aria-label="正在加载服务商统计">
+        <div v-for="n in 3" :key="n" class="src src--mirror">
+          <span class="sk-b tr-m-sdot" />
+          <span class="sk-b tr-m-sname" />
+          <span class="sk-b tr-m-sval" />
+        </div>
+      </div>
+      <div v-else-if="providers.length" class="src-scroll">
         <button
           v-for="p in providers"
           :key="p.route"
@@ -33,7 +39,7 @@
           <span v-if="shares[p.route] !== null" class="sh tnum">{{ (shares[p.route] ?? 0).toFixed(1) }}%</span>
         </button>
       </div>
-      <div v-else class="src-scroll src-none">没有可切换的服务商</div>
+      <div v-else class="src-scroll src-none">暂无可切换的服务商</div>
       <div class="seg src-seg">
         <button v-for="r in RANGES" :key="r.key" :class="{ on: range === r.key }" @click="pickRange(r.key)">
           {{ r.short }}
@@ -46,9 +52,17 @@
       <span>{{ banner }}</span>
     </div>
 
+    <!-- 首次加载失败：错误态 + 重新加载 -->
+    <div v-if="loadFailed" class="card empty-state tr-loaderr">
+      <WarningOutline />
+      <div>统计数据加载失败</div>
+      <span>{{ loadError || '没有取到统计概览，请检查网络或服务后重试。' }}</span>
+      <AButton size="sm" variant="primary" :loading="loading" @click="load(true)"><RefreshOutline />重新加载</AButton>
+    </div>
+
     <!-- 空态：没有服务商可看 -->
-    <div v-if="!loading && !providers.length" class="card tr-empty">
-      <h3>还没有可展示的统计</h3>
+    <div v-else-if="!loading && !providers.length" class="card tr-empty">
+      <h3>暂无可展示的统计数据</h3>
       <p>{{ emptyText }}</p>
     </div>
 
@@ -57,40 +71,61 @@
       <div class="kpi-row tr-kpis">
         <div class="kpi accent tr-kpi">
           <div class="l"><CloudDownloadOutline />总流量<span class="tag">{{ rangeMeta.short }}</span></div>
-          <div class="v tnum">{{ kpiText('flux') }}</div>
-          <div class="d"><span class="dw">{{ kpiSub('flux') }}</span></div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b tr-m-kpi" /><template v-else>{{ kpiText('flux') }}</template>
+          </div>
+          <div class="d"><span class="dw">
+            <span v-if="firstLoading" class="sk-b tr-m-kpid" /><template v-else>{{ kpiSub('flux') }}</template>
+          </span></div>
           <div class="tr-spark">
-            <SparkChart v-if="kpiSpark('flux').length > 1" :points="kpiSpark('flux')" :height="44" stroke="var(--accent)" />
+            <span v-if="firstLoading" class="sk-b tr-m-spark" />
+            <SparkChart v-else-if="kpiSpark('flux').length > 1" :points="kpiSpark('flux')" :height="44" stroke="var(--accent)" />
           </div>
         </div>
 
         <div class="kpi tr-kpi">
           <div class="l"><SpeedometerOutline />峰值带宽</div>
-          <div class="v tnum">{{ kpiText('bw') }}</div>
-          <div class="d"><span class="dw">{{ kpiSub('bw') }}</span></div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b tr-m-kpi" /><template v-else>{{ kpiText('bw') }}</template>
+          </div>
+          <div class="d"><span class="dw">
+            <span v-if="firstLoading" class="sk-b tr-m-kpid" /><template v-else>{{ kpiSub('bw') }}</template>
+          </span></div>
           <div class="tr-spark">
-            <SparkChart v-if="kpiSpark('bw').length > 1" :points="kpiSpark('bw')" :height="44" stroke="var(--info)" />
+            <span v-if="firstLoading" class="sk-b tr-m-spark" />
+            <SparkChart v-else-if="kpiSpark('bw').length > 1" :points="kpiSpark('bw')" :height="44" stroke="var(--info)" />
           </div>
         </div>
 
         <div class="kpi tr-kpi">
           <div class="l"><GitNetworkOutline />请求数</div>
-          <div class="v tnum">{{ kpiText('req') }}</div>
-          <div class="d"><span class="dw">{{ kpiSub('req') }}</span></div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b tr-m-kpi" /><template v-else>{{ kpiText('req') }}</template>
+          </div>
+          <div class="d"><span class="dw">
+            <span v-if="firstLoading" class="sk-b tr-m-kpid" /><template v-else>{{ kpiSub('req') }}</template>
+          </span></div>
           <div class="tr-spark">
-            <SparkChart v-if="kpiSpark('req').length > 1" :points="kpiSpark('req')" :height="44" stroke="var(--violet)" />
+            <span v-if="firstLoading" class="sk-b tr-m-spark" />
+            <SparkChart v-else-if="kpiSpark('req').length > 1" :points="kpiSpark('req')" :height="44" stroke="var(--violet)" />
           </div>
         </div>
 
         <div class="kpi tr-kpi">
           <div class="l"><FlashOutline />缓存命中率</div>
           <div class="v tnum">
-            {{ kpiText('hitRate') }}
-            <i v-if="kpiValue('hitRate') !== null" class="hr-bar" :style="{ '--p': kpiValue('hitRate') + '%' }" />
+            <span v-if="firstLoading" class="sk-b tr-m-kpi" />
+            <template v-else>
+              {{ kpiText('hitRate') }}
+              <i v-if="kpiValue('hitRate') !== null" class="hr-bar" :style="{ '--p': kpiValue('hitRate') + '%' }" />
+            </template>
           </div>
-          <div class="d"><span class="dw">{{ kpiSub('hitRate') }}</span></div>
+          <div class="d"><span class="dw">
+            <span v-if="firstLoading" class="sk-b tr-m-kpid" /><template v-else>{{ kpiSub('hitRate') }}</template>
+          </span></div>
           <div class="tr-spark">
-            <SparkChart v-if="kpiSpark('hitRate').length > 1" :points="kpiSpark('hitRate')" :height="44" stroke="var(--warn)" />
+            <span v-if="firstLoading" class="sk-b tr-m-spark" />
+            <SparkChart v-else-if="kpiSpark('hitRate').length > 1" :points="kpiSpark('hitRate')" :height="44" stroke="var(--warn)" />
           </div>
         </div>
       </div>
@@ -120,8 +155,12 @@
           </div>
 
           <div class="ch-wrap">
-            <div v-if="(detailLoading || loading) && !detail" class="ch-skeleton"><span /></div>
-            <div v-else-if="!detail" class="ch-empty">还没有取到该服务商的统计数据</div>
+            <!-- 首屏/切换：占位块与真实图表同高（chartH），不塌缩 -->
+            <div v-if="detailFirst" class="ch-mirror" :style="{ height: chartH + 'px' }" aria-busy="true" aria-label="正在加载流量图表">
+              <span class="sk-b ch-m-plot" />
+              <div class="ch-m-axis"><span v-for="n in 6" :key="n" class="sk-b ch-m-tick" /></div>
+            </div>
+            <div v-else-if="!detail" class="ch-empty">暂无可展示的统计数据</div>
             <div v-else-if="!metricAvailable" class="ch-empty">
               {{ providerName }} 当前数据源不提供「{{ currentMetricLabel }}」指标
             </div>
@@ -153,7 +192,12 @@
             </div>
           </div>
           <div class="card-body codes-body">
-            <div v-if="(detailLoading || loading) && !detail" class="codes-skeleton"><span /></div>
+            <div v-if="detailFirst" class="codes-mirror" aria-busy="true" aria-label="正在加载响应码分布">
+              <span class="sk-b codes-m-donut" :style="{ width: donutSize + 'px', height: donutSize + 'px' }" />
+              <div class="codes-m-rows">
+                <span v-for="n in 4" :key="n" class="sk-b codes-m-row" />
+              </div>
+            </div>
             <template v-else-if="detail && slices.length">
               <DonutChart
                 :items="codeItems"
@@ -189,7 +233,9 @@
         <div class="card">
           <div class="card-head"><h3>Top 域名</h3><span class="sub">按流量</span></div>
           <div class="card-body pad-sm">
-            <div v-if="!detail" class="list-skeleton"><span v-for="n in 5" :key="n" /></div>
+            <div v-if="detailFirst" class="list-mirror" aria-busy="true" aria-label="正在加载 Top 数据">
+              <span v-for="n in 5" :key="n" class="sk-b list-m-row" />
+            </div>
             <BarRank
               v-else-if="tops.domain"
               :items="tops.domain.rows"
@@ -204,7 +250,9 @@
         <div class="card">
           <div class="card-head"><h3>Top URL</h3><span class="sub">按流量</span></div>
           <div class="card-body pad-sm">
-            <div v-if="!detail" class="list-skeleton"><span v-for="n in 5" :key="n" /></div>
+            <div v-if="detailFirst" class="list-mirror" aria-busy="true" aria-label="正在加载 Top 数据">
+              <span v-for="n in 5" :key="n" class="sk-b list-m-row" />
+            </div>
             <BarRank v-else-if="tops.url" :items="tops.url.rows" :unit="chartUnit(tops.url.unit)" mono />
             <div v-else class="top-empty">{{ topEmptyText }}</div>
           </div>
@@ -213,7 +261,9 @@
         <div class="card">
           <div class="card-head"><h3>来源站点</h3><span class="sub">按流量</span></div>
           <div class="card-body pad-sm">
-            <div v-if="!detail" class="list-skeleton"><span v-for="n in 5" :key="n" /></div>
+            <div v-if="detailFirst" class="list-mirror" aria-busy="true" aria-label="正在加载 Top 数据">
+              <span v-for="n in 5" :key="n" class="sk-b list-m-row" />
+            </div>
             <BarRank v-else-if="tops.referer" :items="tops.referer.rows" :unit="chartUnit(tops.referer.unit)" />
             <div v-else class="top-empty">{{ topEmptyText }}</div>
           </div>
@@ -243,6 +293,8 @@ import {
   SpeedometerOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import SparkChart from '../components/SparkChart.vue';
 import TrendChart from '../components/TrendChart.vue';
 import DonutChart from '../components/DonutChart.vue';
@@ -279,12 +331,16 @@ const range = ref<RangeKey>('24h');
 const provider = ref('');
 const metric = ref<MetricKey>('flux');
 const loading = ref(true);
+const inflight = ref(false);
 const detailLoading = ref(false);
 const loadError = ref('');
 const detailError = ref('');
 const overview = ref<StatOverview | null>(null);
 const detail = ref<StatDetail | null>(null);
 
+const firstLoading = computed(() => loading.value && !overview.value && !loadError.value);
+const loadFailed = computed(() => !!loadError.value && !overview.value && !loading.value);
+const detailFirst = computed(() => (detailLoading.value || loading.value) && !detail.value && !detailError.value);
 const providers = computed<StatProviderCard[]>(() => overview.value?.providers || []);
 const shares = computed(() => providerShares(providers.value));
 const currentCard = computed(() => providers.value.find((p) => p.route === provider.value) || null);
@@ -417,7 +473,7 @@ const fivePeakValue = computed(() => {
 });
 
 const codesEmptyText = computed(() => {
-  if (!detail.value) return '—';
+  if (!detail.value) return '暂无可展示的响应码数据';
   return detail.value.meta.cached
     ? '当前数据源没有响应码分布（统计缓存未包含，或该服务商不提供）'
     : `${providerName.value} 不提供响应码分布`;
@@ -432,7 +488,7 @@ const tops = computed(() => ({
 }));
 
 const topEmptyText = computed(() => {
-  if (!detail.value) return '暂无数据';
+  if (!detail.value) return '暂无可展示的 Top 数据';
   return detail.value.meta.cached
     ? '统计缓存只含汇总指标，Top 榜需管理员实时查询'
     : `${providerName.value} 不提供该维度`;
@@ -447,14 +503,14 @@ const banner = computed(() => {
   const errs = detail.value?._errors;
   if (errs?.length) return errs.slice(0, 2).join('；');
   if (detail.value?.meta.status === 'empty' && !detailLoading.value) {
-    return detail.value.meta.cached ? '该时间范围暂未缓存，请稍后再试' : '该区间没有取到统计数据';
+    return detail.value.meta.cached ? '该时间范围暂未缓存，请稍后再试' : '该时间范围暂无可展示的统计数据';
   }
   return '';
 });
 
 const emptyText = computed(() => {
   if (loadError.value) return loadError.value;
-  return '当前账号还没接入可统计的 CDN 域名，或没有统计权限（普通用户需要管理员开启统计缓存并授权）。';
+  return '当前账号还没有接入可统计的 CDN 域名，或没有统计权限（普通用户需要管理员开启统计缓存并授权）。';
 });
 
 // —— 响应式尺寸 ——
@@ -488,6 +544,8 @@ async function loadDetail(force = false) {
   const route = provider.value;
   if (!route) {
     detail.value = null;
+    detailError.value = '';
+    detailLoading.value = false;
     return;
   }
   detailLoading.value = true;
@@ -503,23 +561,24 @@ async function loadDetail(force = false) {
     if (route !== provider.value) return;
     if (res?.code !== 0) {
       detailError.value = res?.msg || '统计详情加载失败';
-      detail.value = null;
       return;
     }
     detail.value = res?.data || null;
   } catch (e: any) {
     if (route !== provider.value) return;
     detailError.value = e?.message || '统计详情加载失败';
-    detail.value = null;
   } finally {
     if (route === provider.value) detailLoading.value = false;
   }
 }
 
 async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
   loadError.value = '';
   const win = statWindow(range.value);
+  const hadData = !!(overview.value && overview.value.providers.length);
   try {
     const res = await api<any>('GET', '/cdn/statistics/overview', win, { cache: false, force });
     if (res?.code !== 0) throw new Error(res?.msg || '统计概览加载失败');
@@ -532,26 +591,35 @@ async function load(force = false) {
     }
     if (!overview.value.providers.some((p) => p.route === provider.value)) {
       provider.value = overview.value.providers[0].route;
+      detail.value = null;
     }
     await loadDetail(force);
   } catch (e: any) {
-    loadError.value = e?.message || '加载失败';
-    overview.value = { dataUntil: '', providers: [] };
-    detail.value = null;
+    const msg = e?.message || '统计数据加载失败';
+    if (hadData) {
+      // 已有旧数据：保留图表与 KPI，只在顶部横幅提示刷新失败
+      loadError.value = msg;
+    } else {
+      loadError.value = msg;
+      overview.value = null;
+      detail.value = null;
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
 function pickProvider(route: string) {
-  if (route === provider.value) return;
+  if (route === provider.value || detailLoading.value) return;
   provider.value = route;
   detail.value = null;
+  detailError.value = '';
   loadDetail();
 }
 
 function pickRange(k: RangeKey) {
-  if (k === range.value) return;
+  if (k === range.value || loading.value) return;
   range.value = k;
   load();
 }
@@ -791,19 +859,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize));
   margin-left: auto;
   font-family: var(--font-mono);
 }
-.ch-skeleton,
-.codes-skeleton {
-  height: 240px;
-  border-radius: 10px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--text) 5%, transparent), color-mix(in srgb, var(--text) 9%, transparent), color-mix(in srgb, var(--text) 5%, transparent));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s infinite;
-}
-@keyframes shimmer {
-  to {
-    background-position: -200% 0;
-  }
-}
 
 /* —— 响应码 —— */
 .tr-codes .card-body {
@@ -897,19 +952,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize));
 }
 .tr-bottoms .pad-sm {
   padding: 12px 12px 14px;
-}
-.list-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 4px 2px;
-}
-.list-skeleton span {
-  height: 26px;
-  border-radius: 6px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--text) 5%, transparent), color-mix(in srgb, var(--text) 9%, transparent), color-mix(in srgb, var(--text) 5%, transparent));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s infinite;
 }
 .tr-meta {
   display: flex;
@@ -1137,4 +1179,110 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize));
   color: var(--text-4);
 }
 
+
+/* ---------------- 阶段 9：流量分析镜像骨架与错误态 ---------------- */
+.src--mirror {
+  pointer-events: none;
+  cursor: default;
+}
+.tr-m-sdot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.tr-m-sname {
+  width: 64px;
+  height: 10px;
+}
+.tr-m-sval {
+  width: 38px;
+  height: 9px;
+  margin-left: auto;
+}
+.tr-m-kpi {
+  display: inline-block;
+  width: 62px;
+  height: 24px;
+  vertical-align: middle;
+}
+.tr-m-kpid {
+  display: inline-block;
+  width: 96px;
+  height: 9px;
+  vertical-align: middle;
+}
+.tr-m-spark {
+  display: block;
+  width: 100%;
+  height: 44px;
+  border-radius: 8px;
+}
+.ch-mirror {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 8px 4px 2px;
+  box-sizing: border-box;
+}
+.ch-m-plot {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border-radius: 10px;
+}
+.ch-m-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.ch-m-tick {
+  width: 34px;
+  height: 8px;
+}
+.codes-mirror {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 6px 0;
+}
+.codes-m-donut {
+  display: block;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.codes-m-rows {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.codes-m-row {
+  display: block;
+  width: 100%;
+  height: 12px;
+  border-radius: 5px;
+}
+.list-mirror {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px;
+}
+.list-m-row {
+  display: block;
+  width: 100%;
+  height: 26px;
+  border-radius: 6px;
+}
+.tr-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
+}
 </style>

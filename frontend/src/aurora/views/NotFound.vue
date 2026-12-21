@@ -11,22 +11,22 @@
       <div class="nf-path">
         <span class="k">请求路径</span>
         <b class="mono">{{ path }}</b>
-        <button class="nf-copy" type="button" @click="copy">
-          {{ copied ? '已复制' : '复制' }}
+        <button class="nf-copy" type="button" :disabled="copied" :aria-label="copied ? '路径已复制' : '复制请求路径'" @click="copy">
+          {{ copied ? '已复制' : '复制路径' }}
         </button>
       </div>
 
       <div class="nf-acts">
-        <button class="btn btn-primary" @click="router.push('/v2/overview')">
+        <AButton variant="primary" @click="go('/v2/overview')">
           <GridOutline />回到总览
-        </button>
-        <button class="btn" @click="openSearch">
-          <SearchOutline />搜页面
+        </AButton>
+        <AButton @click="openSearch">
+          <SearchOutline />打开页面搜索
           <kbd>⌘K</kbd>
-        </button>
-        <button class="btn btn-ghost" @click="router.push('/v2/audit')">
-          <ListOutline />看审计日志
-        </button>
+        </AButton>
+        <AButton variant="ghost" @click="go('/v2/audit')">
+          <ListOutline />查看审计日志
+        </AButton>
       </div>
 
       <div class="nf-hint">
@@ -51,9 +51,10 @@
  * 这里把路径原样显示出来，并给三条出口。旧地址翻译仍然由 `lib/v2map.ts` 负责，
  * 所以只有真的不存在时才会到这一页。
  */
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { GridOutline, InformationCircleOutline, ListOutline, SearchOutline } from '@vicons/ionicons5';
+import AButton from '../components/AButton.vue';
 import { toast } from '../toast';
 
 const route = useRoute();
@@ -62,21 +63,32 @@ const copied = ref(false);
 
 const path = computed(() => route.fullPath || route.path);
 
+let copyTimer: number | undefined;
+
 async function copy() {
+  if (copied.value) return;
   try {
     await navigator.clipboard.writeText(path.value);
     copied.value = true;
-    toast.ok('路径已复制');
-    window.setTimeout(() => (copied.value = false), 1600);
+    toast.ok('请求路径已复制');
+    window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => (copied.value = false), 1600);
   } catch {
-    toast.warn('浏览器不允许写剪贴板，请手动选中');
+    toast.warn('浏览器不允许写剪贴板，请手动选中路径后复制');
   }
 }
 
 /** 命令面板挂在壳层上，用同一个快捷键信令打开，避免这里再维护一份搜索逻辑 */
 function openSearch() {
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }));
+  toast.info('已打开页面搜索，输入页面名称或关键词');
 }
+
+function go(to: string) {
+  router.push(to);
+}
+
+onBeforeUnmount(() => window.clearTimeout(copyTimer));
 </script>
 
 <style scoped>
@@ -165,8 +177,12 @@ code {
   font-size: 11.5px;
   cursor: pointer;
 }
-.nf-copy:hover {
+.nf-copy:hover:not(:disabled) {
   color: var(--accent);
+}
+.nf-copy:disabled {
+  color: var(--text-4);
+  cursor: default;
 }
 
 .nf-acts {

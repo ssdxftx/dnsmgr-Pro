@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="graph">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Assets / Asset Graph</div>
@@ -10,12 +11,23 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn gr-export" :disabled="!layout.nodes.length" @click="exportSvg"><DownloadOutline />导出 SVG</button>
-        <button class="btn" :disabled="loading" @click="load"><RefreshOutline />{{ loading ? '加载中' : '刷新' }}</button>
+        <AButton class="gr-export" :disabled="!layout.nodes.length || firstLoading || loadFailed" @click="exportSvg">
+          <DownloadOutline />导出 SVG
+        </AButton>
+        <AButton :loading="loading" :disabled="loading" @click="load(true)">
+          <RefreshOutline />刷新
+        </AButton>
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载资产图谱统计">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b gr-m-klabel" /></div>
+        <div class="v tnum"><span class="sk-b gr-m-kpi" /></div>
+        <div class="d"><span class="sk-b gr-m-kpid" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi accent">
         <div class="l"><LayersOutline />资产节点</div>
         <div class="v tnum">{{ stats.nodes }}<small> 个</small></div>
@@ -38,6 +50,22 @@
       </div>
     </div>
 
+    <div v-if="loadFailed" class="card empty-state gr-loaderr">
+      <WarningOutline />
+      <b>资产图谱加载失败</b>
+      <span>没有取到域名、证书、部署任务与目标凭据的关联数据；图谱为空时不代表没有风险，请检查网络或服务后重试。</span>
+      <AButton
+        size="sm"
+        variant="primary"
+        style="margin-top: 10px"
+        :loading="loading"
+        :disabled="loading"
+        @click="load(true)"
+      >
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+    <template v-else>
     <div class="gr-toolbar">
       <div class="seg">
         <button :class="{ on: mode === 'all' }" @click="mode = 'all'">全部链路</button>
@@ -58,7 +86,14 @@
     </div>
 
     <div class="card gr-card">
-      <div v-if="loading" class="gr-loading"><i /><span>正在拼装链路…</span></div>
+      <div v-if="firstLoading" class="gr-canvas gr-canvas--mirror" aria-busy="true" aria-label="正在加载资产图谱">
+        <div class="gr-m-cols">
+          <div v-for="n in 4" :key="n" class="gr-m-col">
+            <span class="sk-b gr-m-colhead" />
+            <span v-for="i in 2" :key="i" class="sk-b gr-m-node" :class="{ second: i > 1 }" />
+          </div>
+        </div>
+      </div>
 
       <div v-else class="gr-canvas" ref="wrapRef">
         <svg
@@ -105,7 +140,7 @@
         </svg>
       </div>
 
-      <div v-if="!loading && !layout.nodes.length" class="gr-empty">
+      <div v-if="!firstLoading && !layout.nodes.length" class="gr-empty">
         <GitNetworkOutline />
         <b>没有可展示的链路</b>
         <span>先签一张证书，再把它的域名和部署任务串起来。</span>
@@ -120,26 +155,52 @@
     <div class="gr-list">
       <div class="gr-list-head">
         <h3>链路清单</h3>
-        <span>{{ chains.length }} 张证书</span>
+        <span v-if="!firstLoading">{{ chains.length }} 张证书</span>
+        <span v-else class="sk-b gr-m-listcount" />
       </div>
-      <button v-for="ch in chains" :key="ch.id" class="gr-chain" :class="ch.state" @click="openNode(ch.cert)">
-        <div class="gr-chain-top">
-          <b>{{ ch.domain }}</b>
-          <span class="chip" :class="STATE_META[ch.state].tone"><i class="g" />{{ ch.label }}</span>
+      <template v-if="firstLoading">
+        <div v-for="n in 3" :key="n" class="gr-chain gr-chain--mirror">
+          <div class="gr-chain-top">
+            <span class="sk-b gr-m-chainname" />
+            <span class="sk-b gr-m-chainstate" />
+          </div>
+          <div class="gr-chain-flow">
+            <span class="sk-b gr-m-pill" />
+            <span class="sk-b gr-m-pill" />
+            <span class="sk-b gr-m-pill lg" />
+            <span class="sk-b gr-m-pill" />
+          </div>
         </div>
-        <div class="gr-chain-flow">
-          <span class="gr-pill">{{ ch.domains }} 域名</span>
-          <ChevronForwardOutline />
-          <span class="gr-pill cert">{{ ch.certDays }}</span>
-          <ChevronForwardOutline />
-          <span class="gr-pill" :class="{ muted: !ch.task }">{{ ch.task || '未部署' }}</span>
-          <ChevronForwardOutline />
-          <span class="gr-pill" :class="{ muted: !ch.cred }">{{ ch.cred || '无目标' }}</span>
-        </div>
-      </button>
+      </template>
+      <template v-else>
+        <button v-for="ch in chains" :key="ch.id" class="gr-chain" :class="ch.state" @click="openNode(ch.cert)">
+          <div class="gr-chain-top">
+            <b>{{ ch.domain }}</b>
+            <span class="chip" :class="STATE_META[ch.state].tone"><i class="g" />{{ ch.label }}</span>
+          </div>
+          <div class="gr-chain-flow">
+            <span class="gr-pill">{{ ch.domains }} 域名</span>
+            <ChevronForwardOutline />
+            <span class="gr-pill cert">{{ ch.certDays }}</span>
+            <ChevronForwardOutline />
+            <span class="gr-pill" :class="{ muted: !ch.task }">{{ ch.task || '未部署' }}</span>
+            <ChevronForwardOutline />
+            <span class="gr-pill" :class="{ muted: !ch.cred }">{{ ch.cred || '无目标' }}</span>
+          </div>
+        </button>
+      </template>
     </div>
 
-    <div class="gr-insights">
+    <div v-if="firstLoading" class="gr-insights" aria-busy="true" aria-label="正在加载图谱洞察">
+      <div v-for="n in 3" :key="n" class="gr-ins gr-ins--mirror">
+        <span class="sk-b gr-m-insico" />
+        <span class="gr-ins-t">
+          <span class="sk-b gr-m-institle" />
+          <span class="sk-b gr-insdesc" />
+        </span>
+      </div>
+    </div>
+    <div v-else class="gr-insights">
       <button v-for="ins in insights" :key="ins.key" class="gr-ins" :class="ins.tone" @click="ins.go()">
         <span class="gr-ins-ico"><component :is="ins.icon" /></span>
         <span class="gr-ins-t">
@@ -149,6 +210,7 @@
         <ChevronForwardOutline />
       </button>
     </div>
+    </template>
 
     <!-- 节点详情 -->
     <AuroraDrawer
@@ -196,10 +258,10 @@
           </div>
 
       <template #foot>
-        <button class="btn" @click="selected = null">关闭</button>
-        <button class="btn btn-primary" @click="goPage">
+        <AButton @click="selected = null">关闭</AButton>
+        <AButton variant="primary" @click="goPage">
           {{ kindText.action }}<ChevronForwardOutline />
-        </button>
+        </AButton>
       </template>
     </AuroraDrawer>
   </section>
@@ -225,7 +287,10 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   KIND_META,
   STATE_META,
@@ -256,6 +321,11 @@ const EMPTY: GraphOverview = {
 
 const data = ref<GraphOverview>({ ...EMPTY });
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const mode = ref<'all' | 'risk' | 'bare'>('all');
 const kw = ref('');
 const hoverId = ref('');
@@ -272,12 +342,29 @@ const colCount = computed(() => {
   return m;
 });
 
-async function load() {
-  loading.value = true;
-  const res = await api('GET', '/graph/overview', undefined, { cache: false });
-  const d = res?.data ?? res;
-  if (d?.nodes) data.value = d;
-  loading.value = false;
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
+  try {
+    const res: any = await api('GET', '/graph/overview', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
+    const d = res?.data ?? res;
+    if (!d?.nodes) throw new Error('图谱数据格式异常');
+    data.value = d;
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error(`刷新资产图谱失败：${e?.message || '请稍后重试'}`);
+    }
+  } finally {
+    loading.value = false;
+    inflight.value = false;
+  }
 }
 
 /* ---------------- 高亮与淡化 ---------------- */
@@ -486,7 +573,7 @@ const detailRows = computed(() => {
     rows.push({ label: '颁发机构', value: String(m.issuer || '未签发'), mono: true });
     rows.push({ label: '密钥', value: String(m.keytype || '—'), mono: true });
     rows.push({
-      label: '到期',
+      label: '到期时间',
       value: m.expiretime ? `${m.expiretime}${typeof m.days === 'number' ? `（${m.days < 0 ? `已过期 ${-m.days} 天` : `${m.days} 天后`}）` : ''}` : '未签发',
       mono: true,
       danger: typeof m.days === 'number' && m.days < 0,
@@ -631,7 +718,7 @@ function exportSvg() {
   URL.revokeObjectURL(url);
 }
 
-onMounted(load);
+onMounted(() => load());
 onBeforeUnmount(() => {
   selected.value = null;
 });
@@ -803,6 +890,13 @@ onBeforeUnmount(() => {
 }
 .gn {
   cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: scale var(--press-dur) var(--press-ease), opacity var(--dur-1) var(--ease);
+}
+.gn:active {
+  scale: 0.96;
+  opacity: 0.86;
 }
 .gn rect {
   fill: var(--surface);
@@ -854,31 +948,42 @@ onBeforeUnmount(() => {
   opacity: 0.16;
 }
 .gn {
-  transition: opacity var(--dur-2);
+  transition: opacity var(--dur-2), scale var(--press-dur) var(--press-ease);
 }
 
-.gr-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  height: 460px;
-  color: var(--text-3);
-  font-size: 12px;
+/* ---------- 首屏镜像骨架 / 错误态 ---------- */
+.gr-m-klabel { display: inline-block; width: 56px; height: 10px; border-radius: 5px; }
+.gr-m-kpi { display: inline-block; width: 52px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.gr-m-kpid { display: inline-block; width: 76%; height: 9px; border-radius: 5px; margin-top: 3px; }
+.gr-canvas--mirror { cursor: default; }
+.gr-m-cols {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 42px;
+  padding: 28px 24px;
+  min-height: 460px;
+  align-content: start;
 }
-.gr-loading i {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 1.5px solid var(--line-3);
-  border-top-color: var(--accent);
-  animation: gr-spin 0.8s linear infinite;
-}
-@keyframes gr-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+.gr-m-col { display: flex; flex-direction: column; min-width: 0; }
+.gr-m-colhead { width: 70px; height: 10px; border-radius: 4px; margin-bottom: 12px; }
+.gr-m-node { width: 100%; height: 40px; border-radius: 9px; }
+.gr-m-node.second { margin-top: 44px; }
+.gr-m-listcount { display: inline-block; width: 56px; height: 10px; border-radius: 4px; }
+.gr-chain--mirror { cursor: default; }
+.gr-chain--mirror:hover { border-color: var(--line); }
+.gr-m-chainname { width: 44%; height: 12px; border-radius: 5px; }
+.gr-m-chainstate { width: 50px; height: 18px; border-radius: 5px; margin-left: auto; flex: 0 0 auto; }
+.gr-m-pill { width: 44px; height: 18px; border-radius: 5px; }
+.gr-m-pill.lg { width: 64px; }
+.gr-ins--mirror { cursor: default; }
+.gr-ins--mirror:hover { border-color: var(--line); transform: none; }
+.gr-m-insico { width: 30px; height: 30px; border-radius: 9px; flex: 0 0 auto; }
+.gr-m-institle { display: block; width: 52%; height: 12px; border-radius: 5px; }
+.gr-insdesc { display: block; width: 84%; height: 9px; border-radius: 4px; margin-top: 5px; }
+.gr-loaderr { border-radius: var(--r-lg); padding: 46px 20px; }
+.gr-loaderr > svg { width: 26px; height: 26px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: .85; }
+.gr-loaderr b { font-size: 13.5px; color: var(--text); }
+.gr-loaderr span { font-size: 12px; color: var(--text-3); line-height: 1.6; max-width: 460px; }
 .gr-empty {
   display: flex;
   flex-direction: column;

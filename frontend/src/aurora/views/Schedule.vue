@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="schedule">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Automation / Schedule</div>
@@ -7,33 +8,31 @@
         <p>把 20 个任务的执行时刻摊在时间上。哪天忙、哪个时段撞车、哪些被暂停，不用逐条读 cron。</p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load">
-          <RefreshOutline />{{ loading ? '加载中' : '刷新' }}
-        </button>
-        <button class="btn btn-primary" @click="goToday"><CalendarOutline />回到今天</button>
+        <AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新</AButton>
+        <AButton variant="primary" :loading="loading" @click="goToday"><CalendarOutline />回到今天</AButton>
       </div>
     </div>
 
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><TimeOutline />本月执行</div>
-        <div class="v tnum">{{ monthRuns }}</div>
-        <div class="d">{{ inMonth.length }} 个时段 · {{ monthTasks }} 个任务</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b cal-m-kpi" /><template v-else>{{ monthRuns }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b cal-m-kpid" /><template v-else>{{ inMonth.length }} 个时段 · {{ monthTasks }} 个任务</template></div>
       </div>
       <div class="kpi">
         <div class="l"><CalendarOutline />今天</div>
-        <div class="v tnum">{{ todayRuns }}</div>
-        <div class="d">{{ todaySlots.length }} 个时段</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b cal-m-kpi" /><template v-else>{{ todayRuns }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b cal-m-kpid" /><template v-else>{{ todaySlots.length }} 个时段</template></div>
       </div>
       <div class="kpi">
         <div class="l"><AlertCircleOutline />同时段</div>
-        <div class="v tnum">{{ monthConflicts }}</div>
-        <div class="d">{{ monthConflicts ? '这些时刻每天有多个任务' : '本月没有撞车' }}</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b cal-m-kpi" /><template v-else>{{ monthConflicts }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b cal-m-kpid" /><template v-else>{{ monthConflicts ? '这些时刻每天有多个任务' : '本月没有撞车' }}</template></div>
       </div>
       <div class="kpi">
         <div class="l"><PauseCircleOutline />已暂停</div>
-        <div class="v tnum">{{ pausedCount }}</div>
-        <div class="d">仍占着日历，但不执行</div>
+        <div class="v tnum"><span v-if="firstLoading" class="sk-b cal-m-kpi" /><template v-else>{{ pausedCount }}</template></div>
+        <div class="d"><span v-if="firstLoading" class="sk-b cal-m-kpid" /><template v-else>仍占着日历，但不执行</template></div>
       </div>
     </div>
 
@@ -42,7 +41,8 @@
         <div class="cal-head">
           <div class="cal-titlebox">
             <div class="cal-title">{{ headTitle }}</div>
-            <div class="cal-sub">{{ headSub }}</div>
+            <div v-if="firstLoading" class="cal-sub cal-m-headsub">正在加载调度数据…</div>
+            <div v-else class="cal-sub">{{ headSub }}</div>
           </div>
           <div class="cal-nav">
             <button class="icon-btn" title="上一个" @click="shift(-1)"><ChevronBackOutline /></button>
@@ -55,8 +55,51 @@
           </div>
         </div>
 
-        <div v-if="loading" class="cal-skeleton">
-          <div v-for="i in 42" :key="i" class="sk-cell" />
+        <!-- 首屏镜像骨架：月视图 42 格 / 周视图 5 行 × 7 列，与真实格子同结构 -->
+        <template v-if="firstLoading">
+          <template v-if="view === 'month'">
+            <div class="cal-dow">
+              <span v-for="i in 7" :key="i">周{{ WEEK_LABEL[i % 7] }}</span>
+            </div>
+            <div class="cal-body cal-mgrid" aria-busy="true" aria-label="正在加载调度日历">
+              <div v-for="i in 42" :key="i" class="cal-cell cal-cell--mirror">
+                <div class="cal-top">
+                  <span class="sk-b cal-m-daynum" />
+                  <span v-if="i === 4" class="sk-b cal-m-today" />
+                </div>
+                <div class="cal-evs">
+                  <span v-if="i % 3 === 1" class="sk-b cal-m-ev" />
+                  <span v-if="i % 5 === 2" class="sk-b cal-m-ev" />
+                </div>
+                <div class="cal-sum"><span class="sk-b cal-m-sum" /></div>
+              </div>
+            </div>
+          </template>
+          <div v-else class="week-matrix week-matrix--mirror" aria-busy="true" aria-label="正在加载调度周视图">
+            <div class="wm-head">
+              <div class="wm-taskcol"><span class="sk-b cal-m-daynum" /></div>
+              <div v-for="d in 7" :key="d" class="wm-day">
+                <span class="sk-b cal-m-wd" />
+                <span class="sk-b cal-m-daynum" />
+              </div>
+            </div>
+            <div v-for="r in 5" :key="r" class="wm-row">
+              <div class="wm-task">
+                <span class="sk-b cal-m-rdot" />
+                <span class="sk-b cal-m-task" />
+              </div>
+              <div v-for="c in 7" :key="c" class="wm-cell">
+                <span v-if="(r + c) % 3 === 0" class="sk-b cal-m-slot" />
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <div v-else-if="loadFailed" class="empty-state cal-loaderr">
+          <WarningOutline />
+          <b>调度日历加载失败</b>
+          <span>没有取到任务的调度规则；已有任务不受影响，请检查网络或服务后重试。</span>
+          <AButton size="sm" variant="primary" style="margin-top: 10px" :loading="loading" @click="load(true)"><RefreshOutline />重新加载</AButton>
         </div>
 
         <!-- 月视图 -->
@@ -154,16 +197,16 @@
         <div v-if="view === 'week' && picked.size" class="cal-bulk-wrap">
           <div class="cal-bulk">
             <span class="n">已选 <b>{{ picked.size }}</b> 个任务</span>
-            <button
-              class="btn btn-sm"
+            <AButton
+              size="sm"
               :disabled="bulkBusy || !adjustableCount"
               :title="adjustableCount ? '统一调整这些任务的执行时间' : '选中的任务没有可调整的时刻'"
               @click="timeOpen = true"
             >
               <TimeOutline />改时间
-            </button>
-            <button class="btn btn-sm" :disabled="bulkBusy" @click="bulkSet(true)">启用</button>
-            <button class="btn btn-sm" :disabled="bulkBusy" @click="bulkSet(false)">暂停</button>
+            </AButton>
+            <AButton size="sm" :loading="bulkTarget === true" :disabled="bulkBusy" @click="bulkSet(true)">启用</AButton>
+            <AButton size="sm" :loading="bulkTarget === false" :disabled="bulkBusy" @click="bulkSet(false)">暂停</AButton>
             <button class="linkbtn bulk-x" title="取消选择" @click="picked = new Set()">
               <CloseOutline /><span>取消选择</span>
             </button>
@@ -176,12 +219,13 @@
         </div>
 
         <div class="cal-foot">
-          <span>{{ deployCount }} 个证书部署任务由签发事件触发，不在固定时刻表内；周期任务以最近一次运行时刻为相位推演。</span>
+          <span v-if="firstLoading">正在加载调度数据…</span>
+          <span v-else>{{ deployCount }} 个证书部署任务由签发事件触发，不在固定时刻表内；周期任务以最近一次运行时刻为相位推演。</span>
           <button class="linkbtn" @click="router.push('/v2/tasks')">任务中心 →</button>
         </div>
       </div>
 
-      <aside v-if="view === 'month'" class="card day-card">
+      <aside v-if="view === 'month' && !firstLoading && !loadFailed" class="card day-card">
         <div class="day-head">
           <div class="day-num">
             <b>{{ selectedDay }}</b>
@@ -247,7 +291,7 @@
       :subtitle="`${KIND_META[focus.kind].label} · #${focus.task.id}`"
       :icon="kindIcon(focus.kind)"
       @close="focus = null"
-    >
+      :busy="!!running">
       <div class="sc-chips">
         <span class="chip" :class="chipOf(focus)"><i class="g" />{{ focus.statusText }}</span>
         <span class="chip" :class="focus.active ? 'ok' : 'neutral'">{{ focus.active ? '调度中' : '已暂停' }}</span>
@@ -267,11 +311,11 @@
       </p>
 
       <template #foot>
-        <button class="btn btn-ghost" @click="goTasks(focus)">在任务中心打开</button>
-        <button class="btn" @click="toggle(focus)">{{ focus.active ? '暂停调度' : '恢复调度' }}</button>
-        <button class="btn btn-primary" :disabled="!!running" @click="run(focus)">
-          <PlayCircleOutline />{{ running ? '执行中…' : '立即运行' }}
-        </button>
+        <AButton variant="ghost" :disabled="running || toggling" @click="goTasks(focus)">在任务中心打开</AButton>
+        <AButton :loading="toggling" :disabled="running || toggling" @click="toggle(focus)">{{ focus.active ? '暂停调度' : '恢复调度' }}</AButton>
+        <AButton variant="primary" :loading="running" :disabled="running || toggling" @click="run(focus)">
+          <PlayCircleOutline />立即运行
+        </AButton>
       </template>
     </AppModal>
 
@@ -304,7 +348,9 @@ import {
   CloudUploadOutline,
   LayersOutline,
 } from '@vicons/ionicons5';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
 import BulkScheduleModal from '../components/BulkScheduleModal.vue';
 import {
   fetchTasks,
@@ -335,12 +381,19 @@ const router = useRouter();
 
 const tasks = ref<TaskVM[]>([]);
 const slots = ref<Slot[]>([]);
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !tasks.value.length && !firstLoading.value);
 const running = ref(false);
+const toggling = ref(false);
 const focus = ref<Slot | null>(null);
 /** 周矩阵里勾选的任务 key，用于批量启停 */
 const picked = ref<Set<string>>(new Set());
 const bulkBusy = ref(false);
+const bulkTarget = ref<boolean | null>(null);
 const timeOpen = ref(false);
 
 const pickedTasks = computed(() => tasks.value.filter((t) => picked.value.has(t.key)));
@@ -541,28 +594,47 @@ function togglePick(key: string) {
 async function bulkSet(active: boolean) {
   if (bulkBusy.value || !picked.value.size) return;
   bulkBusy.value = true;
+  bulkTarget.value = active;
   const keys = [...picked.value];
-  const results = await Promise.allSettled(keys.map((k) => setTaskActiveById(kindOfKey(k), taskIdOfKey(k), active)));
-  const failed = results.filter((r) => r.status === 'rejected').length;
-  await load();
-  picked.value = new Set();
-  bulkBusy.value = false;
-  if (failed) toast.error(`${failed} 个任务未能${active ? '启用' : '暂停'}`);
-  else toast.ok(`已${active ? '启用' : '暂停'} ${keys.length} 个任务`);
-}
-
-async function load() {
-  loading.value = true;
   try {
-    tasks.value = await fetchTasks();
-    slots.value = expandSlots(tasks.value, viewRange.value.from, viewRange.value.to);
-  } catch (e: any) {
-    toast.error(e?.message || '调度数据加载失败');
+    const results = await Promise.allSettled(keys.map((k) => setTaskActiveById(kindOfKey(k), taskIdOfKey(k), active)));
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    await load(true);
+    picked.value = new Set();
+    if (failed) toast.error(`${failed} 个任务未能${active ? '启用' : '暂停'}`);
+    else toast.ok(`已${active ? '启用' : '暂停'} ${keys.length} 个任务`);
   } finally {
-    loading.value = false;
+    bulkBusy.value = false;
+    bulkTarget.value = null;
   }
 }
 
+
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
+  loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
+  try {
+    tasks.value = await fetchTasks();
+    slots.value = expandSlots(tasks.value, viewRange.value.from, viewRange.value.to);
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+      tasks.value = [];
+      slots.value = [];
+    } else {
+      toast.error('刷新失败，当前显示的是上一次的调度日历');
+    }
+    void e;
+  } finally {
+    loading.value = false;
+    inflight.value = false;
+    void force;
+  }
+}
 watch(viewRange, (r) => {
   if (tasks.value.length) slots.value = expandSlots(tasks.value, r.from, r.to);
 });
@@ -603,7 +675,7 @@ function kindIcon(k: TaskKind) {
 }
 
 async function run(s: Slot) {
-  if (running.value) return;
+  if (running.value || toggling.value) return;
   running.value = true;
   try {
     const at = await runTaskNow(s.task);
@@ -620,7 +692,9 @@ async function run(s: Slot) {
 }
 
 async function toggle(s: Slot) {
+  if (toggling.value || running.value) return;
   const next = !s.task.active;
+  toggling.value = true;
   try {
     await setTaskActive(s.task, next);
     s.task.active = next;
@@ -629,6 +703,8 @@ async function toggle(s: Slot) {
     toast.ok(next ? '已恢复调度' : '已暂停调度');
   } catch (e: any) {
     toast.error(e?.message || '操作失败');
+  } finally {
+    toggling.value = false;
   }
 }
 
@@ -786,6 +862,7 @@ onMounted(load);
   gap: 4px;
   padding: 2px 4px;
   border-radius: 5px;
+  cursor: pointer;
   background: color-mix(in srgb, var(--surface) 55%, transparent);
   font-size: 10px;
   color: var(--text-2);
@@ -1552,5 +1629,101 @@ onMounted(load);
     justify-content: center;
     min-width: 0;
   }
+}
+
+/* ---------------- 阶段 9：调度日历镜像骨架与错误态 ---------------- */
+.cal-m-headsub {
+  color: var(--text-4);
+}
+.cal-m-kpi {
+  display: inline-block;
+  width: 48px;
+  height: 24px;
+  vertical-align: middle;
+}
+.cal-m-kpid {
+  display: inline-block;
+  width: 138px;
+  height: 10px;
+  vertical-align: middle;
+}
+.cal-cell--mirror {
+  cursor: default;
+  pointer-events: none;
+}
+.cal-mgrid {
+  min-height: 520px;
+}
+.cal-m-daynum {
+  display: inline-block;
+  width: 22px;
+  height: 11px;
+  vertical-align: middle;
+}
+.cal-m-today {
+  display: inline-block;
+  width: 28px;
+  height: 14px;
+  border-radius: 99px;
+  margin-left: auto;
+  vertical-align: middle;
+}
+.cal-m-ev {
+  display: block;
+  width: 100%;
+  height: 17px;
+  border-radius: 5px;
+}
+.cal-m-sum {
+  display: inline-block;
+  width: 96px;
+  height: 9px;
+  vertical-align: middle;
+}
+.week-matrix--mirror {
+  pointer-events: none;
+}
+.cal-m-wd {
+  display: block;
+  width: 28px;
+  height: 8px;
+  margin: 0 auto 6px;
+}
+.wm-day .cal-m-daynum {
+  display: block;
+  width: 18px;
+  height: 13px;
+  margin: 0 auto;
+}
+.wm-taskcol .cal-m-daynum {
+  width: 72px;
+  height: 10px;
+}
+.week-matrix--mirror .wm-task {
+  gap: 8px;
+}
+.cal-m-rdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.cal-m-task {
+  width: 108px;
+  max-width: 62%;
+  height: 11px;
+}
+.cal-m-slot {
+  display: block;
+  width: 62%;
+  height: 26px;
+  border-radius: 7px;
+}
+.cal-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
 }
 </style>

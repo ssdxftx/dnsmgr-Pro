@@ -12,18 +12,25 @@
       </div>
       <div class="page-actions">
         <span v-if="domainName" class="chip dns">{{ domainName }}</span>
-        <button class="btn" @click="goBack"><ListOutline />返回工作台</button>
+        <AButton @click="goBack"><ListOutline />返回工作台</AButton>
       </div>
     </div>
 
     <!-- 源 → 目标 -->
     <div class="card cp-flow">
       <div class="cp-node">
-        <div class="cp-ava" :style="{ background: provider.color }">{{ provider.initial }}</div>
+        <div v-if="domain" class="cp-ava" :style="{ background: provider.color }">{{ provider.initial }}</div>
+        <div v-else class="cp-ava sk-b cp-m-ava" />
         <div class="cp-meta">
           <span class="l">源域名</span>
-          <b>{{ domainName || '—' }}</b>
-          <span class="d">{{ sourceDesc }}</span>
+          <template v-if="sourceLoading && !sourceLoaded">
+            <span class="sk-b cp-m-line cp-m-name" />
+            <span class="sk-b cp-m-line cp-m-sub cp-m-desc" />
+          </template>
+          <template v-else>
+            <b>{{ domainName || '—' }}</b>
+            <span class="d">{{ sourceDesc }}</span>
+          </template>
         </div>
       </div>
 
@@ -39,7 +46,7 @@
         <div class="cp-meta">
           <span class="l">目标域名</span>
           <div class="cp-select">
-            <select :value="targetId ?? ''" @change="onTargetChange">
+            <select :value="targetId ?? ''" :disabled="targetLoading || sourceLoading && !sourceLoaded" @change="onTargetChange">
               <option value="">选择目标域名…</option>
               <option v-for="d in targetOptions" :key="d.id" :value="d.id">
                 {{ d.name }} · {{ providerName(d.account_type) }}
@@ -80,53 +87,79 @@
         <div class="cp-table">
           <div class="cp-thead">
             <span />
-            <span>主机记录 / 记录值</span>
+            <span>主机记录 / 解析记录值</span>
             <span>目标状态</span>
           </div>
 
-          <div
-            v-for="v in view"
-            :key="rid(v.rec)"
-            v-row
-              class="cp-row"
-            :class="[targetId ? v.row.state : 'idle', { picked: isPicked(v) }]"
-            :title="rowTitle(v)"
-            @click="toggle(v)"
-          >
-            <input
-              type="checkbox"
-              :checked="isPicked(v)"
-              :disabled="!selectable(v)"
-              @click.stop
-              @change="toggle(v)"
-            />
-            <div class="body">
-              <div class="l1">
-                <span class="host">{{ v.rec.Name || '—' }}</span>
-                <em class="type">{{ v.row.type }}</em>
-                <em v-if="String(v.rec.Status) === '0'" class="paused">已暂停</em>
-                <em v-if="v.rec.Weight" class="weight">权重 {{ v.rec.Weight }}</em>
+          <!-- 首屏镜像骨架：与真实记录行同结构（勾选 / 主机与记录值两行 / 状态） -->
+          <template v-if="sourceLoading && !sourceLoaded">
+            <div v-for="n in 8" :key="n" class="cp-row cp-m-row" aria-hidden="true">
+              <span class="sk-b cp-m-ck" />
+              <div class="body">
+                <div class="l1">
+                  <span class="sk-b cp-m-line" :style="{ width: n % 2 ? '34%' : '26%' }" />
+                  <span class="sk-b cp-m-tag" />
+                </div>
+                <div class="l2">
+                  <span class="sk-b cp-m-line cp-m-sub" :style="{ width: n % 3 ? '56%' : '40%' }" />
+                </div>
               </div>
-              <div class="l2">
-                <span class="val mono">{{ v.rec.Value }}</span>
-                <span class="tags mono">
-                  <template v-if="v.row.ttl">{{ v.row.ttl }}s</template>
-                  <template v-if="v.row.ttl && v.rec.Line"> · </template>
-                  <template v-if="v.rec.Line">{{ v.rec.Line }}</template>
-                </span>
-              </div>
+              <span class="sk-b cp-m-st" />
             </div>
-            <span class="st" :class="targetId ? v.row.state : 'idle'">
-              <i />
-              {{ stateLabel(v) }}
-            </span>
+          </template>
+
+          <div v-else-if="sourceError && !sourceLoaded" class="cp-empty cp-error">
+            <WarningOutline />
+            <div>解析记录加载失败</div>
+            <span>{{ sourceError }}</span>
+            <AButton size="sm" :loading="sourceLoading" @click="loadSource">重新加载</AButton>
           </div>
 
-          <div v-if="!view.length" class="cp-empty">
-            <LayersOutline />
-            <div>{{ rows.length ? '没有匹配的记录' : '这个域名下还没有记录' }}</div>
-            <span>{{ rows.length ? '换个关键词或类型试试' : '先回工作台添加几条，再来复制' }}</span>
-          </div>
+          <template v-else>
+            <div
+              v-for="v in view"
+              :key="rid(v.rec)"
+              v-row
+              class="cp-row"
+              :class="[targetLoading ? 'loading' : targetId ? v.row.state : 'idle', { picked: isPicked(v) }]"
+              :title="rowTitle(v)"
+              @click="toggle(v)"
+            >
+              <input
+                type="checkbox"
+                :checked="isPicked(v)"
+                :disabled="!selectable(v)"
+                @click.stop
+                @change="toggle(v)"
+              />
+              <div class="body">
+                <div class="l1">
+                  <span class="host">{{ v.rec.Name || '—' }}</span>
+                  <em class="type">{{ v.row.type }}</em>
+                  <em v-if="String(v.rec.Status) === '0'" class="paused">已暂停</em>
+                  <em v-if="v.rec.Weight" class="weight">解析权重 {{ v.rec.Weight }}</em>
+                </div>
+                <div class="l2">
+                  <span class="val mono">{{ v.rec.Value }}</span>
+                  <span class="tags mono">
+                    <template v-if="v.row.ttl">{{ v.row.ttl }}s</template>
+                    <template v-if="v.row.ttl && v.rec.Line"> · </template>
+                    <template v-if="v.rec.Line">{{ v.rec.Line }}</template>
+                  </span>
+                </div>
+              </div>
+              <span class="st" :class="targetLoading ? 'loading' : targetId ? v.row.state : 'idle'">
+                <i />
+                {{ stateLabel(v) }}
+              </span>
+            </div>
+
+            <div v-if="!view.length" class="cp-empty">
+              <LayersOutline />
+              <div>{{ rows.length ? '没有匹配的解析记录' : '这个域名下还没有解析记录' }}</div>
+              <span>{{ rows.length ? '换个关键词或类型试试' : '先回工作台添加几条，再来复制' }}</span>
+            </div>
+          </template>
         </div>
       </div>
 
@@ -135,33 +168,40 @@
         <div class="section-title">复制选项</div>
         <SchemaForm :schema="sideSchema" :model="opt" />
 
-        <div class="cp-stats">
+        <div class="cp-stats" :aria-busy="sideLoading ? 'true' : undefined">
           <div class="s ok">
-            <b>{{ stats.ok }}</b>
+            <b v-if="sideLoading" class="sk-b cp-m-num" /><b v-else>{{ stats.ok }}</b>
             <span>新增</span>
           </div>
           <div class="s dup">
-            <b>{{ stats.dup }}</b>
+            <b v-if="sideLoading" class="sk-b cp-m-num" /><b v-else>{{ stats.dup }}</b>
             <span>已存在</span>
           </div>
           <div class="s conflict">
-            <b>{{ stats.conflict }}</b>
+            <b v-if="sideLoading" class="sk-b cp-m-num" /><b v-else>{{ stats.conflict }}</b>
             <span>将替换</span>
           </div>
           <div class="s total">
-            <b>{{ picked.size }}</b>
+            <b v-if="sideLoading" class="sk-b cp-m-num" /><b v-else>{{ picked.size }}</b>
             <span>已选记录</span>
           </div>
         </div>
 
+        <div v-if="targetError" class="cp-invalid" role="status">
+          <WarningOutline />
+          <span>{{ targetError }}</span>
+          <AButton size="sm" :loading="targetLoading" @click="retryTarget">重试</AButton>
+        </div>
+
         <p class="hint cp-note">
           <template v-if="result?.ok">
-            这批记录已经写进 {{ target?.name }}，左侧状态已刷新为「已存在」。要再搬一批，换个目标域名即可。
+            这批解析记录已经写进 {{ target?.name }}，左侧状态已刷新为「已存在」。要再搬一批，换个目标域名即可。
           </template>
-          <template v-else-if="!targetId">选好目标域名后，这里会给出每条记录在目标域名的状态。</template>
-          <template v-else-if="!picked.size">勾选左侧记录后即可复制；已存在的记录默认不选。</template>
+          <template v-else-if="!targetId">选好目标域名后，这里会给出每条解析记录在目标域名的状态。</template>
+          <template v-else-if="targetLoading">正在读取目标域名的解析记录并逐条比对，请稍候…</template>
+          <template v-else-if="!picked.size">勾选左侧解析记录后即可复制；已存在的解析记录默认不选。</template>
           <template v-else>
-            目标已有 {{ targetRecords.length }} 条记录，本次写入 {{ plan.add }} 条<template v-if="plan.deletes.length">，并替换 {{ plan.deletes.length }} 条旧记录</template>。
+            目标已有 {{ targetRecords.length }} 条解析记录，本次写入 {{ plan.add }} 条<template v-if="plan.deletes.length">，并替换 {{ plan.deletes.length }} 条旧记录</template>。
           </template>
         </p>
 
@@ -176,16 +216,16 @@
 
         <div class="cp-actions">
           <template v-if="result?.ok">
-            <button class="btn" @click="goBack">返回源域名</button>
-            <button class="btn btn-primary" @click="openTarget">
+            <AButton @click="goBack">返回源域名</AButton>
+            <AButton variant="primary" @click="openTarget">
               <OpenOutline />打开目标域名
-            </button>
+            </AButton>
           </template>
           <template v-else>
-            <button class="btn" :disabled="busy" @click="goBack">取消</button>
-            <button class="btn btn-primary" :disabled="busy || !canSubmit" @click="submit">
-              {{ busy ? '复制中…' : canSubmit ? `复制 ${plan.add} 条` : !targetId ? '先选目标域名' : '没有可复制的记录' }}
-            </button>
+            <AButton :disabled="busy" @click="goBack">取消</AButton>
+            <AButton variant="primary" :loading="busy" :disabled="busy || !canSubmit" @click="submit">
+              {{ canSubmit ? `复制 ${plan.add} 条解析记录` : !targetId ? '先选目标域名' : targetLoading ? '正在比对目标解析记录…' : '没有可复制的解析记录' }}
+            </AButton>
           </template>
         </div>
       </div>
@@ -194,10 +234,10 @@
     <ConfirmDialog
       v-if="confirmOpen"
       danger
-      title="替换目标域名的同名记录？"
+      title="替换目标域名的同名解析记录？"
       :subtitle="`${plan.deletes.length} 条旧记录将被删除`"
       :message="confirmText"
-      :confirm-text="`删除并复制 ${plan.add} 条`"
+      :confirm-text="`删除并复制 ${plan.add} 条解析记录`"
       :busy="busy"
       hint="删除后无法撤销"
       @close="confirmOpen = false"
@@ -226,6 +266,7 @@ import { api } from '../../api';
 import { providerMeta, providerName } from '../lib';
 import SchemaForm from '../components/SchemaForm.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import AButton from '../components/AButton.vue';
 import type { SchemaField } from '../form';
 import {
   buildImportPlan,
@@ -247,11 +288,17 @@ const domain = ref<any>(null);
 const sourceRecords = ref<any[]>([]);
 const sourceTotal = ref(0);
 const domains = ref<any[]>([]);
+const sourceLoading = ref(true);
+const sourceLoaded = ref(false);
+const sourceError = ref('');
+const sideLoading = computed(() => sourceLoading.value && !sourceLoaded.value);
+let sourceInflight = false;
 
 const targetId = ref<number | null>(null);
 const targetRecords = ref<any[]>([]);
 const targetLines = ref<{ label: string; value: string }[]>([]);
 const targetLoading = ref(false);
+const targetError = ref('');
 const targetCache = new Map<number, any[]>();
 
 const picked = ref<Set<string>>(new Set());
@@ -287,16 +334,18 @@ const targetOptions = computed(() =>
 );
 
 const sourceDesc = computed(() => {
+  if (sourceLoading.value && !sourceLoaded.value) return '正在读取解析记录…';
   const n = sourceRecords.value.length;
   const more = sourceTotal.value > n ? `（仅载入前 ${n} 条）` : '';
-  return `${provider.value.name} · ${n} 条记录${more}`;
+  return `${provider.value.name} · ${n} 条解析记录${more}`;
 });
 
 const targetDesc = computed(() => {
   if (!target.value) return '复制会写入这个域名，不会影响源域名';
-  if (targetLoading.value) return '正在读取目标记录…';
+  if (targetLoading.value) return '正在读取目标解析记录…';
+  if (targetError.value) return '目标解析记录读取失败，可在右侧重试';
   const n = targetRecords.value.length;
-  return `${providerName(target.value.account_type)} · 目标已有 ${n} 条记录`;
+  return `${providerName(target.value.account_type)} · 目标已有 ${n} 条解析记录`;
 });
 
 function rid(r: any) {
@@ -350,7 +399,7 @@ const view = computed(() =>
 const typeOptions = computed(() => [...new Set(sourceRecords.value.map((r) => String(r.Type || '')))].filter(Boolean).sort());
 
 function selectable(v: RowView) {
-  return !!targetId.value && (v.row.state === 'ok' || v.row.state === 'conflict');
+  return !!targetId.value && !targetLoading.value && (v.row.state === 'ok' || v.row.state === 'conflict');
 }
 function isPicked(v: RowView) {
   return picked.value.has(rid(v.rec));
@@ -373,7 +422,7 @@ const plan = computed(() =>
 const canSubmit = computed(() => !!targetId.value && plan.value.add > 0 && !targetLoading.value);
 const confirmText = computed(
   () =>
-    `本次会在 ${target.value?.name || '目标域名'} 先删除 ${plan.value.deletes.length} 条同名同类型的旧记录，再写入 ${plan.value.add} 条。删除的旧记录无法恢复，确认继续？`,
+    `本次会在 ${target.value?.name || '目标域名'} 先删除 ${plan.value.deletes.length} 条同名同类型的旧解析记录，再写入 ${plan.value.add} 条解析记录。删除的旧记录无法恢复，确认继续？`,
 );
 
 const sideSchema = computed<SchemaField[]>(() => [
@@ -401,6 +450,7 @@ const sideSchema = computed<SchemaField[]>(() => [
 ]);
 
 function stateLabel(v: RowView) {
+  if (targetLoading.value) return '正在比对…';
   if (!targetId.value) return '待选择';
   if (v.row.state === 'ok') return '可复制';
   if (v.row.state === 'conflict') return '将替换';
@@ -450,14 +500,16 @@ function autoPick() {
   picked.value = next;
 }
 
-async function loadTarget(id: number) {
+async function loadTarget(id: number, keepPick = false) {
   targetLoading.value = true;
+  targetError.value = '';
   try {
     const cached = targetCache.get(id);
     let list: any[] = cached || [];
     if (!cached) {
       const res = await api<any>('GET', `/domains/${id}/records`, { pagesize: 500 });
-      list = res?.code === 0 ? res.data?.list || res.data || [] : [];
+      if (res?.code !== 0) throw new Error(res?.msg || '目标域名的解析记录读取失败');
+      list = res.data?.list || res.data || [];
       targetCache.set(id, list);
     }
     targetRecords.value = list;
@@ -467,10 +519,23 @@ async function loadTarget(id: number) {
     } catch {
       targetLines.value = [];
     }
-    autoPick();
+    if (keepPick) {
+      const alive = new Set(sourceRecords.value.map((r) => rid(r)));
+      picked.value = new Set([...picked.value].filter((x) => alive.has(x)));
+    } else {
+      autoPick();
+    }
+  } catch (e: any) {
+    targetRecords.value = [];
+    targetError.value = e?.message || '目标域名的解析记录读取失败';
+    toast.error(targetError.value);
   } finally {
     targetLoading.value = false;
   }
+}
+
+function retryTarget() {
+  if (targetId.value) loadTarget(targetId.value);
 }
 
 async function onTargetChange(e: Event) {
@@ -479,12 +544,17 @@ async function onTargetChange(e: Event) {
   targetId.value = id;
   targetRecords.value = [];
   targetLines.value = [];
+  targetError.value = '';
   picked.value = new Set();
   result.value = null;
   await (id ? loadTarget(id) : Promise.resolve());
 }
 
 async function loadSource() {
+  if (sourceInflight) return;
+  sourceInflight = true;
+  sourceLoading.value = true;
+  sourceError.value = '';
   const get = async (url: string, params?: any) => {
     try {
       return await api<any>('GET', url, params);
@@ -492,17 +562,29 @@ async function loadSource() {
       return null;
     }
   };
-  const [d, r, ds] = await Promise.all([
-    get(`/domains/${sourceId}`),
-    get(`/domains/${sourceId}/records`, { pagesize: 500 }),
-    get('/domains?basic=1'),
-  ]);
-  if (d?.code === 0) domain.value = d.data;
-  if (r?.code === 0) {
-    sourceRecords.value = r.data?.list || r.data || [];
-    sourceTotal.value = Number(r.data?.total ?? sourceRecords.value.length);
+  try {
+    const [d, r, ds] = await Promise.all([
+      get(`/domains/${sourceId}`),
+      get(`/domains/${sourceId}/records`, { pagesize: 500 }),
+      get('/domains?basic=1'),
+    ]);
+    if (r?.code === 0) {
+      sourceRecords.value = r.data?.list || r.data || [];
+      sourceTotal.value = Number(r.data?.total ?? sourceRecords.value.length);
+    } else if (!sourceLoaded.value) {
+      throw new Error(r?.msg || '请检查网络或后端服务后重试');
+    }
+    if (d?.code === 0) domain.value = d.data;
+    if (ds?.code === 0) domains.value = Array.isArray(ds.data) ? ds.data : ds.data?.list || [];
+    sourceLoaded.value = true;
+    if (r?.code !== 0) toast.error('刷新失败，当前显示的是上一次的解析记录');
+  } catch (e: any) {
+    if (sourceLoaded.value) toast.error('刷新失败，当前显示的是上一次的解析记录');
+    else sourceError.value = e?.message || '请检查网络或后端服务后重试';
+  } finally {
+    sourceInflight = false;
+    sourceLoading.value = false;
   }
-  if (ds?.code === 0) domains.value = Array.isArray(ds.data) ? ds.data : ds.data?.list || [];
 }
 
 function submit() {
@@ -525,18 +607,20 @@ async function run() {
     result.value = {
       ok: true,
       title: '复制完成',
-      detail: [`新增 ${res.added} 条`, res.removed ? `替换 ${res.removed} 条旧记录` : '', res.failed ? `失败 ${res.failed} 条` : '']
+      detail: [`新增 ${res.added} 条解析记录`, res.removed ? `替换 ${res.removed} 条旧记录` : '', res.failed ? `失败 ${res.failed} 条` : '']
         .filter(Boolean)
         .join(' · '),
     };
-    toast.ok(`已复制 ${res.added} 条记录`);
+    toast.ok(`已复制 ${res.added} 条解析记录`);
     targetCache.delete(tid);
     await loadTarget(tid);
   } catch (e: any) {
     const p = e instanceof ImportPlanError ? e.partial : null;
     const done = p && (p.added || p.removed) ? `已写入 ${p.added} 条${p.removed ? `、替换 ${p.removed} 条` : ''}，其余未执行。` : '';
     result.value = { ok: false, title: '复制中断', detail: `${done}${e?.message || '请稍后重试'}` };
-    toast.error(e?.message || '复制失败');
+    toast.error(e?.message || '复制解析记录失败');
+    targetCache.delete(tid);
+    if (p && (p.added || p.removed)) loadTarget(tid, true);
   } finally {
     busy.value = false;
   }
@@ -681,6 +765,10 @@ onMounted(loadSource);
 .cp-select select:focus {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.cp-select select:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 .cp-select select option {
   background: var(--surface);
@@ -1055,6 +1143,102 @@ onMounted(loadSource);
 }
 .cp-actions .btn {
   width: 100%;
+}
+
+/* ============ 首屏镜像 / 目标比对 / 错误态 ============ */
+.cp-m-line {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+}
+.cp-m-name {
+  width: 150px;
+  height: 16px;
+  border-radius: 6px;
+  margin: 1px 0 2px;
+}
+.cp-m-desc {
+  width: 210px;
+  max-width: 100%;
+  height: 8px;
+  margin-top: 4px;
+  opacity: 0.72;
+}
+.cp-m-ck {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+}
+.cp-m-tag {
+  display: inline-block;
+  width: 30px;
+  height: 12px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+.cp-m-st {
+  display: inline-block;
+  width: 48px;
+  height: 10px;
+  border-radius: 5px;
+  justify-self: start;
+}
+.cp-m-num {
+  display: inline-block;
+  width: 22px;
+  height: 16px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.cp-m-row {
+  cursor: default;
+  pointer-events: none;
+}
+.cp-row.loading {
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+.cp-row .st.loading {
+  color: var(--text-3);
+}
+.cp-row .st.loading i {
+  animation: shimmer 1.2s linear infinite;
+  background: var(--text-3);
+}
+.cp-invalid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 8px 11px;
+  border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+.cp-invalid svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  color: var(--danger);
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+}
+.cp-invalid .btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.cp-error svg {
+  color: var(--warn);
+}
+.cp-empty .btn {
+  margin-top: 8px;
+}
+.cp-empty span {
+  max-width: 300px;
+  line-height: 1.6;
 }
 
 @container (max-width: 1180px) {

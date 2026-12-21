@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Observability / Audit</div>
@@ -10,14 +11,23 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load()">
-          <RefreshOutline />{{ loading ? '加载中' : '刷新' }}
-        </button>
-        <button class="btn" :disabled="!events.length" @click="exportCsv"><DownloadOutline />导出 CSV</button>
+        <AButton :loading="loading" :disabled="loading" @click="refresh">
+          <RefreshOutline />{{ loading && loadedOnce ? '刷新中…' : '刷新' }}
+        </AButton>
+        <AButton :disabled="!events.length || firstLoading || loadFailed" @click="exportCsv">
+          <DownloadOutline />导出 CSV
+        </AButton>
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载审计日志统计">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b au-m-kl" /></div>
+        <div class="v tnum"><span class="sk-b au-m-kv" /></div>
+        <div class="d"><span class="sk-b au-m-kd" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi accent">
         <div class="l"><DocumentTextOutline />{{ hasFilter ? '命中事件' : rangeMeta.label + '操作' }}</div>
         <div class="v tnum">{{ filtered.length }}</div>
@@ -73,11 +83,35 @@
 
     <div class="au-grid">
       <div class="au-list">
-        <div v-if="loading && !events.length" class="au-skeleton">
-          <div v-for="n in 8" :key="n" class="sk-row">
-            <span class="sk-b" style="width: 46px" /><span class="sk-b" style="width: 30%" />
-            <span class="sk-b" style="width: 18%" />
+        <div v-if="firstLoading" class="au-day au-day--mirror" aria-busy="true" aria-label="正在加载审计日志">
+          <div class="au-sep">
+            <span class="sk-b au-m-dayl" /><span class="sk-b au-m-dayk" /><span class="sk-b au-m-dayn" />
           </div>
+          <div class="card au-card">
+            <div v-for="n in 8" :key="n" class="au-row au-row--mirror">
+              <span class="au-time"><span class="sk-b au-m-time" /></span>
+              <span class="au-rail"><i class="au-dot" /></span>
+              <span class="au-main">
+                <span class="sk-b au-m-sum" :class="{ short: n % 3 === 0 }" />
+                <span class="au-meta">
+                  <span class="sk-b au-m-ava" />
+                  <span class="sk-b au-m-who" />
+                  <span class="sk-b au-m-chip" />
+                  <span class="sk-b au-m-ip" />
+                </span>
+              </span>
+              <span class="au-side"><span class="sk-b au-m-res" /><span class="sk-b au-m-ms" /></span>
+            </div>
+          </div>
+        </div>
+
+        <div v-else-if="loadFailed" class="card empty-state au-loaderr">
+          <AlertCircleOutline />
+          <b>审计日志加载失败</b>
+          <span>没有取到当前筛选范围内的审计事件；列表未展示假数据，请检查服务后重试。</span>
+          <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load()">
+            <RefreshOutline />重新加载
+          </AButton>
         </div>
 
         <div v-else-if="!days.length" class="empty-state">
@@ -130,9 +164,9 @@
 
           <div class="au-more">
             <span>已显示 {{ events.length }} 条<template v-if="total > events.length">，共 {{ total }} 条</template></span>
-            <button v-if="total > events.length" class="btn btn-sm" :disabled="loadingMore" @click="load(true)">
+            <AButton v-if="total > events.length" size="sm" :loading="loadingMore" :disabled="loadingMore" @click="load(true)">
               {{ loadingMore ? '加载中…' : `加载更多 ${Math.min(PAGE_SIZE, total - events.length)} 条` }}
-            </button>
+            </AButton>
             <span class="hint">按时间倒序 · 点击任意一行查看字段级变更</span>
           </div>
         </template>
@@ -146,7 +180,23 @@
             <div class="right"><span class="chip neutral">按小时</span></div>
           </div>
           <div class="card-body heat-body">
-            <div v-if="!activity" class="heat-skeleton" />
+            <div v-if="!activity && activityError" class="au-side-err">
+              <span>活跃度数据读取失败</span>
+              <AButton size="sm" :loading="activityLoading" :disabled="activityLoading" @click="loadActivity()">
+                <RefreshOutline />重试
+              </AButton>
+            </div>
+            <div v-else-if="!activity" class="heat--mirror" aria-busy="true" aria-label="正在加载近 7 天活跃度">
+              <div class="heat-hours">
+                <span v-for="n in 4" :key="n" class="sk-b au-m-hh" />
+              </div>
+              <div class="heat">
+                <div v-for="d in 7" :key="d" class="heat-row">
+                  <span class="sk-b au-m-hl" />
+                  <i v-for="h in 24" :key="h" class="cell sk-b au-m-cell" />
+                </div>
+              </div>
+            </div>
             <template v-else>
               <div class="heat-hours">
                 <span v-for="h in HOUR_TICKS" :key="h">{{ String(h).padStart(2, '0') }}</span>
@@ -176,7 +226,19 @@
         <div class="card">
           <div class="card-head"><h3>操作者</h3><span class="sub">近 30 天 · 按事件数</span></div>
           <div class="card-body actor-body">
-            <div v-if="!activity" class="heat-skeleton short" />
+            <div v-if="!activity && activityError" class="au-side-err">
+              <span>操作者数据读取失败</span>
+              <AButton size="sm" :loading="activityLoading" :disabled="activityLoading" @click="loadActivity()">
+                <RefreshOutline />重试
+              </AButton>
+            </div>
+            <div v-else-if="!activity" aria-busy="true" aria-label="正在加载操作者">
+              <div v-for="n in 4" :key="n" class="actor-row actor-row--mirror">
+                <span class="sk-b au-m-avabig" />
+                <span class="am"><span class="sk-b au-m-actn" /><span class="sk-b au-m-actt" /></span>
+                <span class="sk-b au-m-actc" />
+              </div>
+            </div>
             <template v-else>
               <div v-for="u in activity.users" :key="u.uid" class="actor-row">
                 <span class="au-ava">{{ (u.name || '系')[0].toUpperCase() }}</span>
@@ -193,7 +255,19 @@
         <div class="card">
           <div class="card-head"><h3>高频动作</h3><span class="sub">近 30 天</span></div>
           <div class="card-body act-body">
-            <div v-if="!activity" class="heat-skeleton short" />
+            <div v-if="!activity && activityError" class="au-side-err">
+              <span>高频动作数据读取失败</span>
+              <AButton size="sm" :loading="activityLoading" :disabled="activityLoading" @click="loadActivity()">
+                <RefreshOutline />重试
+              </AButton>
+            </div>
+            <div v-else-if="!activity" aria-busy="true" aria-label="正在加载高频动作">
+              <div v-for="n in 6" :key="n" class="act-row act-row--mirror">
+                <span class="sk-b au-m-acl" />
+                <span class="sk-b au-m-acb" :class="{ short: n > 2 }" />
+                <span class="sk-b au-m-acc" />
+              </div>
+            </div>
             <template v-else>
               <div v-for="a in actionRows" :key="a.action" class="act-row">
                 <span class="al">
@@ -294,17 +368,17 @@
       </div>
 
       <template #foot>
-        <button class="btn" @click="sel = null">关闭</button>
-        <button v-if="routeOf(sel)" class="btn btn-primary" @click="goTarget(sel)">
+        <AButton @click="sel = null">关闭</AButton>
+        <AButton v-if="routeOf(sel)" variant="primary" @click="goTarget(sel)">
           {{ targetLabel(sel) }}<ArrowForwardOutline />
-        </button>
+        </AButton>
       </template>
     </AppModal>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   RefreshOutline,
@@ -319,7 +393,10 @@ import {
   ArrowForwardOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   MODULES,
   actionMeta,
@@ -361,13 +438,21 @@ const kw = ref('');
 const onlySensitive = ref(false);
 
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const events = ref<AuditEvent[]>([]);
 const total = ref(0);
 const PAGE_SIZE = 300;
 const page = ref(1);
 const loadingMore = ref(false);
 const activity = ref<any>(null);
+const activityError = ref(false);
+const activityLoading = ref(false);
 const sel = ref<AuditEvent | null>(null);
+let pendingReload = false;
 
 const rangeMeta = computed(() => RANGES.find((r) => r.key === range.value) || RANGES[1]);
 const moduleLabel = computed(() => (module.value ? moduleMeta(module.value).label : ''));
@@ -445,11 +530,17 @@ function startTime() {
  * 等于把剩下 1500 条藏起来——这比慢更糟。
  */
 async function load(more = false) {
+  if (inflight.value) {
+    // 加载中又切了筛选：记下来，本轮结束立刻按最新条件再拉一次
+    if (!more) pendingReload = true;
+    return;
+  }
+  inflight.value = true;
   if (more) {
-    if (loadingMore.value) return;
     loadingMore.value = true;
   } else {
     loading.value = true;
+    if (!loadedOnce.value) loadError.value = false;
   }
   try {
     const res = await api<any>(
@@ -465,6 +556,7 @@ async function load(more = false) {
       },
       { cache: false },
     );
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
     const data = res?.data ?? res;
     const list: AuditEvent[] = Array.isArray(data?.list) ? data.list : [];
     const mapped = list.map((e) => ({ ...e, changes: Array.isArray(e.changes) ? e.changes : [] }));
@@ -475,21 +567,46 @@ async function load(more = false) {
       page.value = 1;
       events.value = mapped;
     }
-    total.value = Number(data?.total || events.value.length);
-  } catch {
-    /* 保留上一份结果 */
+    total.value = Number(data?.total ?? events.value.length);
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (more) {
+      appToast.error(`加载更多审计日志失败：${e?.message || '请稍后重试'}`);
+    } else if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新审计日志失败：${e?.message || '当前显示的是上一次的结果'}`);
+    }
   } finally {
     loading.value = false;
     loadingMore.value = false;
+    inflight.value = false;
+    if (pendingReload) {
+      pendingReload = false;
+      load();
+    }
   }
 }
 
+function refresh() {
+  load();
+  loadActivity();
+}
+
 async function loadActivity() {
+  if (activityLoading.value) return;
+  activityLoading.value = true;
   try {
     const res = await api<any>('GET', '/audit/activity', undefined, { cache: 30_000 });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
     activity.value = res?.data ?? res;
+    activityError.value = false;
   } catch {
-    activity.value = null;
+    if (activity.value) appToast.error('刷新审计活跃度失败，继续显示上一次的结果');
+    else activityError.value = true;
+  } finally {
+    activityLoading.value = false;
   }
 }
 
@@ -540,6 +657,7 @@ onMounted(() => {
   load();
   loadActivity();
 });
+onBeforeUnmount(() => clearTimeout(kwTimer));
 </script>
 
 <style scoped>
@@ -902,29 +1020,57 @@ onMounted(() => {
 
 
 
-/* 骨架 */
-.au-skeleton {
+/* 骨架：首次加载镜像真实结构（KPI / 时间轴行 / 热力图 7×24 / 操作者 / 动作条） */
+.au-m-kl, .au-m-kv, .au-m-kd, .au-m-dayl, .au-m-dayk, .au-m-dayn, .au-m-time,
+.au-m-sum, .au-m-ava, .au-m-who, .au-m-chip, .au-m-ip, .au-m-res, .au-m-ms,
+.au-m-hh, .au-m-hl, .au-m-cell, .au-m-avabig, .au-m-actn, .au-m-actt, .au-m-actc,
+.au-m-acl, .au-m-acb, .au-m-acc {
+  display: block;
+}
+.au-m-kl { width: 62px; height: 9px; }
+.au-m-kv { width: 92px; height: 24px; margin-top: 4px; }
+.au-m-kd { width: 74%; height: 9px; margin-top: 6px; }
+.au-day--mirror { content-visibility: visible; }
+.au-m-dayl { width: 62px; height: 12px; }
+.au-m-dayk { width: 76px; height: 9px; }
+.au-m-dayn { width: 30px; height: 9px; }
+.au-row--mirror { pointer-events: none; }
+.au-row--mirror:hover { background: transparent; }
+.au-m-time { width: 36px; height: 11px; margin-left: auto; }
+.au-m-sum { width: 78%; height: 12px; }
+.au-m-sum.short { width: 56%; }
+.au-meta { min-height: 16px; }
+.au-m-ava { width: 16px; height: 16px; border-radius: 5px; flex: 0 0 auto; }
+.au-m-who { width: 54px; height: 9px; }
+.au-m-chip { width: 40px; height: 16px; border-radius: 5px; }
+.au-m-ip { width: 72px; height: 9px; margin-left: auto; }
+.au-m-res { width: 34px; height: 16px; border-radius: 5px; }
+.au-m-ms { width: 34px; height: 9px; }
+.au-loaderr { padding: 44px 20px; }
+.au-loaderr > svg { width: 26px; height: 26px; stroke: var(--text-3); fill: none; stroke-width: 1.6; }
+.au-side-err {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 8px 0;
+  align-items: center;
+  gap: 8px;
+  padding: 26px 8px;
+  font-size: 11px;
+  color: var(--text-3);
 }
-.sk-row {
-  display: flex;
-  gap: 10px;
-}
-
-
-.heat-skeleton {
-  height: 132px;
-  border-radius: 8px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--text) 5%, transparent), color-mix(in srgb, var(--text) 9%, transparent), color-mix(in srgb, var(--text) 5%, transparent));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s infinite;
-}
-.heat-skeleton.short {
-  height: 96px;
-}
+.heat-hours .au-m-hh { height: 8px; border-radius: 4px; }
+.heat--mirror .heat-row { min-height: 12px; }
+.au-m-hl { width: 26px; height: 8px; align-self: center; }
+.au-m-cell { height: 12px; border-radius: 2.5px; }
+.actor-row--mirror { pointer-events: none; }
+.au-m-avabig { width: 22px; height: 22px; border-radius: 7px; flex: 0 0 auto; }
+.au-m-actn { width: 62px; height: 10px; }
+.au-m-actt { width: 84px; height: 8px; margin-top: 5px; }
+.au-m-actc { width: 22px; height: 14px; }
+.act-row--mirror { pointer-events: none; }
+.au-m-acl { width: 72px; height: 10px; }
+.au-m-acb { width: 100%; height: 4px; border-radius: 3px; }
+.au-m-acb.short { width: 58%; }
+.au-m-acc { width: 20px; height: 10px; }
 
 /* 热力图 */
 .heat-body {

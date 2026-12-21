@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="optimize">
+    <TopProgress :active="loading && loaded" />
     <div class="op-page">
       <div class="page-head">
         <div>
@@ -10,13 +11,21 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-sm" :disabled="loading" @click="load"><RefreshOutline />刷新</button>
-          <button class="btn btn-sm" @click="openSettings"><SettingsOutline />数据源设置</button>
-          <button class="btn btn-sm btn-primary" @click="openCreate()"><AddOutline />新建任务</button>
+          <AButton size="sm" :loading="loading" @click="load(true)"><RefreshOutline />刷新</AButton>
+          <AButton size="sm" @click="openSettings"><SettingsOutline />数据源设置</AButton>
+          <AButton size="sm" variant="primary" @click="openCreate()"><AddOutline />新建任务</AButton>
         </div>
       </div>
 
-      <div v-if="brief" class="op-brief" :class="brief.tone">
+      <div v-if="firstLoading" class="op-brief op-brief--mirror" aria-busy="true" aria-label="正在加载优选任务结论">
+        <span class="sk-b op-m-bico" />
+        <div class="op-brief-t" style="flex: 1">
+          <span class="sk-b op-m-btitle" />
+          <span class="sk-b op-m-bsub" />
+        </div>
+        <span class="sk-b op-m-bbtn" />
+      </div>
+      <div v-else-if="brief" class="op-brief" :class="brief.tone">
         <div class="op-brief-ico">
           <CheckmarkCircleOutline v-if="brief.tone === 'calm'" />
           <AlertCircleOutline v-else />
@@ -34,23 +43,39 @@
       <div class="kpi-row">
         <div class="kpi">
           <div class="l"><LayersOutline />生效中的任务</div>
-          <div class="v tnum">{{ activeCount }}<small>/{{ tasks.length }}</small></div>
-          <div class="d">{{ pausedCount }} 条暂停 · {{ failedCount }} 条失败</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b op-m-kpi" /><template v-else>{{ activeCount }}<small>/{{ tasks.length }}</small></template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b op-m-kpid" /><template v-else>{{ pausedCount }} 条暂停 · {{ failedCount }} 条失败</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><AlertCircleOutline />最近一次失败</div>
-          <div class="v tnum">{{ failedCount }}<small>条</small></div>
-          <div class="d">{{ failedCount ? (failed[0]?.errmsg || '后端没给失败原因').slice(0, 24) + '…' : '没有失败任务' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b op-m-kpi" /><template v-else>{{ failedCount }}<small>条</small></template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b op-m-kpid" /><template v-else>{{ failedCount ? (failed[0]?.errmsg || '后端没给失败原因').slice(0, 24) + '…' : '没有失败任务' }}</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><PulseOutline />更新间隔</div>
-          <div class="v tnum">{{ settings ? settings.min : '—' }}<small>分钟</small></div>
-          <div class="d">全局共用，在「数据源设置」里改</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b op-m-kpi" /><template v-else>{{ settings ? settings.min : '—' }}<small>分钟</small></template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b op-m-kpid" /><template v-else>全局共用，在「数据源设置」里改</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><CloudOutline />数据源</div>
-          <div class="v" style="font-size: 18px">{{ apiMeta?.short || '—' }}</div>
-          <div class="d">{{ keyStateText }} · 状态 {{ runState || '未知' }}</div>
+          <div class="v" style="font-size: 18px">
+            <span v-if="firstLoading" class="sk-b op-m-kpi" /><template v-else>{{ apiMeta?.short || '—' }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b op-m-kpid" /><template v-else>{{ keyStateText }} · 状态 {{ runState || '未知' }}</template>
+          </div>
         </div>
       </div>
 
@@ -69,19 +94,40 @@
             </label>
           </div>
 
-          <div v-if="loading && !loaded" class="op-list">
-            <div v-for="i in 4" :key="i" class="op-skel">
-              <span class="sk-b" style="width: 42%" />
-              <span class="sk-b" style="width: 68%" />
-              <span class="sk-b" style="width: 52%" />
+          <!-- 首屏镜像骨架：与真实任务卡同结构（名称 / 标签 / 解析记录与写入两行 / 右侧状态统计） -->
+          <div v-if="firstLoading" class="op-list" aria-busy="true" aria-label="正在加载优选任务">
+            <div v-for="i in 4" :key="i" class="op-item op-item--mirror">
+              <div class="op-id">
+                <div class="op-id-top"><span class="sk-b op-m-name" /></div>
+                <div class="op-tags">
+                  <span class="sk-b op-m-chip" /><span class="sk-b op-m-chip" /><span class="sk-b op-m-chip" /><span class="sk-b op-m-chip" />
+                </div>
+                <div class="op-id-sub"><span class="sk-b op-m-sub" /></div>
+              </div>
+              <div class="op-lines">
+                <div class="op-line"><span class="sk-b op-m-k" /><span class="sk-b op-m-v" /></div>
+                <div class="op-line"><span class="sk-b op-m-k" /><span class="sk-b op-m-v" /></div>
+              </div>
+              <div class="op-stat">
+                <span class="sk-b op-m-state" />
+                <span class="sk-b op-m-stat" />
+                <span class="sk-b op-m-stat short" />
+              </div>
             </div>
+          </div>
+
+          <div v-else-if="loadFailed" class="empty-state op-loaderr">
+            <WarningOutline />
+            <b>优选任务加载失败</b>
+            <span>没有取到任务列表与数据源设置；已写入解析的 IP 不受影响，请检查网络或服务后重试。</span>
+            <AButton size="sm" variant="primary" style="margin-top: 10px" :loading="loading" @click="load(true)"><RefreshOutline />重新加载</AButton>
           </div>
 
           <div v-else-if="!list.length" class="empty-state">
             <SpeedometerOutline />
             <b>{{ loaded ? '没有符合条件的任务' : '还没有优选任务' }}</b>
-            <span>{{ loaded ? '换个筛选条件，或者清空搜索词。' : '把一条需要按线路写入优质 IP 的记录建成任务，之后按全局间隔自动更新。' }}</span>
-            <button v-if="!loaded" class="btn btn-sm" @click="openCreate()"><AddOutline />新建任务</button>
+            <span>{{ loaded ? '换个筛选条件，或者清空搜索词。' : '把一条需要按解析线路写入优质 IP 的解析记录建成任务，之后按全局间隔自动更新。' }}</span>
+            <AButton v-if="!loaded" size="sm" @click="openCreate()"><AddOutline />新建任务</AButton>
           </div>
 
           <div v-else class="op-list">
@@ -112,7 +158,7 @@
 
               <div class="op-lines">
                 <div class="op-line">
-                  <span class="op-line-k">记录</span>
+                  <span class="op-line-k">解析记录</span>
                   <span class="op-line-ips">
                     <code class="op-code">{{ t.rr }}</code>
                     <span class="op-param-t">→ {{ t.domain }}</span>
@@ -143,6 +189,13 @@
         </div>
 
         <aside class="op-side">
+          <template v-if="firstLoading">
+            <div v-for="n in 3" :key="n" class="card op-card op-card--mirror" aria-busy="true" aria-label="正在加载优选侧栏">
+              <span class="sk-b op-m-sideh" />
+              <span v-for="m in 3" :key="m" class="sk-b op-m-siderow" />
+            </div>
+          </template>
+          <template v-else>
           <div class="card op-card">
             <div class="op-card-h">
               <b>数据源设置</b>
@@ -157,8 +210,8 @@
             <p class="op-card-note">{{ apiMeta?.note || '读取设置失败。' }}</p>
             <p v-if="balanceMsg" class="op-card-note op-balance">{{ balanceMsg }}</p>
             <div class="op-set-actions">
-              <button class="btn btn-sm" :disabled="busy" @click="openSettings"><SettingsOutline />修改设置</button>
-              <button class="btn btn-sm" :disabled="busy" @click="queryBalance()"><CloudOutline />查余额</button>
+              <AButton size="sm" :disabled="busy || querying" @click="openSettings"><SettingsOutline />修改设置</AButton>
+              <AButton size="sm" :loading="querying" :disabled="busy || querying" @click="queryBalance()"><CloudOutline />查余额</AButton>
             </div>
           </div>
 
@@ -192,6 +245,7 @@
             </div>
             <p class="op-card-note">来自 /api/optimize/domains，已排除 CloudFlare 账户的域名。</p>
           </div>
+          </template>
         </aside>
       </div>
     </div>
@@ -235,7 +289,7 @@
             <div><span>域名</span><b>{{ sel.domain || '—' }}</b></div>
             <div><span>主机记录</span><b><code>{{ sel.rr }}</code></b></div>
             <div><span>CDN 厂商</span><b>{{ PROVIDERS[sel.provider].label }}</b></div>
-            <div><span>线路模式</span><b>{{ MODE_META[sel.mode].label }}</b></div>
+            <div><span>解析线路模式</span><b>{{ MODE_META[sel.mode].label }}</b></div>
             <div><span>IP 类型</span><b>{{ ipKindText(sel.ipKind) }}</b></div>
             <div><span>每线数量</span><b>{{ sel.perLine }} 个</b></div>
             <div><span>TTL</span><b>{{ sel.ttl }} 秒</b></div>
@@ -268,17 +322,17 @@
       </div>
 
       <template #foot>
-        <button class="btn btn-sm btn-danger" :disabled="busy" @click="askDelete(sel)"><TrashOutline />删除</button>
+        <AButton size="sm" variant="danger" :disabled="busy || !!actBusy" @click="askDelete(sel)"><TrashOutline />删除</AButton>
         <span class="op-foot-gap" />
-        <button class="btn btn-sm" :disabled="busy" @click="openEdit(sel)"><CreateOutline />编辑</button>
-        <button class="btn btn-sm" :disabled="busy" @click="toggle(sel)">
+        <AButton size="sm" :disabled="busy || !!actBusy" @click="openEdit(sel)"><CreateOutline />编辑</AButton>
+        <AButton size="sm" :loading="actBusy === 'toggle'" :disabled="busy || !!actBusy" @click="toggle(sel)">
           <PlayOutline v-if="!sel.active" />
           <PauseOutline v-else />
           {{ sel.active ? '暂停' : '启用' }}
-        </button>
-        <button class="btn btn-sm btn-primary" :disabled="busy" @click="runTask(sel)">
-          <RefreshOutline />{{ busy ? '执行中…' : '立即执行' }}
-        </button>
+        </AButton>
+        <AButton size="sm" variant="primary" :loading="actBusy === 'run'" :disabled="busy || !!actBusy" @click="runTask(sel)">
+          <RefreshOutline />立即执行
+        </AButton>
       </template>
     </AuroraDrawer>
 
@@ -298,10 +352,8 @@
       </p>
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="busy" @click="deleting = null">取消</button>
-        <button class="btn btn-danger" :disabled="busy" @click="doDelete">
-          {{ busy ? '删除中…' : '删除任务' }}
-        </button>
+        <AButton :disabled="busy" @click="deleting = null">取消</AButton>
+        <AButton variant="danger" :loading="busy" :disabled="busy" @click="doDelete">删除任务</AButton>
       </template>
     </AppModal>
 
@@ -309,7 +361,7 @@
     <AppModal
       v-if="formOpen"
       :title="form.id ? '编辑优选任务' : '新建优选任务'"
-      subtitle="按全局间隔从数据源取 IP，写进这条记录的对应线路"
+      subtitle="按全局间隔从数据源取 IP，写进这条解析记录的对应解析线路"
       :icon="SpeedometerOutline"
       :busy="busy"
       @close="formOpen = false"
@@ -339,7 +391,7 @@
         </div>
 
         <div class="op-field">
-          <span>线路模式</span>
+          <span>解析线路模式</span>
           <div class="op-seg full">
             <button :class="{ on: form.mode === 'tri' }" @click="form.mode = 'tri'">三网分开</button>
             <button :class="{ on: form.mode === 'default' }" @click="form.mode = 'default'">默认线路承载</button>
@@ -379,10 +431,8 @@
 
       <template #foot>
         <span class="left" />
-        <button class="btn" :disabled="busy" @click="formOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="busy" @click="save">
-          {{ busy ? '保存中…' : form.id ? '保存' : '创建任务' }}
-        </button>
+        <AButton :disabled="busy" @click="formOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="busy" :disabled="busy" @click="save">{{ form.id ? '保存' : '创建任务' }}</AButton>
       </template>
     </AppModal>
 
@@ -394,7 +444,7 @@
       title="数据源设置"
       subtitle="修改后对本页所有任务生效"
       @update:show="(v: boolean) => !v && (setOpen = false)"
-    >
+      :busy="busy">
       <template #icon><CloudOutline /></template>
       <div class="op-form op-setform">
         <div class="op-field">
@@ -430,18 +480,13 @@
       </div>
 
       <template #foot>
-        <button class="btn btn-sm" :disabled="busy" @click="queryBalance(true)"><CloudOutline />查询余额</button>
+        <AButton size="sm" :loading="querying" :disabled="busy || querying" @click="queryBalance(true)"><CloudOutline />查询余额</AButton>
         <span class="op-foot-gap" />
-        <button class="btn btn-sm" :disabled="busy" @click="setOpen = false">取消</button>
-        <button class="btn btn-sm btn-primary" :disabled="busy" @click="saveSettings">
-          {{ busy ? '保存中…' : '保存设置' }}
-        </button>
+        <AButton size="sm" :disabled="busy || querying" @click="setOpen = false">取消</AButton>
+        <AButton variant="primary" size="sm" :loading="busy" :disabled="busy || querying" @click="saveSettings">保存设置</AButton>
       </template>
     </AuroraDrawer>
 
-    <transition name="op-toast">
-      <div v-if="toast" class="op-toast">{{ toast }}</div>
-    </transition>
   </section>
 </template>
 
@@ -469,6 +514,9 @@ import {
 import { api } from '../../api';
 import AppModal from '../components/AppModal.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import { toast as appToast } from '../toast';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { vRow } from '../a11y';
 import {
   API_LIST,
@@ -500,7 +548,13 @@ type Health = { days: string[]; beats: Record<string, Beat> } | null;
 
 const loading = ref(true);
 const loaded = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loaded.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !tasks.value.length && !firstLoading.value);
 const busy = ref(false);
+const actBusy = ref<'run' | 'toggle' | null>(null);
+const querying = ref(false);
 const tasks = ref<OptTask[]>([]);
 const settings = ref<OptSettings | null>(null);
 const health = ref<Health>(null);
@@ -513,8 +567,6 @@ const selId = ref<number | null>(null);
 const deleting = ref<OptTask | null>(null);
 const formOpen = ref(false);
 const setOpen = ref(false);
-const toast = ref('');
-let toastTimer: number | undefined;
 
 const FILTERS = [
   { key: 'all' as const, label: '全部' },
@@ -547,12 +599,6 @@ const sError = ref('');
 const BEAT_LABEL: Record<string, string> = {
   s: '成功', p: '部分成功', f: '失败', m: '今天还没执行', '-': '当时没在运行', '?': '没有记录',
 };
-
-function flash(msg: string) {
-  toast.value = msg;
-  if (toastTimer) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toast.value = ''), 2800);
-}
 
 const apiMeta = computed(() => API_META[settings.value?.api || '0'] || API_META['0']);
 const keyStateText = computed(() => {
@@ -647,11 +693,14 @@ function beatTone(ch: string): string {
   return 'beat-x';
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loaded.value) loadError.value = false;
   try {
     const [tr, sr, st, hr, dr] = await Promise.all([
-      api<any>('GET', '/optimize/tasks', { limit: 100, offset: 0 }, { cache: false }),
+      api<any>('GET', '/optimize/tasks', { limit: 100, offset: 0 }, { cache: false, force }),
       api<any>('GET', '/optimize/settings', undefined, { cache: false }).catch(() => null),
       api<any>('GET', '/optimize/status', undefined, { cache: false }).catch(() => null),
       api<any>('GET', '/tasks/health', undefined, { cache: false }).catch(() => null),
@@ -664,14 +713,23 @@ async function load() {
     health.value = hr?.code === 0 ? hr.data : null;
     domains.value = dr?.code === 0 ? (dr.data || []).map((d: any) => ({ id: Number(d.id), name: String(d.name) })) : [];
     loaded.value = true;
+    loadError.value = false;
     if (selId.value && !tasks.value.some((t) => t.id === selId.value)) selId.value = null;
   } catch (e: any) {
-    flash(e?.message || '拉取优选任务失败');
+    if (!loaded.value) {
+      loadError.value = true;
+      tasks.value = [];
+      settings.value = null;
+      health.value = null;
+    } else {
+      appToast.error('刷新失败，当前显示的是上一次的优选任务');
+    }
+    void e;
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
-
 function briefGo() {
   const b = brief.value;
   if (!b) return;
@@ -686,31 +744,38 @@ function briefGo() {
 
 /* ---------- 动作 ---------- */
 async function runTask(t: OptTask) {
-  busy.value = true;
+  if (actBusy.value || busy.value) return;
+  actBusy.value = 'run';
   try {
     const res: any = await api('POST', `/optimize/tasks/${t.id}/run`, {});
-    flash(res?.msg || (res?.code === 0 ? '已执行' : '执行失败'));
-    await load();
+    if (res?.code !== 0) {
+      appToast.error(res?.msg || '执行失败');
+      return;
+    }
+    appToast.ok(res?.msg || '已执行');
+    await load(true);
   } catch (e: any) {
-    flash(e?.message || '执行失败');
+    appToast.error(e?.message || '执行失败');
   } finally {
-    busy.value = false;
+    actBusy.value = null;
   }
 }
 
 async function toggle(t: OptTask) {
-  busy.value = true;
+  if (actBusy.value || busy.value) return;
+  actBusy.value = 'toggle';
   try {
     const res: any = await api('POST', `/optimize/tasks/${t.id}/active`, { active: t.active ? 0 : 1 });
-    if (res?.code !== 0) flash(res?.msg || '操作失败');
-    else {
-      flash(t.active ? '已暂停，不参与自动更新' : '已启用');
-      await load();
+    if (res?.code !== 0) {
+      appToast.error(res?.msg || '操作失败');
+      return;
     }
+    appToast.ok(t.active ? '已暂停，不参与自动更新' : '已启用');
+    await load(true);
   } catch (e: any) {
-    flash(e?.message || '操作失败');
+    appToast.error(e?.message || '操作失败');
   } finally {
-    busy.value = false;
+    actBusy.value = null;
   }
 }
 
@@ -718,17 +783,20 @@ function askDelete(t: OptTask) {
   deleting.value = t;
 }
 async function doDelete() {
-  if (!deleting.value) return;
+  if (!deleting.value || busy.value) return;
   busy.value = true;
   try {
     const res: any = await api('DELETE', `/optimize/tasks/${deleting.value.id}`);
-    if (res?.code !== 0) return flash(res?.msg || '删除失败');
+    if (res?.code !== 0) {
+      appToast.error(res?.msg || '删除失败');
+      return;
+    }
     deleting.value = null;
     selId.value = null;
-    flash('已删除任务');
-    await load();
+    appToast.ok('已删除任务');
+    await load(true);
   } catch (e: any) {
-    flash(e?.message || '删除失败');
+    appToast.error(e?.message || '删除失败');
   } finally {
     busy.value = false;
   }
@@ -788,12 +856,15 @@ async function save() {
     const res: any = f.id
       ? await api('PUT', `/optimize/tasks/${f.id}`, body)
       : await api('POST', '/optimize/tasks', body);
-    if (res?.code !== 0) return flash(res?.msg || '保存失败');
+    if (res?.code !== 0) {
+      appToast.error(res?.msg || '保存失败');
+      return;
+    }
     formOpen.value = false;
-    flash(res.msg || '已保存');
-    await load();
+    appToast.ok(res.msg || '已保存');
+    await load(true);
   } catch (e: any) {
-    flash(e?.message || '保存失败');
+    appToast.error(e?.message || '保存失败');
   } finally {
     busy.value = false;
   }
@@ -815,6 +886,7 @@ function openSettings() {
 }
 
 async function queryBalance(fromDrawer = false) {
+  if (querying.value || busy.value) return;
   const apiKey = fromDrawer ? sForm.value.api : settings.value?.api || '0';
   const meta = API_META[apiKey] || API_META['0'];
   // 免费接口没有积分可查；后端 queryapi 要求先有密钥才走到 getLicense，所以这里直接给结论，不硬触发 400
@@ -823,11 +895,11 @@ async function queryBalance(fromDrawer = false) {
     if (fromDrawer) sBalance.value = msg;
     else {
       balanceMsg.value = msg;
-      flash(msg);
+      appToast.info(msg);
     }
     return;
   }
-  busy.value = true;
+  querying.value = true;
   try {
     const apiVal = Number(apiKey);
     const keyVal = fromDrawer ? sForm.value.key : settings.value?.key || '';
@@ -836,18 +908,20 @@ async function queryBalance(fromDrawer = false) {
     if (fromDrawer) sBalance.value = msg;
     else {
       balanceMsg.value = msg;
-      flash(msg);
+      if (res?.code === 0) appToast.ok(msg);
+      else appToast.warn(msg);
     }
   } catch (e: any) {
     const msg = e?.message || '查询失败';
     if (fromDrawer) sBalance.value = msg;
-    else flash(msg);
+    else appToast.error(msg);
   } finally {
-    busy.value = false;
+    querying.value = false;
   }
 }
 
 async function saveSettings() {
+  if (busy.value || querying.value) return;
   sTouched.value = true;
   sError.value = sErrorComputed.value;
   if (sError.value) return;
@@ -862,15 +936,15 @@ async function saveSettings() {
     const res: any = await api('POST', '/optimize/settings', body);
     if (res?.code !== 0) {
       sError.value = res?.msg || '保存失败';
-      flash(sError.value);
+      appToast.error(sError.value);
       return;
     }
     setOpen.value = false;
-    flash('数据源设置已保存');
-    await load();
+    appToast.ok('数据源设置已保存');
+    await load(true);
   } catch (e: any) {
     sError.value = e?.message || '保存失败';
-    flash(sError.value);
+    appToast.error(sError.value);
   } finally {
     busy.value = false;
   }
@@ -1990,29 +2064,6 @@ onMounted(load);
   margin-top: 1px;
 }
 
-.op-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 8px 14px;
-  border-radius: 9px;
-  border: 1px solid var(--line-3);
-  background: var(--surface-3);
-  font-size: 11.5px;
-  color: var(--text);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
-}
-.op-toast-enter-active,
-.op-toast-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
-}
-.op-toast-enter-from,
-.op-toast-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 6px);
-}
 
 /* ---------------- 响应式 ---------------- */
 @media (max-width: 1280px) {
@@ -2357,4 +2408,129 @@ onMounted(load);
   .op-beats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
+
+/* ---------------- 阶段 9：优选 IP 镜像骨架与错误态 ---------------- */
+.op-brief--mirror {
+  align-items: center;
+}
+.op-m-bico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: 0 0 auto;
+}
+.op-brief-t .op-m-btitle {
+  display: block;
+  width: 190px;
+  max-width: 70%;
+  height: 12px;
+}
+.op-m-bsub {
+  display: block;
+  width: 260px;
+  max-width: 90%;
+  height: 9px;
+  margin-top: 7px;
+}
+.op-m-bbtn {
+  width: 82px;
+  height: 26px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+.op-m-kpi {
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  vertical-align: middle;
+}
+.op-m-kpid {
+  display: inline-block;
+  width: 132px;
+  height: 10px;
+  vertical-align: middle;
+}
+.op-item--mirror {
+  cursor: default;
+  pointer-events: none;
+}
+.op-item--mirror .sk-b {
+  display: inline-block;
+  vertical-align: middle;
+}
+.op-m-name {
+  width: 170px;
+  max-width: 60%;
+  height: 13px;
+}
+.op-m-chip {
+  width: 52px;
+  height: 18px;
+  border-radius: 99px;
+  margin-right: 5px;
+}
+.op-m-sub {
+  width: 150px;
+  max-width: 70%;
+  height: 9px;
+}
+.op-item--mirror .op-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.op-m-k {
+  width: 44px;
+  height: 9px;
+  flex: 0 0 auto;
+}
+.op-m-v {
+  width: 170px;
+  max-width: 70%;
+  height: 10px;
+}
+.op-item--mirror .op-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+.op-m-state {
+  width: 56px;
+  height: 18px;
+  border-radius: 99px;
+}
+.op-m-stat {
+  width: 82px;
+  height: 9px;
+}
+.op-m-stat.short {
+  width: 54px;
+}
+.op-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
+}
+
+/* 阶段 9：优选 IP 侧栏骨架 */
+.op-card--mirror {
+  pointer-events: none;
+}
+.op-card--mirror .sk-b {
+  display: block;
+}
+.op-m-sideh {
+  width: 96px;
+  height: 11px;
+  margin-bottom: 14px;
+}
+.op-m-siderow {
+  width: 100%;
+  height: 28px;
+  margin-top: 8px;
+  border-radius: 7px;
+}
 </style>

@@ -68,9 +68,9 @@
 
     <template #foot>
       <span class="left">{{ info ? '文件在浏览器本地生成，不会留存' : '需要验证登录密码' }}</span>
-      <button class="btn" @click="close">关闭</button>
-      <button v-if="!info" class="btn btn-primary" :disabled="busy || !pwd" @click="verify">{{ busy ? '验证中…' : '验证并查看' }}</button>
-      <button v-else class="btn btn-primary" @click="downloadCert">下载证书链</button>
+      <AButton @click="close">关闭</AButton>
+      <AButton v-if="!info" variant="primary" :loading="busy" :disabled="!pwd" @click="verify">验证并查看</AButton>
+      <AButton v-else variant="primary" @click="downloadCert">下载证书链</AButton>
     </template>
   </AppModal>
 </template>
@@ -87,6 +87,7 @@ import {
   LockClosedOutline,
 } from '@vicons/ionicons5';
 import AppModal from './AppModal.vue';
+import AButton from './AButton.vue';
 import { api } from '../../api';
 
 const props = defineProps<{ order: any }>();

@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Observability / Availability</div>
@@ -14,39 +15,59 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load()">
-          <RefreshOutline />{{ loading ? '刷新中' : '刷新' }}
-        </button>
-        <button class="btn btn-primary" :disabled="probingAll || !tasks.length" @click="probeAll">
-          <SyncOutline :class="{ spin: probingAll }" />{{ probingAll ? `拨测中 ${probeDone}/${activeCount}` : '全部拨测' }}
-        </button>
+        <AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新</AButton>
+        <span v-if="probingAll" class="av-progress" role="status">拨测中 {{ probeDone }}/{{ activeCount }}</span>
+        <AButton variant="primary" :loading="probingAll" :disabled="probingAll || firstLoading || !tasks.length" @click="probeAll">
+          <SyncOutline />全部拨测
+        </AButton>
       </div>
     </div>
 
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><PulseOutline />整体可用率</div>
-        <div class="v tnum">{{ data?.kpi.hasData ? fmtUptime(data.kpi.uptime) : '—' }}</div>
-        <div class="d">
-          <template v-if="data?.kpi.hasData">近 24h · 有应答时答对 {{ fmtUptime(data.kpi.agreeRate) }}</template>
-          <template v-else>{{ data ? '24 小时内没有拨测结果' : '—' }}</template>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b av-m-kpi" />
+          <template v-else>{{ data?.kpi.hasData ? fmtUptime(data.kpi.uptime) : '—' }}</template>
         </div>
-        <div class="av-upbar"><i :style="{ width: (data?.kpi.uptime || 0) + '%' }" /></div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b av-m-kpid" />
+          <template v-else-if="data?.kpi.hasData">近 24h · 有应答时答对 {{ fmtUptime(data.kpi.agreeRate) }}</template>
+          <template v-else>{{ data ? '24 小时内没有拨测结果' : '拨测数据加载失败' }}</template>
+        </div>
+        <div v-if="firstLoading" class="av-upbar"><span class="sk-b av-m-upbar" /></div>
+        <div v-else class="av-upbar"><i :style="{ width: (data?.kpi.uptime || 0) + '%' }" /></div>
       </div>
-      <div class="kpi" :class="{ 'kpi-danger': (data?.kpi.abnormalLines || 0) > 0 }">
+      <div class="kpi" :class="{ 'kpi-danger': !firstLoading && (data?.kpi.abnormalLines || 0) > 0 }">
         <div class="l"><AlertCircleOutline />异常线路</div>
-        <div class="v tnum">{{ data ? data.kpi.abnormalLines : '—' }}<small>/{{ data ? data.kpi.activeTasks * 3 : 0 }}</small></div>
-        <div class="d">{{ data ? `${data.kpi.abnormalTasks} 个任务当前异常` : '—' }}</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b av-m-kpi" />
+          <template v-else>{{ data ? data.kpi.abnormalLines : '—' }}<small>/{{ data ? data.kpi.activeTasks * 3 : 0 }}</small></template>
+        </div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b av-m-kpid" />
+          <template v-else>{{ data ? `${data.kpi.abnormalTasks} 个任务当前异常` : '—' }}</template>
+        </div>
       </div>
       <div class="kpi">
         <div class="l"><SpeedometerOutline />平均解析耗时</div>
-        <div class="v tnum">{{ data?.kpi.avgMs != null ? data.kpi.avgMs : '—' }}<small v-if="data?.kpi.avgMs != null">ms</small></div>
-        <div class="d">只统计有响应的线路</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b av-m-kpi" />
+          <template v-else>{{ data?.kpi.avgMs != null ? data.kpi.avgMs : '—' }}<small v-if="data?.kpi.avgMs != null">ms</small></template>
+        </div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b av-m-kpid" /><template v-else>只统计有响应的线路</template>
+        </div>
       </div>
       <div class="kpi">
         <div class="l"><TimeOutline />24h 拨测</div>
-        <div class="v tnum">{{ data ? data.kpi.probes24h : '—' }}<small>轮</small></div>
-        <div class="d">最近一次 {{ data ? relativeTime(data.kpi.lastRun) : '—' }}</div>
+        <div class="v tnum">
+          <span v-if="firstLoading" class="sk-b av-m-kpi" />
+          <template v-else>{{ data ? data.kpi.probes24h : '—' }}<small v-if="data">轮</small></template>
+        </div>
+        <div class="d">
+          <span v-if="firstLoading" class="sk-b av-m-kpid" /><template v-else>最近一次 {{ data ? relativeTime(data.kpi.lastRun) : '—' }}</template>
+        </div>
       </div>
     </div>
 
@@ -70,15 +91,40 @@
       </div>
     </div>
 
-    <div v-if="loading && !tasks.length" class="av-skeleton">
-      <div v-for="n in 5" :key="n" class="sk" />
+    <!-- 首屏镜像骨架：与线路矩阵同表头结构（任务 / 期望值 / 3 条线路 / 最近 24 轮 / 可用率）× 5 行 -->
+    <div v-if="firstLoading" class="card mx-card av-mxcard" :style="{ '--lines': 3 }" aria-busy="true" aria-label="正在加载可用性拨测矩阵">
+      <div class="mx-head">
+        <span class="c-task"><span class="sk-b av-m-th" /></span>
+        <span class="c-expect"><span class="sk-b av-m-th short" /></span>
+        <span v-for="l in 3" :key="l" class="c-line"><span class="sk-b av-m-th short" /></span>
+        <span class="c-hist"><span class="sk-b av-m-th short" /></span>
+        <span class="c-up"><span class="sk-b av-m-th short" /></span>
+      </div>
+      <div v-for="i in 5" :key="i" class="mx-row mx-row--mirror">
+        <span class="c-task">
+          <span class="sk-b av-m-dot" />
+          <span class="sk-b av-m-name" />
+          <span class="sk-b av-m-fq" />
+        </span>
+        <span class="c-expect"><span class="sk-b av-m-exval" /></span>
+        <span v-for="l in 3" :key="l" class="c-line"><span class="sk-b av-m-lv" /><span class="sk-b av-m-lvsub" /></span>
+        <span class="c-hist"><span v-for="h in 24" :key="h" class="sk-b av-m-histdot" /></span>
+        <span class="c-up"><span class="sk-b av-m-upv" /></span>
+      </div>
+    </div>
+
+    <div v-else-if="loadFailed" class="empty-state av-loaderr">
+      <WarningOutline />
+      <div>可用性拨测数据加载失败</div>
+      <span>没有取到拨测矩阵与整体可用率；已有记录不受影响，请检查网络或服务后重试。</span>
+      <AButton size="sm" variant="primary" style="margin-top: 10px" :loading="loading" @click="load(true)"><RefreshOutline />重新加载</AButton>
     </div>
 
     <div v-else-if="!shown.length" class="empty-state">
       <PulseOutline />
-      <div>{{ tasks.length ? '没有符合条件的任务' : '还没有拨测任务' }}</div>
+      <div>{{ tasks.length ? '当前筛选下没有拨测任务' : '还没有拨测任务' }}</div>
       <span>{{ tasks.length ? '换个筛选条件试试' : '在任务中心新建一个 DNS 检测任务，再回来点「全部拨测」' }}</span>
-      <button v-if="tasks.length" class="btn btn-sm" style="margin-top: 12px" @click="resetFilter">查看全部</button>
+      <AButton v-if="tasks.length" size="sm" style="margin-top: 12px" @click="resetFilter">查看全部</AButton>
     </div>
 
     <!-- 桌面：线路矩阵 -->
@@ -189,7 +235,7 @@
       size="lg"
 
       @close="sel = null"
-    >
+      :busy="probing">
       <div class="pv-top">
         <span class="pv-state" :class="statusMeta(sel.status).tone">
           <i />{{ statusMeta(sel.status).label }}
@@ -248,11 +294,11 @@
       <div class="pv-axis"><span>24 小时前</span><span>12 小时前</span><span>现在</span></div>
 
       <template #foot>
-        <button class="btn" @click="sel = null">关闭</button>
-        <button class="btn" @click="goDomain(sel)"><ArrowForwardOutline />解析工作台</button>
-        <button class="btn btn-primary" :disabled="probing" @click="probe(sel)">
-          <SyncOutline :class="{ spin: probing }" />{{ probing ? '拨测中…' : '立即拨测' }}
-        </button>
+        <AButton :disabled="probing" @click="sel = null">关闭</AButton>
+        <AButton :disabled="probing" @click="goDomain(sel)"><ArrowForwardOutline />解析工作台</AButton>
+        <AButton variant="primary" :loading="probing" :disabled="probing" @click="probe(sel)">
+          <SyncOutline />立即拨测
+        </AButton>
       </template>
     </AppModal>
   </section>
@@ -274,7 +320,9 @@ import {
 } from '@vicons/ionicons5';
 import { api } from '../../api';
 import { toast } from '../toast';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
 import {
   statusMeta,
   fmtUptime,
@@ -293,6 +341,11 @@ const MODES = [
 ] as const;
 
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !tasks.value.length && !firstLoading.value);
 const probing = ref(false);
 const probingAll = ref(false);
 const probeDone = ref(0);
@@ -372,28 +425,44 @@ function resetFilter() {
   kw.value = '';
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<ProbeOverview>('GET', '/dns-check/probe', undefined, { cache: false });
-    const payload = (res as any)?.data ?? res;
-    if (payload?.tasks) {
-      tasks.value = payload.tasks;
-      lines.value = payload.lines || [];
-      kpi.value = payload.kpi;
-      meta.value = payload.meta;
-      if (sel.value) {
-        const fresh = tasks.value.find((t) => t.id === sel.value!.id);
-        if (fresh) sel.value = fresh;
-      }
+    const res = await api<ProbeOverview>('GET', '/dns-check/probe', undefined, { cache: false, force });
+    if (res && typeof res === 'object' && 'code' in (res as any) && Number((res as any).code) !== 0) {
+      throw new Error((res as any).msg || '可用性拨测数据加载失败');
     }
-  } catch {
-    /* 保留上一份 */
+    const payload = (res as any)?.data ?? res;
+    if (!payload || !Array.isArray(payload.tasks)) throw new Error('可用性拨测数据格式异常');
+    tasks.value = payload.tasks;
+    lines.value = payload.lines || [];
+    kpi.value = payload.kpi;
+    meta.value = payload.meta || null;
+    loadedOnce.value = true;
+    loadError.value = false;
+    if (sel.value) {
+      const fresh = tasks.value.find((t) => t.id === sel.value!.id);
+      sel.value = fresh || null;
+    }
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+      tasks.value = [];
+      lines.value = [];
+      kpi.value = null;
+      meta.value = null;
+    } else {
+      toast.error('刷新失败，当前显示的是上一次的可用性数据');
+    }
+    void e;
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
-
 async function probe(t: ProbeTask) {
   if (probing.value) return;
   probing.value = true;
@@ -419,7 +488,10 @@ async function probe(t: ProbeTask) {
         kpi.value.abnormalTasks = nextTasks.filter((x) => x.status !== 'ok').length;
         kpi.value.lastRun = fresh.lastRun;
       }
+      toast.ok(`已拨测「${t.name}」，结果已更新`);
     }
+  } catch (e: any) {
+    toast.error(e?.message || '拨测失败');
   } finally {
     probing.value = false;
   }
@@ -435,20 +507,25 @@ async function probeAll() {
   let firstMsg = '';
   try {
     for (const t of list) {
-      const res = await api<any>('POST', `/dns-check/tasks/${t.id}/probe`, {}, { cache: false });
-      if (res?.code === 0) {
-        const fresh = (res as any)?.data ?? res;
-        if (fresh?.id) {
-          const i = tasks.value.findIndex((x) => x.id === fresh.id);
-          if (i >= 0) tasks.value[i] = fresh;
+      try {
+        const res = await api<any>('POST', `/dns-check/tasks/${t.id}/probe`, {}, { cache: false });
+        if (res?.code === 0) {
+          const fresh = (res as any)?.data ?? res;
+          if (fresh?.id) {
+            const i = tasks.value.findIndex((x) => x.id === fresh.id);
+            if (i >= 0) tasks.value[i] = fresh;
+          }
+        } else {
+          failed++;
+          if (!firstMsg) firstMsg = String(res?.msg || '');
         }
-      } else {
+      } catch (e: any) {
         failed++;
-        if (!firstMsg) firstMsg = String(res?.msg || '');
+        if (!firstMsg) firstMsg = String(e?.message || '网络异常');
       }
       probeDone.value++;
     }
-    await load();
+    await load(true);
     /* 部分失败必须报：全部成功时说一句，失败时说清几个、为什么。
        混在一起说「完成」会让「拨不到记录」的任务一直看起来没被处理。 */
     if (failed) {
@@ -1366,5 +1443,96 @@ onMounted(load);
   .lh-row {
     grid-template-columns: 1fr 1fr;
   }
+}
+
+/* ---------------- 阶段 9：可用性矩阵镜像骨架与错误态 ---------------- */
+.av-progress {
+  font-size: 11px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.av-m-kpi {
+  display: inline-block;
+  width: 46px;
+  height: 26px;
+  vertical-align: middle;
+}
+.av-m-kpid {
+  display: inline-block;
+  width: 132px;
+  height: 10px;
+  vertical-align: middle;
+}
+.av-m-upbar {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+}
+.mx-head .sk-b,
+.mx-row .sk-b {
+  display: inline-block;
+  vertical-align: middle;
+}
+.av-m-th {
+  width: 64px;
+  height: 10px;
+}
+.av-m-th.short {
+  width: 42px;
+}
+.mx-row--mirror {
+  cursor: default;
+  pointer-events: none;
+}
+.av-m-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.av-m-name {
+  width: 96px;
+  max-width: 44%;
+  height: 11px;
+}
+.av-m-fq {
+  width: 120px;
+  max-width: 46%;
+  height: 9px;
+}
+.av-m-exval {
+  width: 84px;
+  height: 11px;
+}
+.av-m-lv {
+  display: block;
+  width: 46px;
+  height: 12px;
+  margin: 0 auto 5px;
+}
+.av-m-lvsub {
+  display: block;
+  width: 38px;
+  height: 8px;
+  margin: 0 auto;
+}
+.av-m-histdot {
+  width: 5px;
+  height: 14px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+.av-m-upv {
+  width: 40px;
+  height: 12px;
+}
+.av-loaderr svg {
+  width: 30px;
+  height: 30px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.6;
 }
 </style>

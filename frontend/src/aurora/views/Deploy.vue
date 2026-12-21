@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="deploy">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Assets / Deploy Tasks</div>
@@ -10,15 +11,24 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" @click="router.push('/v2/deploy-accounts')"><KeyOutline />部署账户</button>
-        <button class="btn" :disabled="loading" @click="load">
-          <RefreshOutline />{{ loading ? '同步中' : '同步状态' }}
-        </button>
-        <button class="btn btn-primary" @click="openEdit(null)"><AddOutline />新建任务</button>
+        <AButton @click="router.push('/v2/deploy-accounts')"><KeyOutline />部署账户</AButton>
+        <AButton :loading="loading" :disabled="loading" @click="load(true)">
+          <RefreshOutline />{{ loading && loadedOnce ? '同步中…' : '同步状态' }}
+        </AButton>
+        <AButton variant="primary" :disabled="firstLoading || loadFailed" @click="openEdit(null)">
+          <AddOutline />新建任务
+        </AButton>
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载部署任务统计">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b dp-m-kl" /></div>
+        <div class="v tnum"><span class="sk-b dp-m-kv" /></div>
+        <div class="d"><span class="sk-b dp-m-kd" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi accent">
         <div class="l"><CloudUploadOutline />部署任务</div>
         <div class="v tnum">{{ total }}<small> 个</small></div>
@@ -41,6 +51,68 @@
       </div>
     </div>
 
+    <template v-if="firstLoading">
+      <div class="dp-grid" aria-busy="true" aria-label="正在加载部署任务">
+        <div class="dp-main">
+          <div class="card dp-card">
+            <div class="card-head">
+              <h3>任务</h3>
+              <span class="sub">正在读取部署任务、账户与证书订单</span>
+              <div class="right"><span class="sk-b dp-m-sum" /></div>
+            </div>
+            <div class="dp-head">
+              <span>任务 / 证书</span><span>部署账户</span><span>上次部署</span><span>状态</span><span />
+            </div>
+            <div class="dp-list">
+              <div v-for="n in 5" :key="n" class="dp-row dp-row--mirror">
+                <div class="dp-task">
+                  <div class="dp-tname"><span class="sk-b dp-m-tname" /></div>
+                  <span class="sk-b dp-m-tdom" />
+                  <div class="dp-certline">
+                    <span class="sk-b dp-m-tcert" /><span class="sk-b dp-m-tcert sm" />
+                  </div>
+                </div>
+                <div class="dp-target"><span class="sk-b dp-m-ttarget" /></div>
+                <div class="dp-last"><span class="sk-b dp-m-tlast" /></div>
+                <div class="dp-state"><span class="sk-b dp-m-tstate" /></div>
+                <div class="dp-ops">
+                  <span class="sk-b dp-m-top" /><span class="sk-b dp-m-top sm" />
+                  <span class="sk-b dp-m-top sm" /><span class="sk-b dp-m-top xs" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <aside class="dp-side">
+          <div class="card dp-sidecard">
+            <div class="card-head"><h3>失败任务</h3><span class="sub">正在读取失败任务</span></div>
+            <div class="dp-fails">
+              <div v-for="n in 2" :key="n" class="dp-fail dp-fail--mirror">
+                <span class="sk-b dp-m-fname" />
+                <span class="sk-b dp-m-fmsg" />
+              </div>
+            </div>
+          </div>
+          <div class="card dp-sidecard">
+            <div class="card-head"><h3>怎么工作的</h3></div>
+            <span class="sk-b dp-m-fact" />
+            <span class="sk-b dp-m-fact" />
+            <span class="sk-b dp-m-fact short" />
+          </div>
+        </aside>
+      </div>
+    </template>
+
+    <div v-else-if="loadFailed" class="card empty-state dp-loaderr">
+      <CloudUploadOutline />
+      <b>部署任务加载失败</b>
+      <span>没有取到部署任务、部署账户或证书订单；此时不显示空的任务列表，请检查服务后重试。</span>
+      <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load(true)">
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+
+    <template v-else>
     <div class="dp-grid">
       <div class="dp-main">
         <div class="card dp-card">
@@ -96,18 +168,21 @@
               </div>
 
               <div class="dp-ops" @click.stop>
-                <button
-                  class="btn btn-sm"
+                <AButton
+                  size="sm"
+                  :loading="busyId === t.id"
                   :disabled="!Number(t.active) || busyId === t.id"
                   :title="!Number(t.active) ? '先启用任务' : '立即执行一次部署'"
                   @click="runTask(t)"
                 >
                   <PlayOutline />{{ busyId === t.id ? '部署中' : '部署' }}
-                </button>
+                </AButton>
                 <button
                   class="icon-btn"
+                  :class="{ 'is-busy': togglingId === t.id }"
                   :title="Number(t.active) ? '暂停任务' : '启用任务'"
                   :disabled="togglingId === t.id"
+                  :aria-busy="togglingId === t.id ? 'true' : undefined"
                   @click="toggleActive(t)"
                 >
                   <PauseOutline v-if="Number(t.active)" /><PlayOutline v-else />
@@ -122,7 +197,9 @@
                 <div v-if="t.error" class="dp-err">
                   <AlertCircleOutline />
                   <span>{{ t.error }}</span>
-                  <button class="btn btn-sm" :disabled="!Number(t.active) || busyId === t.id" @click="runTask(t)">重试</button>
+                  <AButton size="sm" :loading="busyId === t.id" :disabled="!Number(t.active) || busyId === t.id" @click="runTask(t)">
+                    重试
+                  </AButton>
                 </div>
 
                 <div class="dp-detail-grid">
@@ -134,7 +211,13 @@
 
                 <div class="dp-loghead">
                   <span>最近日志</span>
-                  <button class="dp-link" :disabled="logLoading === t.id" @click="refreshLog(t.id)">
+                  <button
+                    class="dp-link"
+                    :class="{ 'is-busy': logLoading === t.id }"
+                    :disabled="logLoading === t.id"
+                    :aria-busy="logLoading === t.id ? 'true' : undefined"
+                    @click="refreshLog(t.id)"
+                  >
                     {{ logLoading === t.id ? '读取中…' : '刷新日志' }}
                   </button>
                 </div>
@@ -143,14 +226,22 @@
                 <div class="dp-detail-foot">
                   <span>{{ STATE_META[stateOf(t)].hint }}</span>
                   <div class="dp-foot-ops">
-                    <button class="dp-link" @click="resetTask(t)">重置状态</button>
-                    <button class="dp-link danger" @click="pendingDelete = t">删除任务</button>
+                    <button
+                      class="dp-link"
+                      :class="{ 'is-busy': resettingId === t.id }"
+                      :disabled="resettingId === t.id"
+                      :aria-busy="resettingId === t.id ? 'true' : undefined"
+                      @click="resetTask(t)"
+                    >
+                      {{ resettingId === t.id ? '重置中…' : '重置状态' }}
+                    </button>
+                    <button class="dp-link danger" :disabled="deleting" @click="pendingDelete = t">删除任务</button>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div v-if="!loading && !tasks.length" class="dp-empty">
+            <div v-if="!tasks.length" class="dp-empty">
               还没有部署任务。点右上角「新建任务」，把一张已签发的证书推送到面板或对象存储。
             </div>
           </div>
@@ -182,6 +273,7 @@
         </div>
       </aside>
     </div>
+    </template>
 
     <!-- 新建 / 编辑 -->
     <AuroraDrawer
@@ -193,7 +285,7 @@
       :subtitle="editing.id ? '' : '选证书 → 选部署账户 → 填该厂商参数'"
       :tone="editing.id ? 'ok' : 'neutral'"
       @update:show="(v: boolean) => !v && closeEdit()"
-    >
+      :busy="saving">
       <template #icon><CloudUploadOutline /></template>
 
       <div class="dp-body">
@@ -277,10 +369,10 @@
       </div>
 
       <template #foot>
-        <button class="btn" @click="closeEdit">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="saveTask">
-          {{ saving ? '保存中…' : editing.id ? '保存' : '创建任务' }}
-        </button>
+        <AButton :disabled="saving" @click="closeEdit">取消</AButton>
+        <AButton variant="primary" :loading="saving" @click="saveTask">
+          {{ editing.id ? '保存' : '创建任务' }}
+        </AButton>
       </template>
     </AuroraDrawer>
 
@@ -297,14 +389,11 @@
       @confirm="doDelete"
     />
 
-    <transition name="dp-fade">
-      <div v-if="toastText" class="dp-toast">{{ toastText }}</div>
-    </transition>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   AddOutline,
@@ -322,7 +411,10 @@ import {
 } from '@vicons/ionicons5';
 import { api } from '../../api';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import AButton from '../components/AButton.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   STATE_META,
   ago,
@@ -344,12 +436,18 @@ const stats = ref<DeployStats | null>(null);
 const providers = ref<Record<string, DeployProvider>>({});
 const accounts = ref<{ id: number; type: string; name: string; typename?: string }[]>([]);
 const orders = ref<any[]>([]);
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const expanded = ref<number[]>([]);
 const logs = ref<Record<number, string>>({});
 const logLoading = ref<number | null>(null);
 const busyId = ref<number | null>(null);
 const togglingId = ref<number | null>(null);
+const resettingId = ref<number | null>(null);
 
 const editing = ref<DeployTask | null>(null);
 const saving = ref(false);
@@ -365,8 +463,10 @@ const form = reactive({
   config: {} as Record<string, any>,
 });
 
-const toastText = ref('');
-let toastTimer = 0;
+/** 成功类提示统一走全局 toast；失败与告警直接调用 appToast.error/warn */
+function toast(text: string) {
+  appToast.ok(text);
+}
 
 const issuedOrders = computed(() => orders.value.filter((o) => Number(o.status) === 3));
 
@@ -386,12 +486,6 @@ const providerName = computed(() => currentProvider.value?.name || '部署目标
 const providerImpl = computed(() => (currentProvider.value as any)?.implemented);
 const providerFields = computed<Record<string, DeployProviderField>>(() => fieldsOf(currentProvider.value));
 
-function toast(t: string) {
-  toastText.value = t;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2800);
-}
-
 function expand(id: number) {
   const opening = !expanded.value.includes(id);
   expanded.value = opening ? [...expanded.value, id] : expanded.value.filter((x) => x !== id);
@@ -410,40 +504,58 @@ function logText(t: DeployTask): string {
 }
 
 async function refreshLog(id: number) {
+  if (logLoading.value === id) return;
   logLoading.value = id;
   try {
     const res: any = await api('GET', `/deploy/tasks/${id}/logs`, {}, { cache: false });
-    if (res?.code === 0) logs.value = { ...logs.value, [id]: String(res.data || '') };
-  } catch {
-    /* 日志读取失败不影响任务状态展示 */
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '读取失败');
+    logs.value = { ...logs.value, [id]: String(res.data || '') };
+  } catch (e: any) {
+    appToast.error(`读取任务 #${id} 最近日志失败：${e?.message || '请稍后重试'}`);
   } finally {
     if (logLoading.value === id) logLoading.value = null;
   }
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
     const [taskRes, provRes, accRes, orderRes] = await Promise.all([
-      api<any>('GET', '/deploy/tasks', { offset: 0, limit: 200 }, { cache: false }),
-      api<any>('GET', '/deploy/providers', {}, { cache: 60_000 }),
-      api<any>('GET', '/cert/accounts', { deploy: 1, limit: 200 }, { cache: false }),
-      api<any>('GET', '/cert/orders', { status: 3, limit: 200 }, { cache: false }),
+      api<any>('GET', '/deploy/tasks', { offset: 0, limit: 200 }, { cache: false, force }),
+      // 部署厂商表 60 秒缓存；点「同步状态」时必须绕过缓存，否则改了后端定义也看不到
+      api<any>('GET', '/deploy/providers', {}, { cache: force ? false : 60_000, force }),
+      api<any>('GET', '/cert/accounts', { deploy: 1, limit: 200 }, { cache: false, force }),
+      api<any>('GET', '/cert/orders', { status: 3, limit: 200 }, { cache: false, force }),
     ]);
-    if (taskRes?.code === 0) {
-      tasks.value = Array.isArray(taskRes.data) ? taskRes.data : [];
-      total.value = Number(taskRes.total ?? tasks.value.length);
-      stats.value = taskRes.stats || null;
-    } else if (taskRes?.msg) {
-      toast(taskRes.msg);
+    // 任一接口失败都当作整次加载失败：不允许悄悄把账户/证书列表当空
+    for (const [label, r] of [
+      ['部署任务', taskRes],
+      ['部署厂商', provRes],
+      ['部署账户', accRes],
+      ['证书订单', orderRes],
+    ] as const) {
+      if (r?.code !== 0 && r?.code !== undefined) throw new Error(r?.msg || `${label}读取失败`);
     }
-    if (provRes?.code === 0) providers.value = provRes.data || {};
-    if (accRes?.code === 0) accounts.value = Array.isArray(accRes.data) ? accRes.data : [];
-    if (orderRes?.code === 0) orders.value = Array.isArray(orderRes.data) ? orderRes.data : [];
+    tasks.value = Array.isArray(taskRes.data) ? taskRes.data : [];
+    total.value = Number(taskRes.total ?? tasks.value.length);
+    stats.value = taskRes.stats || null;
+    providers.value = provRes.data || {};
+    accounts.value = Array.isArray(accRes.data) ? accRes.data : [];
+    orders.value = Array.isArray(orderRes.data) ? orderRes.data : [];
+    loadedOnce.value = true;
+    loadError.value = false;
   } catch (e: any) {
-    toast(e?.message || '加载失败');
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新部署任务失败：${e?.message || '当前显示的是上一次的结果'}`);
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -452,10 +564,10 @@ async function runTask(t: DeployTask) {
   busyId.value = t.id;
   try {
     const res: any = await api('POST', `/deploy/tasks/${t.id}/process`, {}, { cache: false, timeout: 120_000 });
-    if (res?.code !== 0) throw new Error(res?.msg || '部署失败');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '部署失败');
     toast(`${t.typename || t.type} #${t.id} 部署成功`);
   } catch (e: any) {
-    toast(e?.message || '部署失败');
+    appToast.error(`任务 #${t.id} 部署失败：${e?.message || '请检查日志后重试'}`);
   } finally {
     busyId.value = null;
     await load();
@@ -472,24 +584,28 @@ async function toggleActive(t: DeployTask) {
   togglingId.value = t.id;
   try {
     const res: any = await api('POST', `/deploy/tasks/${t.id}/setactive`, { active: next }, { cache: false });
-    if (res?.code !== 0) throw new Error(res?.msg || '操作失败');
-    toast(next ? '任务已启用' : '任务已暂停');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '操作失败');
+    toast(`任务 #${t.id}${next ? '已启用' : '已暂停'}`);
     await load();
   } catch (e: any) {
-    toast(e?.message || '操作失败');
+    appToast.error(`任务 #${t.id} ${next ? '启用' : '暂停'}失败：${e?.message || '请稍后重试'}`);
   } finally {
     togglingId.value = null;
   }
 }
 
 async function resetTask(t: DeployTask) {
+  if (resettingId.value !== null) return;
+  resettingId.value = t.id;
   try {
     const res: any = await api('POST', `/deploy/tasks/${t.id}/reset`, {}, { cache: false });
-    if (res?.code !== 0) throw new Error(res?.msg || '重置失败');
-    toast('任务状态已重置');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '重置失败');
+    toast(`任务 #${t.id} 状态已重置`);
     await load();
   } catch (e: any) {
-    toast(e?.message || '重置失败');
+    appToast.error(`重置任务 #${t.id} 状态失败：${e?.message || '请稍后重试'}`);
+  } finally {
+    resettingId.value = null;
   }
 }
 
@@ -503,13 +619,14 @@ async function doDelete() {
   deleting.value = true;
   try {
     const res: any = await api('DELETE', `/deploy/tasks/${t.id}`, undefined, { cache: false });
-    if (res?.code !== 0) throw new Error(res?.msg || '删除失败');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '删除失败');
     pendingDelete.value = null;
     expanded.value = expanded.value.filter((x) => x !== t.id);
-    toast('任务已删除');
+    toast(`任务 #${t.id} 已删除`);
     await load();
   } catch (e: any) {
-    toast(e?.message || '删除失败');
+    // 删除失败保留确认弹窗，可修正后重试
+    appToast.error(`删除任务 #${t.id} 失败：${e?.message || '请稍后重试'}`);
   } finally {
     deleting.value = false;
   }
@@ -575,6 +692,7 @@ function closeEdit() {
 }
 
 async function saveTask() {
+  if (saving.value) return;
   editErr.value = '';
   if (!form.aid) {
     editErr.value = '请选择部署账户';
@@ -604,8 +722,8 @@ async function saveTask() {
     const res: any = form.id
       ? await api('PUT', `/deploy/tasks/${form.id}`, body, { cache: false })
       : await api('POST', '/deploy/tasks', body, { cache: false });
-    if (res?.code !== 0) throw new Error(res?.msg || '保存失败');
-    toast(form.id ? '已保存' : '任务已创建，点「部署」推一次');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '保存失败');
+    toast(form.id ? `任务 #${form.id} 已保存` : '部署任务已创建，点「部署」推一次');
     closeEdit();
     await load();
   } catch (e: any) {
@@ -615,8 +733,7 @@ async function saveTask() {
   }
 }
 
-onMounted(load);
-onBeforeUnmount(() => window.clearTimeout(toastTimer));
+onMounted(() => load());
 </script>
 
 <style scoped>
@@ -1182,29 +1299,35 @@ select.dp-input {
   color: var(--danger);
 }
 
-.dp-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 26px;
-  transform: translateX(-50%);
-  z-index: 60;
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: var(--surface-3);
-  border: 1px solid var(--line-2);
-  box-shadow: var(--shadow-md);
-  font-size: 11px;
-  white-space: nowrap;
+/* 首次加载镜像骨架：KPI / 5 行任务 / 侧栏失败任务与说明 */
+.dp-m-kl, .dp-m-kv, .dp-m-kd, .dp-m-sum, .dp-m-tname, .dp-m-tdom, .dp-m-tcert,
+.dp-m-ttarget, .dp-m-tlast, .dp-m-tstate, .dp-m-top, .dp-m-fname, .dp-m-fmsg, .dp-m-fact {
+  display: block;
 }
-.dp-fade-enter-active,
-.dp-fade-leave-active {
-  transition: opacity 0.2s, transform 0.2s;
-}
-.dp-fade-enter-from,
-.dp-fade-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 6px);
-}
+.dp-m-kl { width: 56px; height: 9px; }
+.dp-m-kv { width: 84px; height: 24px; margin-top: 4px; }
+.dp-m-kd { width: 74%; height: 9px; margin-top: 6px; }
+.dp-m-sum { width: 36px; height: 10px; }
+.dp-row--mirror { pointer-events: none; cursor: default; min-height: 74px; }
+.dp-row--mirror:hover { background: transparent; }
+.dp-m-tname { width: 96px; height: 12px; }
+.dp-m-tdom { width: 70%; height: 9px; margin: 6px 0; }
+.dp-m-tcert { width: 56px; height: 8px; }
+.dp-m-tcert.sm { width: 44px; }
+.dp-certline { display: flex; gap: 10px; align-items: center; }
+.dp-m-ttarget { width: 76%; height: 18px; border-radius: 999px; }
+.dp-m-tlast { width: 64%; height: 10px; }
+.dp-m-tstate { width: 58px; height: 18px; border-radius: 999px; }
+.dp-m-top { width: 58px; height: 26px; border-radius: 8px; }
+.dp-m-top.sm { width: 26px; }
+.dp-m-top.xs { width: 20px; }
+.dp-fail--mirror { pointer-events: none; }
+.dp-m-fname { width: 62%; height: 11px; }
+.dp-m-fmsg { width: 84%; height: 9px; margin-top: 6px; }
+.dp-m-fact { width: 92%; height: 10px; margin: 10px 16px 0; }
+.dp-m-fact.short { width: 66%; }
+.dp-loaderr { padding: 44px 20px; }
+.dp-loaderr > svg { width: 26px; height: 26px; stroke: var(--text-3); fill: none; stroke-width: 1.6; }
 
 @media (max-width: 1280px) {
   .dp-grid {

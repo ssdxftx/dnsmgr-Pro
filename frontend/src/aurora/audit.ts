@@ -36,7 +36,7 @@ export type Tone = 'ok' | 'info' | 'warn' | 'danger' | 'neutral' | 'violet';
 
 export const MODULES: Record<string, { label: string; tone: Tone }> = {
   record: { label: '解析记录', tone: 'info' },
-  dns: { label: '解析', tone: 'info' },
+  dns: { label: '解析记录', tone: 'info' },
   domain: { label: '域名', tone: 'info' },
   cdn: { label: '加速与站点', tone: 'violet' },
   cert: { label: '证书', tone: 'ok' },
@@ -102,7 +102,7 @@ const ACTIONS: Record<string, ActionMeta> = {
  * dns.record.update → 解析 · 修改。宁可粗一点，也不能把一列 "update" 摆给用户。
  */
 const AREA: Record<string, string> = {
-  dns: '解析', cert: '证书', cdn: 'CDN', account: '服务商', auth: '登录',
+  dns: '解析记录', cert: '证书', cdn: 'CDN', account: '服务商', auth: '登录',
   backup: '备份', apikey: 'API 密钥', dmtask: '监控', domain: '域名',
   user: '用户', system: '系统', vault: '保险库', schedule: '调度', deploy: '部署',
   optimize: '优选', cred: '凭据', alert: '告警', job: '作业', setup: '安装',

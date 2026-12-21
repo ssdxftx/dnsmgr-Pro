@@ -5,6 +5,7 @@
       :class="{ off: disabled }"
       role="button"
       tabindex="0"
+      :aria-label="label || undefined"
       aria-haspopup="menu"
       :aria-expanded="open"
       @click="toggle"
@@ -24,6 +25,7 @@
             v-else
             type="button"
             class="am-item"
+            :class="{ 'is-danger': opt.danger }"
             role="menuitem"
             :disabled="opt.disabled"
             @click="pick(opt)"
@@ -49,14 +51,20 @@ export interface MenuOption {
   label?: string;
   key: string | number;
   disabled?: boolean;
+  /** 危险动作（如退出登录 / 删除）：用警示色标出，避免和管理项混在一起 */
+  danger?: boolean;
   /** 'divider' 渲染成分隔线，用来把「编辑」和「删除」分开 */
   type?: string;
 }
 
-withDefaults(defineProps<{ options: MenuOption[]; align?: 'left' | 'right'; disabled?: boolean }>(), {
-  align: 'right',
-  disabled: false,
-});
+withDefaults(
+  defineProps<{ options: MenuOption[]; align?: 'left' | 'right'; disabled?: boolean; label?: string }>(),
+  {
+    align: 'right',
+    disabled: false,
+    label: '',
+  },
+);
 
 /* key 的域由 options 决定（有的是字符串枚举、有的是数字），调用方自己知道 */
 const emit = defineEmits<{ select: [key: any] }>();
@@ -106,7 +114,8 @@ onBeforeUnmount(() => {
 }
 .am-trigger:focus-visible {
   border-radius: 10px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #3ddc97) 45%, transparent);
+  outline: var(--focus-ring, 2px solid var(--accent, #3ddc97));
+  outline-offset: 2px;
 }
 .am-trigger.off {
   opacity: 0.5;
@@ -146,7 +155,10 @@ onBeforeUnmount(() => {
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
-  transition: color 0.12s ease, background 0.12s ease;
+  transition:
+    transform var(--press-dur, 110ms) var(--press-ease, cubic-bezier(0.2, 0.7, 0.3, 1)),
+    color var(--dur-1, 140ms) var(--ease, ease),
+    background-color var(--dur-1, 140ms) var(--ease, ease);
 }
 .am-item:hover,
 .am-item:focus-visible {
@@ -158,6 +170,14 @@ onBeforeUnmount(() => {
   color: var(--text-4, #6b7280);
   cursor: not-allowed;
   background: transparent;
+}
+.am-item.is-danger {
+  color: var(--danger, #ff5d5d);
+}
+.am-item.is-danger:hover,
+.am-item.is-danger:focus-visible {
+  background: color-mix(in srgb, var(--danger, #ff5d5d) 11%, transparent);
+  color: var(--danger, #ff5d5d);
 }
 
 .am-sep {
@@ -174,7 +194,9 @@ onBeforeUnmount(() => {
 
 .am-pop-enter-active,
 .am-pop-leave-active {
-  transition: opacity 0.13s ease, transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity var(--dur-1, 140ms) var(--ease, ease),
+    transform var(--press-dur, 110ms) var(--press-ease, cubic-bezier(0.2, 0.7, 0.3, 1));
   transform-origin: top right;
 }
 .am-pop-enter-from,

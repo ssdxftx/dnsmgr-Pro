@@ -11,9 +11,15 @@
         <p>粘贴文本、拖入 CSV 或 BIND 区域文件，先在这里逐行核对。格式错误、重复记录不会提交，同名冲突由你决定跳过还是替换。</p>
       </div>
       <div class="page-actions">
-        <span v-if="domainName" class="chip dns">{{ domainName }}</span>
-        <span v-if="provider" class="chip neutral">{{ provider.name }}</span>
-        <button class="btn" @click="goBack"><ListOutline />查看现有记录</button>
+        <template v-if="bootLoading">
+          <span class="sk-b imp-m-chip" aria-hidden="true" />
+          <span class="sk-b imp-m-chip imp-m-chip-sm" aria-hidden="true" />
+        </template>
+        <template v-else>
+          <span v-if="domainName" class="chip dns">{{ domainName }}</span>
+          <span v-if="provider" class="chip neutral">{{ provider.name }}</span>
+        </template>
+        <AButton @click="goBack"><ListOutline />查看现有解析记录</AButton>
       </div>
     </div>
 
@@ -39,13 +45,16 @@
         </div>
 
         <div class="imp-tools">
-          <button class="linkbtn" @click="fileEl?.click()"><FolderOpenOutline />选择文件</button>
-          <button class="linkbtn" @click="fillSample">填充示例</button>
-          <button v-if="text" class="linkbtn" @click="clearAll">清空</button>
-          <span v-if="fileName" class="imp-file" :title="fileName">
+          <button class="linkbtn" :disabled="reading" @click="fileEl?.click()"><FolderOpenOutline />选择文件</button>
+          <button class="linkbtn" :disabled="reading" @click="fillSample">填充示例</button>
+          <button v-if="text && !reading" class="linkbtn" @click="clearAll">清空</button>
+          <span v-if="reading" class="imp-reading" role="status">
+            <AppSpinner size="sm" /><span>正在读取文件…</span>
+          </span>
+          <span v-else-if="fileName" class="imp-file" :title="fileName">
             <DocumentTextOutline />
             {{ fileName }}
-            <i @click="fileName = ''"><CloseOutline /></i>
+            <button type="button" class="imp-file-x" aria-label="清除已选文件名" title="清除已选文件名" @click="fileName = ''"><CloseOutline /></button>
           </span>
           <span v-else-if="skipped" class="imp-skip">已忽略 {{ skipped }} 条指令 / SOA</span>
         </div>
@@ -87,7 +96,15 @@
 
       <!-- 右：预览 -->
       <div ref="previewEl" class="card imp-preview">
-        <div class="imp-sum">
+        <!-- 首屏在读取域名信息与已有记录：统计位与预览区用同结构占位，避免先闪 0 与空态 -->
+        <div v-if="bootLoading" class="imp-sum imp-m-sum" :aria-busy="true" aria-label="正在加载导入环境">
+          <div class="s ok"><b class="sk-b imp-m-num" /><span>可导入</span></div>
+          <div class="s conflict"><b class="sk-b imp-m-num" /><span>将替换</span></div>
+          <div class="s dup"><b class="sk-b imp-m-num" /><span>已存在</span></div>
+          <div class="s bad"><b class="sk-b imp-m-num" /><span>格式错误</span></div>
+          <div class="s total"><b class="sk-b imp-m-num" /><span>共解析行数</span></div>
+        </div>
+        <div v-else class="imp-sum">
           <div class="s ok">
             <b>{{ stats.ok }}</b>
             <span>可导入</span>
@@ -110,13 +127,22 @@
           </div>
         </div>
 
-        <div v-if="format === 'zone' && origin" class="imp-origin">
+        <div v-if="format === 'zone' && origin && !bootLoading" class="imp-origin">
           <span class="mono">$ORIGIN</span>
           <b class="mono">{{ origin }}</b>
           <span class="dim">已还原为相对主机记录</span>
         </div>
 
-        <div v-if="!rows.length" class="imp-empty">
+        <div v-if="bootLoading" class="imp-empty imp-m-empty" aria-busy="true" aria-label="正在准备解析记录预览">
+          <span class="sk-b imp-m-ico" />
+          <span class="sk-b imp-m-line" style="width: 168px" />
+          <span class="sk-b imp-m-line" style="width: 268px" />
+          <div class="imp-m-hints">
+            <span v-for="n in 3" :key="n" class="sk-b imp-m-hint" />
+          </div>
+        </div>
+
+        <div v-else-if="!rows.length" class="imp-empty">
           <CloudUploadOutline />
           <div>还没有可预览的内容</div>
           <span>把记录粘贴到左侧，或直接把 CSV / 区域文件拖进来，这里会实时显示主机记录、类型、TTL 与冲突</span>
@@ -140,7 +166,8 @@
             v-for="r in rows"
             :key="r.index + r.src + r.raw"
             class="imp-row"
-            :class="r.state"
+            :class="[r.state, { 'is-focus': focusSrc === r.src }]"
+            :data-src="r.src"
             :title="rowTitle(r)"
           >
             <span class="n mono">{{ r.index }}</span>
@@ -167,20 +194,27 @@
             <b>{{ result.title }}</b>
             <span>{{ result.detail }}</span>
           </div>
-          <button class="btn btn-sm" @click="goBack">去看记录</button>
+          <AButton size="sm" @click="goBack">查看解析记录</AButton>
+        </div>
+
+        <div v-if="stats.invalid" class="imp-invalid" role="status">
+          <WarningOutline />
+          <span>{{ stats.invalid }} 行格式错误，提交时会跳过</span>
+          <AButton size="sm" @click="jumpError">定位错误行</AButton>
         </div>
 
         <div class="imp-actions">
-          <span class="dim imp-tally">
+          <span v-if="bootLoading" class="dim imp-tally"><span class="sk-b imp-m-tally" /></span>
+          <span v-else class="dim imp-tally">
             <template v-if="!plan.add">没有可导入的行</template>
             <template v-else>
-              新增 {{ stats.ok }} 条<template v-if="plan.deletes.length"> · 替换 {{ plan.deletes.length }} 条旧记录</template>
+              新增 {{ stats.ok }} 条解析记录<template v-if="plan.deletes.length"> · 替换 {{ plan.deletes.length }} 条旧记录</template>
             </template>
           </span>
-          <button class="btn" :disabled="busy" @click="goBack">取消</button>
-          <button class="btn btn-primary" :disabled="busy || !plan.add" @click="submit">
-            {{ busy ? '导入中…' : plan.add ? `导入 ${plan.add} 条` : '没有可导入的行' }}
-          </button>
+          <AButton :disabled="busy || bootLoading" @click="goBack">取消</AButton>
+          <AButton variant="primary" :loading="busy" :disabled="busy || bootLoading || !plan.add" @click="submit">
+            {{ bootLoading ? '正在准备导入环境…' : plan.add ? `导入 ${plan.add} 条解析记录` : '没有可导入的解析记录' }}
+          </AButton>
         </div>
       </div>
     </div>
@@ -188,10 +222,10 @@
     <ConfirmDialog
       v-if="confirmOpen"
       danger
-      title="替换同名记录？"
+      title="替换同名解析记录？"
       :subtitle="`${plan.deletes.length} 条旧记录将被删除`"
       :message="confirmText"
-      :confirm-text="`删除并导入 ${plan.add} 条`"
+      :confirm-text="`删除并导入 ${plan.add} 条解析记录`"
       :busy="busy"
       hint="删除后无法撤销"
       @close="confirmOpen = false"
@@ -202,7 +236,7 @@
 
 <script setup lang="ts">
 import { toast } from '../toast';
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowBackOutline,
@@ -219,6 +253,8 @@ import { api } from '../../api';
 import { providerMeta } from '../lib';
 import SchemaForm from '../components/SchemaForm.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import AButton from '../components/AButton.vue';
+import AppSpinner from '../components/AppSpinner.vue';
 import type { SchemaField } from '../form';
 import {
   buildImportPlan,
@@ -241,6 +277,11 @@ const domainId = Number(route.params.id);
 const domain = ref<any>(null);
 const domainName = computed(() => domain.value?._base_name || domain.value?.name || '');
 const provider = computed(() => providerMeta(domain.value?.account_type || ''));
+const bootLoading = ref(true);
+const reading = ref(false);
+const focusSrc = ref<number | null>(null);
+let focusTimer: ReturnType<typeof setTimeout> | null = null;
+let errCursor = 0;
 
 const HINTS: { label: string; value: ImportFormat; sample: string }[] = [
   { label: '纯文本', value: 'text', sample: 'www 203.0.113.10' },
@@ -304,10 +345,10 @@ const paramSchema = computed<SchemaField[]>(() => [
   },
   {
     key: 'line',
-    label: '线路',
+    label: '解析线路',
     type: 'select',
     options: lines.value,
-    placeholder: lines.value.length ? '选择线路' : '该账户仅支持默认线路',
+    placeholder: lines.value.length ? '选择解析线路' : '该解析账户仅支持默认解析线路',
   },
   { key: 'ttl', label: 'TTL', type: 'number', min: 1, max: 604800, suffix: '秒' },
   { key: 'mx', label: 'MX 优先级', type: 'number', min: 0, max: 65535, hint: '仅 MX 记录生效' },
@@ -356,7 +397,7 @@ const plan = computed(() =>
 
 const confirmText = computed(
   () =>
-    `本次会先删除 ${plan.value.deletes.length} 条同名同类型的旧记录，再写入 ${plan.value.add} 条。删除的旧记录无法恢复，确认继续？`,
+    `本次会先删除 ${plan.value.deletes.length} 条同名同类型的旧解析记录，再写入 ${plan.value.add} 条解析记录。删除的旧记录无法恢复，确认继续？`,
 );
 
 function stateLabel(r: ImportRow) {
@@ -392,7 +433,35 @@ function clearAll() {
   fileName.value = '';
   result.value = null;
   manual.value = false;
+  focusSrc.value = null;
 }
+
+/** 在预览列表里循环定位到下一条格式错误的行，并短暂高亮 */
+function jumpError() {
+  const bad = rows.value.filter((r) => r.state === 'invalid');
+  if (!bad.length) return;
+  const target = bad[errCursor % bad.length];
+  errCursor += 1;
+  focusSrc.value = target.src;
+  nextTick(() => {
+    const el = previewEl.value?.querySelector(`[data-src="${target.src}"]`) as HTMLElement | null;
+    if (!el) return;
+    const scroller = el.closest('.imp-list') as HTMLElement | null;
+    if (scroller) {
+      const er = el.getBoundingClientRect();
+      const sr = scroller.getBoundingClientRect();
+      const top = scroller.scrollTop + (er.top - sr.top) - scroller.clientHeight / 2 + er.height / 2;
+      scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    } else {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+  if (focusTimer) clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => (focusSrc.value = null), 2400);
+}
+onBeforeUnmount(() => {
+  if (focusTimer) clearTimeout(focusTimer);
+});
 
 function fillSample() {
   const name = domainName.value || 'example.com';
@@ -442,19 +511,31 @@ function onDrop(e: DragEvent) {
 }
 
 function readFile(f: File) {
+  if (reading.value) return;
   if (f.size > 2 * 1024 * 1024) {
     toast.error('文件超过 2 MB，请拆分后再导入');
     return;
   }
+  reading.value = true;
   const reader = new FileReader();
   reader.onload = () => {
     text.value = String(reader.result || '').replace(/\r\n/g, '\n');
     fileName.value = f.name;
     manual.value = false;
     result.value = null;
+    focusSrc.value = null;
+    reading.value = false;
   };
-  reader.onerror = () => toast.error('读取文件失败');
-  reader.readAsText(f);
+  reader.onerror = () => {
+    reading.value = false;
+    toast.error('读取文件失败');
+  };
+  try {
+    reader.readAsText(f);
+  } catch {
+    reading.value = false;
+    toast.error('读取文件失败');
+  }
 }
 
 async function loadRecords() {
@@ -498,11 +579,11 @@ async function run() {
     result.value = {
       ok: true,
       title: '导入完成',
-      detail: [`新增 ${res.added} 条`, res.removed ? `替换 ${res.removed} 条旧记录` : '', res.failed ? `失败 ${res.failed} 条` : '']
+      detail: [`新增 ${res.added} 条解析记录`, res.removed ? `替换 ${res.removed} 条旧记录` : '', res.failed ? `失败 ${res.failed} 条` : '']
         .filter(Boolean)
         .join(' · '),
     };
-    toast.ok(`已导入 ${res.added} 条记录`);
+    toast.ok(`已导入 ${res.added} 条解析记录`);
     // 结果条在列表下方，导入后把视线带过去，而不是让用户自己找
     nextTick(() => previewEl.value?.scrollIntoView({ behavior: 'smooth', block: 'end' }));
     // 重新拉记录：导入过的行会变成「已存在」，剩下的就是还没处理的
@@ -519,7 +600,11 @@ async function run() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadDomain(), loadRecords()]);
+  try {
+    await Promise.all([loadDomain(), loadRecords()]);
+  } finally {
+    bootLoading.value = false;
+  }
 });
 </script>
 
@@ -616,16 +701,22 @@ onMounted(async () => {
   height: 12px;
   flex: 0 0 auto;
 }
-.imp-file i {
+.imp-file .imp-file-x {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   cursor: pointer;
   color: var(--text-4);
   flex: 0 0 auto;
 }
-.imp-file i:hover {
+.imp-file .imp-file-x:hover {
   color: var(--danger);
 }
-.imp-file i svg {
+.imp-file .imp-file-x svg {
   width: 11px;
   height: 11px;
 }
@@ -1036,6 +1127,101 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ============ 首屏镜像 / 读取中 / 错误定位 ============ */
+.imp-m-chip {
+  display: inline-block;
+  width: 96px;
+  height: 22px;
+  border-radius: 99px;
+  flex: 0 0 auto;
+}
+.imp-m-chip-sm {
+  width: 64px;
+  height: 20px;
+}
+.imp-m-num {
+  display: inline-block;
+  width: 28px;
+  height: 18px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+.imp-m-tally {
+  display: inline-block;
+  width: 120px;
+  height: 10px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+.imp-m-empty .imp-m-ico {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  margin-bottom: 6px;
+}
+.imp-m-empty .imp-m-line {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  margin-top: 6px;
+}
+.imp-m-empty .imp-m-line + .imp-m-line {
+  opacity: 0.72;
+}
+.imp-m-hints {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  max-width: 380px;
+  margin-top: 16px;
+}
+.imp-m-hint {
+  display: block;
+  width: 100%;
+  height: 32px;
+  border-radius: 8px;
+}
+.imp-reading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.imp-invalid {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 11px;
+  border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+.imp-invalid svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  color: var(--danger);
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+}
+.imp-invalid .btn {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.imp-row.is-focus {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface)) !important;
+  box-shadow: inset 2px 0 0 var(--accent);
+  animation: a-fade-up var(--dur-2, 220ms) ease-out;
 }
 
 @container (max-width: 1180px) {

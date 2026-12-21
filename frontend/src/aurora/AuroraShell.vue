@@ -1,5 +1,6 @@
 <template>
   <div class="aurora-root">
+    <TopProgress :active="routeLoading" label="页面切换中" />
     <div class="app" :class="{ 'panel-open': panelOpen }">
         <!-- rail -->
         <nav class="rail">
@@ -7,9 +8,11 @@
           <button
             v-for="s in SECTIONS"
             :key="s.key"
+            type="button"
             class="rail-item"
             :class="{ 'is-active': activeSection.key === s.key }"
             :title="s.label"
+            :aria-current="activeSection.key === s.key ? 'page' : undefined"
             @click="onRail(s)"
           >
             <component :is="s.icon" />
@@ -22,7 +25,7 @@
         </nav>
 
         <!-- context panel -->
-        <aside class="panel">
+        <aside id="shell-panel" class="panel">
           <div class="panel-head">
             <div class="panel-kicker">{{ activeSection.kicker }}</div>
             <div class="panel-title">{{ activeSection.title }}</div>
@@ -31,13 +34,22 @@
             <button
               v-for="item in activeSection.items"
               :key="item.path"
+              type="button"
               class="nav-item"
               :class="{ 'is-active': isActive(item) }"
+              :aria-current="isActive(item) ? 'page' : undefined"
               @click="go(item)"
             >
               <component :is="item.icon" />
               <span>{{ item.label }}</span>
-              <span v-if="countFor(item)" class="count">{{ countFor(item) }}</span>
+              <span
+                v-if="summaryPending && (item.label === '域名' || item.label === '站点')"
+                class="count count-wait"
+                aria-hidden="true"
+              >
+                <i class="sk-b" />
+              </span>
+              <span v-else-if="countFor(item)" class="count">{{ countFor(item) }}</span>
               <!-- 未接后端的页面先标出来：点进去看到空表格再猜「是不是没数据」，
                    比提前知道「这一页还没接」难受得多。有未接入标就不再显示 NEW -->
               <span v-if="unbackedOf(item.path)" class="tag-off" title="这一页调用的接口后端还没有">未接入</span>
@@ -52,12 +64,20 @@
             </div>
           </div>
         </aside>
-        <div class="panel-scrim" @click="panelOpen = false" />
+        <div class="panel-scrim" aria-hidden="true" @click="panelOpen = false" />
 
         <!-- main -->
         <div class="main">
           <header class="topbar">
-            <button class="icon-btn panel-toggle" title="切换导航" @click="panelOpen = !panelOpen">
+            <button
+              type="button"
+              class="icon-btn panel-toggle"
+              title="展开或收起导航"
+              aria-label="展开或收起导航"
+              aria-controls="shell-panel"
+              :aria-expanded="panelOpen"
+              @click="panelOpen = !panelOpen"
+            >
               <MenuOutline />
             </button>
             <div class="mtop-brand">D</div>
@@ -66,22 +86,43 @@
               <span class="sep">/</span>
               <b>{{ pageTitle }}</b>
             </div>
-            <button class="searchbtn" @click="openPalette">
+            <button
+              ref="searchBtn"
+              type="button"
+              class="searchbtn"
+              aria-label="搜索页面、域名、服务商"
+              aria-haspopup="dialog"
+              :aria-expanded="paletteOpen"
+              @click="openPalette"
+            >
               <SearchOutline />
               <span>搜索页面、域名、服务商…</span>
               <span class="kbd">⌘K</span>
             </button>
             <div class="top-actions">
               <span class="status-pill"><i class="pulse" /><span>系统在线</span></span>
-              <button class="icon-btn" title="切换主题" @click="toggleTheme">
+              <button
+                type="button"
+                class="icon-btn"
+                :title="isDark ? '切换到浅色主题' : '切换到深色主题'"
+                :aria-label="isDark ? '切换到浅色主题' : '切换到深色主题'"
+                @click="toggleTheme"
+              >
                 <SunnyOutline v-if="isDark" />
                 <MoonOutline v-else />
               </button>
-              <button class="icon-btn" title="通知">
+              <button
+                type="button"
+                class="icon-btn"
+                :class="{ 'is-active': route.path.startsWith('/v2/alerts') }"
+                title="告警中心"
+                aria-label="告警中心"
+                @click="goPath('/v2/alerts')"
+              >
                 <NotificationsOutline />
                 <i class="badge" />
               </button>
-              <AuroraMenu :options="userOptions" @select="onUserSelect">
+              <AuroraMenu label="账户菜单" :options="userOptions" @select="onUserSelect">
                 <div class="top-avatar">{{ initial }}</div>
               </AuroraMenu>
             </div>
@@ -100,27 +141,58 @@
             <router-view />
           </div>
 
-          <nav class="bottomnav">
-            <button class="bnav" :class="{ on: activeSection.key === 'overview' }" @click="goPath('/v2/overview')">
+          <nav class="bottomnav" aria-label="主导航">
+            <button
+              type="button"
+              class="bnav"
+              :class="{ on: activeSection.key === 'overview' }"
+              :aria-current="activeSection.key === 'overview' ? 'page' : undefined"
+              @click="goPath('/v2/overview')"
+            >
               <GridOutline /><span>概览</span>
             </button>
-            <button class="bnav" :class="{ on: activeSection.key === 'assets' }" @click="goPath('/v2/domains')">
+            <button
+              type="button"
+              class="bnav"
+              :class="{ on: activeSection.key === 'assets' }"
+              :aria-current="activeSection.key === 'assets' ? 'page' : undefined"
+              @click="goPath('/v2/domains')"
+            >
               <LayersOutline /><span>资产</span>
             </button>
-            <button class="bnav" :class="{ on: activeSection.key === 'providers' }" @click="goPath('/v2/providers')">
+            <button
+              type="button"
+              class="bnav"
+              :class="{ on: activeSection.key === 'providers' }"
+              :aria-current="activeSection.key === 'providers' ? 'page' : undefined"
+              @click="goPath('/v2/providers')"
+            >
               <ServerOutline /><span>服务商</span>
             </button>
-            <button class="bnav" :class="{ on: activeSection.key === 'automation' }" @click="goPath('/v2/tasks')">
+            <button
+              type="button"
+              class="bnav"
+              :class="{ on: activeSection.key === 'automation' }"
+              :aria-current="activeSection.key === 'automation' ? 'page' : undefined"
+              @click="goPath('/v2/tasks')"
+            >
               <FlashOutline /><span>任务</span>
             </button>
-            <button class="bnav" @click="openPalette">
+            <button type="button" class="bnav" aria-haspopup="dialog" :aria-expanded="paletteOpen" @click="openPalette">
               <EllipsisHorizontalOutline /><span>更多</span>
             </button>
           </nav>
         </div>
 
         <!-- command palette -->
-        <div v-if="paletteOpen" class="overlay palette show" @click.self="paletteOpen = false">
+        <div
+          v-if="paletteOpen"
+          class="overlay palette show"
+          role="dialog"
+          aria-modal="true"
+          aria-label="页面与功能搜索"
+          @click.self="closePalette"
+        >
           <div class="cmd">
             <div class="cmd-input">
               <SearchOutline />
@@ -128,12 +200,13 @@
                 ref="cmdInput"
                 v-model="cmdQuery"
                 placeholder="搜索页面或功能…"
+                aria-label="搜索页面或功能"
                 role="combobox"
                 aria-expanded="true"
                 aria-controls="cmd-list"
                 aria-autocomplete="list"
                 :aria-activedescendant="cmdFlat.length ? `cmd-opt-${cmdIndex}` : undefined"
-                @keydown.esc="paletteOpen = false"
+                @keydown.esc="closePalette"
                 @keydown.down.prevent="moveCmd(1)"
                 @keydown.up.prevent="moveCmd(-1)"
                 @keydown.enter.prevent="runCmd"
@@ -159,7 +232,11 @@
                   <span class="k">↵</span>
                 </div>
               </template>
-              <div v-if="!cmdGroups.some((g) => g.items.length)" class="cmd-group">没有匹配的页面</div>
+              <div v-if="!cmdGroups.some((g) => g.items.length)" class="cmd-empty">
+                <SearchOutline />
+                <b>没有匹配的页面</b>
+                <span>换一个页面名称或关键词试试，按 Esc 关闭</span>
+              </div>
             </div>
           </div>
         </div>
@@ -192,6 +269,7 @@ import { api } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { mountAuroraCss, releaseAuroraCss } from './inject';
 import ToastHost from './components/ToastHost.vue';
+import TopProgress from './components/TopProgress.vue';
 import { toast as pushToast } from './toast';
 
 const route = useRoute();
@@ -226,8 +304,10 @@ const panelOpen = ref(false);
 const paletteOpen = ref(false);
 const cmdQuery = ref('');
 const cmdInput = ref<HTMLInputElement | null>(null);
+const searchBtn = ref<HTMLButtonElement | null>(null);
 
 const summary = ref({ domains: 0, accounts: 0, cdnDomains: 0 });
+const summaryPending = ref(true);
 const user = computed(() => auth.user);
 const initial = computed(() => String(user.value?.username || 'A').slice(0, 1).toUpperCase());
 
@@ -240,7 +320,8 @@ const crumbTop = computed(() => String((route.meta as any).crumb || activeSectio
 const userOptions = [
   { label: '偏好设置', key: 'preferences' },
   { label: '我的安全', key: 'security' },
-  { label: '退出登录', key: 'logout' },
+  { label: '', key: 'divider', type: 'divider' },
+  { label: '退出登录', key: 'logout', danger: true },
 ];
 
 function onUserSelect(key: string) {
@@ -339,6 +420,13 @@ function openPalette() {
   setTimeout(() => cmdInput.value?.focus(), 80);
 }
 
+/* Esc / 点遮罩关闭时把焦点还给搜索按钮，键盘用户不至于掉回页面开头 */
+function closePalette() {
+  if (!paletteOpen.value) return;
+  paletteOpen.value = false;
+  nextTick(() => searchBtn.value?.focus());
+}
+
 /* 页面还能通过 ref 调 shell.toast()，内部走全站唯一那套提示 */
 function toast(text: string) {
   pushToast(text);
@@ -398,7 +486,11 @@ function onKey(e: KeyboardEvent) {
     openPalette();
   }
   if (e.key === 'Escape') {
-    paletteOpen.value = false;
+    if (paletteOpen.value) {
+      closePalette();
+      return;
+    }
+    panelOpen.value = false;
     /*
      * 手写抽屉的 Esc 兜底。
      * 九个页面还留着 `overlay + aside.drawer` 的写法，它们自己没绑 keydown，
@@ -411,8 +503,23 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
+const routeLoading = ref(false);
+let stopBefore: (() => void) | null = null;
+let stopAfter: (() => void) | null = null;
+let stopError: (() => void) | null = null;
+
 let prevOverflow = '';
 onMounted(async () => {
+  // 路由切换时的顶部进度条（延迟 160ms 显示，快切不闪）
+  stopBefore = router.beforeEach((to, from) => {
+    if (to.fullPath !== from.fullPath) routeLoading.value = true;
+  });
+  stopAfter = router.afterEach(() => {
+    routeLoading.value = false;
+  });
+  stopError = router.onError(() => {
+    routeLoading.value = false;
+  });
   window.addEventListener('keydown', onKey);
   startOverlayWatch();
   window.addEventListener('aurora:theme', onThemeEvent);
@@ -423,10 +530,15 @@ onMounted(async () => {
     if (res.code === 0 && res.data) summary.value = { ...summary.value, ...res.data };
   } catch {
     /* 概览计数失败不阻塞壳层 */
+  } finally {
+    summaryPending.value = false;
   }
 });
 
 onBeforeUnmount(() => {
+  stopBefore?.();
+  stopAfter?.();
+  stopError?.();
   stopOverlayWatch();
   window.removeEventListener('keydown', onKey);
   window.removeEventListener('aurora:theme', onThemeEvent);

@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="oncall">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="oc-page">
       <div class="page-head">
         <div>
@@ -11,16 +12,33 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn" :disabled="loading" @click="load()">
-            <RefreshOutline />{{ loading ? '同步中' : '刷新' }}
-          </button>
-          <button class="btn" @click="openSwap"><SwapHorizontalOutline />我要换班</button>
-          <button class="btn" @click="openSilence"><MoonOutline />静默告警</button>
+          <AButton :loading="loading" :disabled="loading" @click="load(true)">
+            <RefreshOutline />刷新
+          </AButton>
+          <AButton :disabled="firstLoading || loadFailed" @click="openSwap">
+            <SwapHorizontalOutline />我要换班
+          </AButton>
+          <AButton :disabled="firstLoading || loadFailed" @click="openSilence">
+            <MoonOutline />静默告警
+          </AButton>
         </div>
       </div>
 
       <!-- ============ 结论 ============ -->
-      <div class="oc-brief" :class="brief.tone">
+      <div
+        v-if="firstLoading"
+        class="oc-brief oc-brief--mirror"
+        aria-busy="true"
+        aria-label="正在加载值班结论"
+      >
+        <span class="sk-b oc-m-bico" />
+        <div class="oc-brief-t" style="flex: 1">
+          <span class="sk-b oc-m-btitle" />
+          <span class="sk-b oc-m-bsub" />
+        </div>
+        <span class="sk-b oc-m-bbtn" />
+      </div>
+      <div v-else-if="!loadFailed" class="oc-brief" :class="brief.tone">
         <div class="oc-brief-ico">
           <WarningOutline v-if="brief.tone !== 'calm'" />
           <CheckmarkCircleOutline v-else />
@@ -35,31 +53,147 @@
       </div>
 
       <div class="kpi-row">
-        <div class="kpi" :class="{ 'kpi-danger': alarmStats.unacked > 0 }">
+        <div class="kpi" :class="{ 'kpi-danger': !firstLoading && !loadFailed && alarmStats.unacked > 0 }">
           <div class="l"><NotificationsOutline /><span class="full">今夜告警</span><span class="short">告警</span></div>
-          <div class="v tnum">{{ alarmStats.total }}</div>
-          <div class="d">{{ alarmStats.unacked ? `${alarmStats.unacked} 条还没人认领` : `全部已响应，平均 ${alarmStats.avgAckMin.toFixed(0)} 分` }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b oc-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ alarmStats.total }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b oc-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ alarmStats.unacked ? `${alarmStats.unacked} 条还没人认领` : `全部已响应，平均 ${alarmStats.avgAckMin.toFixed(0)} 分` }}</template>
+          </div>
         </div>
-        <div class="kpi" :class="{ accent: !pending.length }">
+        <div class="kpi" :class="{ accent: !firstLoading && !loadFailed && !pending.length }">
           <div class="l"><ShieldCheckmarkOutline /><span class="full">告警待认领</span><span class="short">待认领</span></div>
-          <div class="v tnum">{{ pending.length }}</div>
-          <div class="d">{{ pending.length ? `最久的一条 ${atText(Math.max(...pending.map((x) => x.atMinAgo)))}产生` : '近 24 小时告警都已认领' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b oc-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ pending.length }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b oc-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ pending.length ? `最久的一条 ${atText(Math.max(...pending.map((x) => x.atMinAgo)))}产生` : '近 24 小时告警都已认领' }}</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><TimeOutline /><span class="full">我的下一班</span><span class="short">下一班</span></div>
-          <div class="v tnum oc-kv-sm">{{ myNext ? hhmm(nextIn) : '—' }}</div>
-          <div class="d">{{ myNext ? `${dayLabel(myNext.offset, now)} ${shiftRangeText(myNext.offset, now)} · ${ROLE_META[myNext.slot.role].label}` : '本周没有排班' }}</div>
+          <div class="v tnum oc-kv-sm">
+            <span v-if="firstLoading" class="sk-b oc-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ myNext ? hhmm(nextIn) : '—' }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b oc-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ myNext ? `${dayLabel(myNext.offset, now)} ${shiftRangeText(myNext.offset, now)} · ${ROLE_META[myNext.slot.role].label}` : '本周没有排班' }}</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><CalendarOutline /><span class="full">本周我值班</span><span class="short">本周</span></div>
-          <div class="v tnum">{{ myWeekDays }}<em>天</em></div>
-          <div class="d">{{ myWeekDays ? '按班表统计，换班后以最新值班人为准' : '本周不值班，临时事情找在班的人' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b oc-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ myWeekDays }}<em>天</em></template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b oc-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ myWeekDays ? '按班表统计，换班后以最新值班人为准' : '本周不值班，临时事情找在班的人' }}</template>
+          </div>
         </div>
       </div>
 
       <!-- ============ 两栏 ============ -->
       <div class="oc-split">
         <div class="oc-main">
+          <template v-if="firstLoading">
+            <!-- 现在在班 -->
+            <div class="oc-card oc-duty oc-duty--mirror" aria-busy="true" aria-label="正在加载当前在班信息">
+              <div class="oc-duty-top">
+                <span class="sk-b oc-m-ava" />
+                <div class="oc-duty-main">
+                  <span class="sk-b oc-m-kicker" />
+                  <span class="sk-b oc-m-name" />
+                  <span class="sk-b oc-m-sub" />
+                </div>
+                <div class="oc-duty-clock">
+                  <span class="sk-b oc-m-clock" />
+                  <span class="sk-b oc-m-clocksub" />
+                </div>
+              </div>
+              <div class="oc-duty-bar oc-m-bar"><span class="sk-b oc-m-progress" /></div>
+              <div class="oc-roles">
+                <div v-for="n in 3" :key="n" class="oc-role">
+                  <span class="sk-b oc-m-avasm" />
+                  <div class="oc-role-main">
+                    <span class="sk-b oc-m-role" />
+                    <span class="sk-b oc-m-rolesub" />
+                  </div>
+                  <span class="sk-b oc-m-roletag" />
+                </div>
+              </div>
+            </div>
+
+            <!-- 本周排班 -->
+            <div class="oc-card oc-week oc-week--mirror" aria-busy="true" aria-label="正在加载本周排班">
+              <div class="oc-sec-head">
+                <span class="sk-b oc-m-sechead" />
+              </div>
+              <div class="oc-grid">
+                <div class="oc-grid-corner" />
+                <div v-for="d in 7" :key="d" class="oc-grid-day">
+                  <span class="sk-b oc-m-daylab" />
+                  <span class="sk-b oc-m-daysub" />
+                </div>
+                <template v-for="r in 3" :key="r">
+                  <div class="oc-grid-role"><span class="sk-b oc-m-rolelab" /></div>
+                  <div v-for="d in 7" :key="r + '-' + d" class="oc-cell oc-cell--mirror">
+                    <span class="sk-b oc-m-cell" />
+                  </div>
+                </template>
+              </div>
+            </div>
+
+            <!-- 近 24 小时告警 -->
+            <div class="oc-card oc-handoff" aria-busy="true" aria-label="正在加载近 24 小时告警">
+              <div class="oc-sec-head">
+                <span class="sk-b oc-m-sechead" />
+              </div>
+              <div class="oc-hlist">
+                <div v-for="n in 3" :key="n" class="oc-hitem oc-hitem--mirror">
+                  <div class="oc-h-top">
+                    <span class="sk-b oc-m-kind" />
+                    <span class="sk-b oc-m-htitle" />
+                    <span class="sk-b oc-m-hack" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <template v-else-if="loadFailed">
+            <div class="card empty-state oc-loaderr">
+              <WarningOutline />
+              <b>值班与交接数据加载失败</b>
+              <span>没有取到排班表、待认领告警与静默记录；请检查网络或服务后重试。</span>
+              <AButton
+                size="sm"
+                variant="primary"
+                style="margin-top: 10px"
+                :loading="loading"
+                :disabled="loading"
+                @click="load(true)"
+              >
+                <RefreshOutline />重新加载
+              </AButton>
+            </div>
+          </template>
+
+          <template v-else>
           <!-- 现在在班 -->
           <div class="oc-card oc-duty">
             <div class="oc-duty-top">
@@ -178,17 +312,22 @@
                     <p>{{ h.risk }}</p>
                   </div>
                   <div class="oc-h-acts">
-                    <button v-if="h.ref" class="btn btn-sm btn-ghost" @click="go(h.ref.path)">
+                    <AButton v-if="h.ref" size="sm" variant="ghost" @click="go(h.ref.path)">
                       {{ h.ref.label }}<ChevronForwardOutline />
-                    </button>
+                    </AButton>
                     <span class="oc-spacer" />
                     <template v-if="!h.ack">
-                      <button class="btn btn-sm" :disabled="busy === h.id" @click="nag(h)">
+                      <AButton
+                        size="sm"
+                        :loading="busy === h.id"
+                        :disabled="busy !== 0"
+                        @click="nag(h)"
+                      >
                         <NotificationsOutline />催办 {{ h.to }}
-                      </button>
-                      <button class="btn btn-sm btn-danger" @click="askEscalate(h)">
+                      </AButton>
+                      <AButton size="sm" variant="danger" :disabled="busy !== 0" @click="askEscalate(h)">
                         <ArrowUpOutline />升级
-                      </button>
+                      </AButton>
                     </template>
                     <span v-else class="oc-h-done">已认领，不用再管</span>
                   </div>
@@ -196,9 +335,29 @@
               </div>
             </div>
           </div>
+          </template>
         </div>
 
-        <aside class="oc-side">
+        <aside v-if="!loadFailed" class="oc-side">
+          <template v-if="firstLoading">
+            <div
+              v-for="n in 4"
+              :key="n"
+              class="oc-card oc-card--mirror"
+              aria-busy="true"
+              aria-label="正在加载值班侧栏"
+            >
+              <div class="oc-sec-head">
+                <span class="sk-b oc-m-sechead" />
+              </div>
+              <div class="oc-m-slines">
+                <span class="sk-b oc-m-sline" />
+                <span class="sk-b oc-m-sline" />
+                <span class="sk-b oc-m-sline short" />
+              </div>
+            </div>
+          </template>
+          <template v-else>
           <!-- 今夜告警 -->
           <div class="oc-card oc-alarms">
             <div class="oc-sec-head">
@@ -208,7 +367,7 @@
             <div class="oc-alist">
               <div v-for="a in alarms" :key="a.id" class="oc-alarm" :class="{ unacked: a.ackMin === undefined }">
                 <div class="oc-alarm-top">
-                  <span class="oc-alarm-kind">{{ a.kind }}</span>
+                  <span class="oc-alarm-kind">{{ kindLabel(a.kind) }}</span>
                   <b>{{ a.title }}</b>
                 </div>
                 <p>{{ a.detail }}</p>
@@ -219,7 +378,7 @@
                   </template>
                   <template v-else>
                     <span class="oc-alarm-bad"><WarningOutline />无人认领</span>
-                    <button class="btn btn-sm btn-danger" @click="escalateAlarm(a)">立即升级</button>
+                    <AButton size="sm" variant="danger" @click="escalateAlarm(a)">立即升级</AButton>
                   </template>
                 </div>
               </div>
@@ -285,30 +444,48 @@
               <p>{{ s.reason }}</p>
               <div class="oc-silence-foot">
                 <span>{{ s.inMin > 0 ? `${Math.round(s.inMin / 60)} 小时后开始` : '已生效' }} · {{ s.by }} 设</span>
-                <button class="btn btn-sm btn-ghost" @click="extendSilence(s)">延长 30 分</button>
+                <AButton
+                  size="sm"
+                  variant="ghost"
+                  :loading="extendBusy === s.id"
+                  :disabled="extendBusy !== null"
+                  @click="extendSilence(s)"
+                >
+                  延长 30 分
+                </AButton>
               </div>
             </div>
             <p class="oc-exc-note">静默期内告警照常记录，只是不推送。它不会让故障消失，只是让你晚点知道。</p>
           </div>
+          </template>
         </aside>
       </div>
 
       <!-- ============ 值班动作 ============ -->
-      <div class="oc-history">
+      <div v-if="!loadFailed" class="oc-history">
         <div class="oc-sec-head">
           <h3>最近值班动作</h3>
           <span class="oc-sec-sub">排班、换班、催办、升级、静默的审计记录</span>
         </div>
         <div class="oc-his-list">
-          <div v-if="!history.length" class="oc-his">
-            <span class="oc-his-at">暂无记录</span>
-            <span class="oc-his-who">还没有排班或交接动作，先在班表里安排值班人。</span>
-          </div>
-          <div v-for="(h, hi) in history" :key="hi" class="oc-his">
-            <span class="oc-his-at">{{ atText(h.atMinAgo) }}</span>
-            <span class="oc-his-who">{{ h.summary }}</span>
-            <span class="oc-his-count">{{ h.by }}</span>
-          </div>
+          <template v-if="firstLoading">
+            <div v-for="n in 3" :key="n" class="oc-his oc-his--mirror" aria-busy="true">
+              <span class="sk-b oc-m-histime" />
+              <span class="sk-b oc-m-hissum" />
+              <span class="sk-b oc-m-hisby" />
+            </div>
+          </template>
+          <template v-else>
+            <div v-if="!history.length" class="oc-his">
+              <span class="oc-his-at">暂无记录</span>
+              <span class="oc-his-who">还没有排班或交接动作，先在班表里安排值班人。</span>
+            </div>
+            <div v-for="(h, hi) in history" :key="hi" class="oc-his">
+              <span class="oc-his-at">{{ atText(h.atMinAgo) }}</span>
+              <span class="oc-his-who">{{ h.summary }}</span>
+              <span class="oc-his-count">{{ h.by }}</span>
+            </div>
+          </template>
         </div>
       </div>
 
@@ -364,8 +541,8 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">取消</button>
-          <button class="btn btn-primary" :disabled="acting" @click="doSwap">{{ acting ? '提交中' : '确认换班' }}</button>
+          <AButton :disabled="acting" @click="modal = null">取消</AButton>
+          <AButton variant="primary" :loading="acting" :disabled="acting" @click="doSwap">确认换班</AButton>
         </template>
       </AppModal>
 
@@ -386,9 +563,9 @@
               <select v-model="silence.target">
                 <option>全部告警</option>
                 <option>证书</option>
-                <option>解析</option>
+                <option value="解析">解析记录</option>
                 <option>站点</option>
-                <option>账户</option>
+                <option value="账户">解析账户</option>
               </select>
             </div>
           </div>
@@ -413,8 +590,8 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">取消</button>
-          <button class="btn btn-primary" :disabled="acting" @click="doSilence">{{ acting ? '提交中' : '开始静默' }}</button>
+          <AButton :disabled="acting" @click="modal = null">取消</AButton>
+          <AButton variant="primary" :loading="acting" :disabled="acting" @click="doSilence">开始静默</AButton>
         </template>
       </AppModal>
 
@@ -442,8 +619,10 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">再等等</button>
-          <button class="btn btn-primary" :disabled="acting || !escalateTo" @click="doEscalate">{{ acting ? '提交中' : `升级给 ${escalateTo || '…'}` }}</button>
+          <AButton :disabled="acting" @click="modal = null">再等等</AButton>
+          <AButton variant="primary" :loading="acting" :disabled="acting || !escalateTo" @click="doEscalate">
+            {{ `升级给 ${escalateTo || '…'}` }}
+          </AButton>
         </template>
       </AppModal>
 
@@ -471,12 +650,13 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="acting" @click="modal = null">取消</button>
-          <button class="btn btn-primary" :disabled="acting || !shiftDraft.username" @click="saveShift">{{ acting ? '保存中' : '保存排班' }}</button>
+          <AButton :disabled="acting" @click="modal = null">取消</AButton>
+          <AButton variant="primary" :loading="acting" :disabled="acting || !shiftDraft.username" @click="saveShift">
+            保存排班
+          </AButton>
         </template>
       </AppModal>
 
-      <div v-if="toastText" class="oc-toast" :class="toastTone">{{ toastText }}</div>
     </div>
   </section>
 </template>
@@ -501,7 +681,10 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   ackSay,
   ackState,
@@ -534,9 +717,13 @@ import {
 
 const router = useRouter();
 
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
 const acting = ref(false);
 const busy = ref(0);
+const extendBusy = ref<number | null>(null);
 const days = ref<ShiftDay[]>([]);
 const handoff = ref<HandoffItem[]>([]);
 const escalations = ref<EscalationStep[]>([]);
@@ -546,6 +733,8 @@ const silences = ref<Silence[]>([]);
 const alarms = ref<Alarm[]>([]);
 const history = ref<any[]>([]);
 const members = ref<Person[]>([]);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !days.value.length && !firstLoading.value);
 const canManage = ref(false);
 const me = ref<{ name: string; role: string }>({ name: 'ops', role: '运维' });
 const now = ref(new Date());
@@ -561,17 +750,7 @@ const swap = reactive({ offset: 1, withWho: '', reason: '' });
 const shiftDraft = reactive({ offset: 0, role: 'primary' as ShiftRole, username: '' });
 const silence = reactive({ target: '全部告警', minutes: 60, reason: '' });
 
-const toastText = ref('');
-const toastTone = ref('ok');
-let toastTimer: any = null;
 let timer: any = null;
-
-function toast(text: string, tone = 'ok') {
-  toastText.value = text;
-  toastTone.value = tone;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastText.value = ''), 2600);
-}
 
 const roles: ShiftRole[] = ['primary', 'secondary', 'lead'];
 
@@ -601,6 +780,12 @@ const sortedHandoff = computed(() => [...handoff.value].sort((a, b) => {
   return b.atMinAgo - a.atMinAgo;
 }));
 const alarmStats = computed(() => alarmStat(alarms.value));
+/** 告警类型标签：后端 / mock 按短值归类（解析 / 账户），页面显示为完整术语 */
+function kindLabel(k: string) {
+  if (k === '解析') return '解析记录';
+  if (k === '账户') return '解析账户';
+  return k;
+}
 const leavesToday = computed(() => leaves.value.filter((l) => curOffset.value >= l.fromOffset && curOffset.value <= l.toOffset));
 
 function hhmm(sec: number): string {
@@ -675,7 +860,7 @@ function mySlotOf(d: ShiftDay) {
 function cellClick(d: ShiftDay, role: ShiftRole) {
   if (!canManage.value) {
     const s = slotOf(d, role);
-    toast(s ? `${dayLabel(d.offset, now.value)} ${dateLabel(d.offset, now.value)} · ${ROLE_META[role].label} · ${s.person.name}` : '只有管理员可以调整排班', 'ok');
+    appToast.info(s ? `${dayLabel(d.offset, now.value)} ${dateLabel(d.offset, now.value)} · ${ROLE_META[role].label} · ${s.person.name}` : '只有管理员可以调整排班');
     return;
   }
   const s = slotOf(d, role);
@@ -686,26 +871,31 @@ function cellClick(d: ShiftDay, role: ShiftRole) {
 }
 
 async function saveShift() {
-  if (!shiftDraft.username) return;
+  if (!shiftDraft.username || acting.value) return;
+  const who = shiftDraft.username;
+  const day = `${dayLabel(shiftDraft.offset, now.value)} ${dateLabel(shiftDraft.offset, now.value)} · ${ROLE_META[shiftDraft.role].label}`;
   acting.value = true;
   try {
     const res = await api<any>('POST', '/oncall/shift', { ...shiftDraft });
-    if (res?.code !== 0) throw new Error(res?.msg || '保存失败');
-    toast(res?.msg || '排班已保存');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '保存失败');
     modal.value = null;
     await load(true);
+    appToast.ok(`已保存排班：${day} · ${who}`);
   } catch (e: any) {
-    toast(e?.message || '保存失败', 'danger');
+    appToast.error(`保存排班失败（${day}）：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
 }
 
 /* ---------------- 加载 ---------------- */
-async function load(silent = false) {
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<any>('GET', '/oncall/overview', undefined, { cache: false });
+    const res = await api<any>('GET', '/oncall/overview', undefined, { cache: false, force });
     const d = res?.data ?? res;
     if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
     days.value = d?.days || [];
@@ -720,13 +910,20 @@ async function load(silent = false) {
     canManage.value = !!d?.canManage;
     if (d?.me) me.value = d.me;
     now.value = new Date();
+    loadedOnce.value = true;
+    loadError.value = false;
     if (swap.offset && !myDays.value.some((x) => x.offset === swap.offset)) {
       swap.offset = myDays.value[0]?.offset ?? 1;
     }
   } catch (e: any) {
-    toast(e?.message || '加载失败', 'danger');
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error('刷新失败，当前显示的是上一次的排班与告警');
+    }
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -739,14 +936,15 @@ function toggle(id: number) {
 }
 
 async function nag(h: HandoffItem) {
+  if (busy.value) return;
   busy.value = h.id;
   try {
     const res = await api<any>('POST', '/oncall/nag', { id: h.id });
-    if (res?.code !== 0) throw new Error(res?.msg || '操作失败');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '操作失败');
     h.nags = (res?.data ?? res)?.nags ?? h.nags + 1;
-    toast(`已提醒 ${h.to}，第 ${h.nags} 次`);
+    appToast.ok(`已催办 ${h.to}：「${h.title}」第 ${h.nags} 次`);
   } catch (e: any) {
-    toast(e?.message || '操作失败', 'danger');
+    appToast.error(`催办「${h.title}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     busy.value = 0;
   }
@@ -760,17 +958,19 @@ function askEscalate(h: HandoffItem) {
 }
 
 async function doEscalate() {
-  if (!escalateItem.value) return;
+  if (!escalateItem.value || !escalateTo.value || acting.value) return;
+  const item = escalateItem.value;
+  const to = escalateTo.value;
   acting.value = true;
   try {
-    const res = await api<any>('POST', '/oncall/escalate', { id: escalateItem.value.id, to: escalateTo.value });
-    if (res?.code !== 0) throw new Error(res?.msg || '操作失败');
-    escalateItem.value.escalatedTo = escalateTo.value;
-    toast(res?.msg || `已升级给 ${escalateTo.value}`);
+    const res = await api<any>('POST', '/oncall/escalate', { id: item.id, to });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '操作失败');
+    item.escalatedTo = to;
     modal.value = null;
     await load(true);
+    appToast.ok(`已将「${item.title}」升级给 ${to}`);
   } catch (e: any) {
-    toast(e?.message || '操作失败', 'danger');
+    appToast.error(`升级「${item.title}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
@@ -838,20 +1038,20 @@ const swapIssues = computed(() =>
 );
 
 async function doSwap() {
+  if (acting.value) return;
   touched.value = true;
-  if (swapIssues.value.some((i) => i.level === 'error')) {
-    toast('先把下面的问题补上', 'warn');
-    return;
-  }
+  if (swapIssues.value.some((i) => i.level === 'error')) return;
+  const withWho = swap.withWho;
+  const day = `${dayLabel(swap.offset, now.value)} ${dateLabel(swap.offset, now.value)}`;
   acting.value = true;
   try {
-    const res = await api<any>('POST', '/oncall/swap', { withWho: swap.withWho, offset: swap.offset, reason: swap.reason });
-    if (res?.code !== 0) throw new Error(res?.msg || '提交失败');
-    toast(res?.msg || '换班已完成');
+    const res = await api<any>('POST', '/oncall/swap', { withWho, offset: swap.offset, reason: swap.reason });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '提交失败');
     modal.value = null;
     await load(true);
+    appToast.ok(`已换班：${day} 与 ${withWho} 互换`);
   } catch (e: any) {
-    toast(e?.message || '提交失败', 'danger');
+    appToast.error(`换班失败（${day}）：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
@@ -871,34 +1071,38 @@ const silenceIssues = computed(() =>
 );
 
 async function doSilence() {
+  if (acting.value) return;
   touched.value = true;
-  if (silenceIssues.value.some((i) => i.level === 'error')) {
-    toast('补上范围或原因', 'warn');
-    return;
-  }
+  if (silenceIssues.value.some((i) => i.level === 'error')) return;
+  const target = silence.target;
+  const minutes = silence.minutes;
   acting.value = true;
   try {
     const res = await api<any>('POST', '/oncall/silence', { ...silence });
-    if (res?.code !== 0) throw new Error(res?.msg || '提交失败');
-    toast(res?.msg || `已静默 ${silence.minutes} 分钟，期间告警仍会记录`);
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '提交失败');
     modal.value = null;
     await load(true);
+    appToast.ok(`已静默「${target}」${minutes} 分钟，期间告警仍会记录`);
   } catch (e: any) {
-    toast(e?.message || '提交失败', 'danger');
+    appToast.error(`静默「${target}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     acting.value = false;
   }
 }
 
 async function extendSilence(s: Silence) {
+  if (extendBusy.value !== null) return;
+  extendBusy.value = s.id;
   try {
     const res = await api<any>('POST', '/oncall/silence/extend', { id: s.id });
-    if (res?.code !== 0) throw new Error(res?.msg || '操作失败');
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '操作失败');
     s.durationMin = res?.data?.durationMin ?? s.durationMin + 30;
     s.extended = res?.data?.extended ?? s.extended + 1;
-    toast(res?.msg || '已延长 30 分钟');
+    appToast.ok(`已把「${s.target}」的静默延长 30 分钟`);
   } catch (e: any) {
-    toast(e?.message || '操作失败', 'danger');
+    appToast.error(`延长「${s.target}」的静默失败：${e?.message || '请稍后重试'}`);
+  } finally {
+    extendBusy.value = null;
   }
 }
 
@@ -924,7 +1128,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   clearInterval(timer);
-  clearTimeout(toastTimer);
 });
 </script>
 
@@ -1368,17 +1571,49 @@ onBeforeUnmount(() => {
 .oc-m-main { font-size: 13px; font-weight: 500; line-height: 1.55; margin-bottom: 8px; }
 .oc-m-ask { margin: 0 0 12px; font-size: 11px; color: var(--text-3); line-height: 1.65; }
 
-/* ---------------- toast ---------------- */
-.oc-toast {
-  position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom));
-  transform: translateX(-50%); z-index: 90;
-  padding: 9px 16px; border-radius: var(--r-pill); font-size: 12px;
-  background: var(--surface-3); color: var(--text);
-  border: 1px solid var(--line-2); box-shadow: var(--shadow);
-  max-width: calc(100% - 32px); text-align: center;
-}
-.oc-toast.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 34%, transparent); }
-.oc-toast.warn { color: var(--warn); }
+/* ---------------- 首屏镜像骨架 / 错误态 ---------------- */
+.oc-brief--mirror { color: var(--text-3); }
+.oc-m-bico { width: 30px; height: 30px; border-radius: 9px; flex: 0 0 auto; }
+.oc-m-btitle { display: block; width: 40%; height: 12px; border-radius: 6px; }
+.oc-m-bsub { display: block; width: 66%; height: 9px; margin-top: 4px; }
+.oc-m-bbtn { width: 108px; height: 26px; border-radius: 8px; flex: 0 0 auto; }
+.oc-m-kpi { display: inline-block; width: 52px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.oc-m-kpid { display: block; width: 74%; height: 9px; border-radius: 5px; margin-top: 1px; }
+.oc-duty--mirror .oc-duty-bar { background: transparent; }
+.oc-m-bar { margin-top: 2px; }
+.oc-m-progress { display: block; width: 38%; height: 100%; border-radius: 2px; }
+.oc-m-ava { width: 52px; height: 52px; border-radius: 50%; flex: 0 0 auto; }
+.oc-m-kicker { display: block; width: 132px; height: 10px; border-radius: 5px; }
+.oc-m-name { display: block; width: 168px; height: 20px; border-radius: 7px; margin-top: 9px; }
+.oc-m-sub { display: block; width: 210px; height: 10px; border-radius: 5px; margin-top: 7px; }
+.oc-m-clock { display: block; width: 64px; height: 20px; border-radius: 6px; margin-left: auto; }
+.oc-m-clocksub { display: block; width: 84px; height: 8px; border-radius: 4px; margin-top: 5px; margin-left: auto; }
+.oc-m-avasm { width: 26px; height: 26px; border-radius: 50%; flex: 0 0 auto; }
+.oc-m-role { display: block; width: 42%; height: 11px; border-radius: 5px; }
+.oc-m-rolesub { display: block; width: 68%; height: 8px; border-radius: 4px; margin-top: 4px; }
+.oc-m-roletag { width: 54px; height: 18px; border-radius: 6px; flex: 0 0 auto; }
+.oc-m-sechead { display: inline-block; width: 112px; height: 12px; border-radius: 6px; }
+.oc-m-daylab { display: block; width: 60%; height: 10px; border-radius: 5px; }
+.oc-m-daysub { display: block; width: 76%; height: 8px; border-radius: 4px; margin-top: 3px; }
+.oc-m-rolelab { display: block; width: 60%; height: 10px; border-radius: 5px; }
+.oc-cell--mirror { cursor: default; background: transparent; border: 1px dashed color-mix(in srgb, var(--text) 10%, transparent); }
+.oc-m-cell { width: 72%; height: 14px; border-radius: 5px; }
+.oc-m-kind { width: 38px; height: 16px; border-radius: 5px; flex: 0 0 auto; }
+.oc-m-htitle { flex: 1; height: 12px; border-radius: 6px; max-width: 52%; }
+.oc-m-hack { width: 74px; height: 16px; border-radius: 5px; flex: 0 0 auto; }
+.oc-hitem--mirror { cursor: default; }
+.oc-m-slines { padding: 2px 14px 12px; }
+.oc-m-sline { display: block; height: 10px; border-radius: 5px; margin-top: 8px; }
+.oc-m-sline.short { width: 62%; }
+.oc-card--mirror .oc-sec-head { padding-bottom: 4px; }
+.oc-his--mirror { cursor: default; }
+.oc-m-histime { width: 48px; height: 10px; border-radius: 5px; flex: 0 0 auto; }
+.oc-m-hissum { flex: 1; height: 10px; border-radius: 5px; }
+.oc-m-hisby { width: 40px; height: 10px; border-radius: 5px; flex: 0 0 auto; }
+.oc-loaderr { border-radius: var(--r-lg); box-shadow: var(--shadow-sm); padding: 46px 20px; }
+.oc-loaderr svg { width: 26px; height: 26px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: .85; }
+.oc-loaderr b { font-size: 13.5px; color: var(--text); }
+.oc-loaderr span { font-size: 12px; color: var(--text-3); line-height: 1.6; max-width: 420px; }
 
 /* ---------------- 响应式 ---------------- */
 @container (max-width: 1180px) {
@@ -1438,6 +1673,5 @@ onBeforeUnmount(() => {
   .oc-h-row { grid-template-columns: 1fr; gap: 2px; }
   .oc-alist { padding: 0 8px 8px; }
   .oc-his { padding: 8px 10px; }
-  .oc-toast { bottom: calc(80px + env(safe-area-inset-bottom)); }
 }
 </style>

@@ -7,13 +7,16 @@
     :busy="saving"
     @close="close"
   >
-    <div v-if="loading" class="te-skel">
-      <div v-for="i in 5" :key="i" class="te-skel-row" />
+    <div v-if="loading" class="te-form te-form--mirror" aria-busy="true" aria-label="正在加载任务参数">
+      <div v-for="i in 5" :key="i" class="te-m-row">
+        <span class="sk-b te-m-label" />
+        <span class="sk-b te-m-ctl" :class="{ short: i === 2 || i === 4 }" />
+      </div>
     </div>
 
     <div v-else-if="loadError" class="te-error">
       <p>{{ loadError }}</p>
-      <button class="btn btn-sm" @click="load">重试</button>
+      <AButton size="sm" :loading="loading" :disabled="loading" @click="load">重试</AButton>
     </div>
 
     <template v-else>
@@ -24,10 +27,10 @@
     </template>
 
     <template #foot>
-      <button class="btn" :disabled="saving" @click="close">取消</button>
-      <button class="btn btn-primary" :disabled="saving || loading" @click="submit">
-        {{ saving ? '保存中…' : task ? '保存修改' : cloneFrom ? '创建副本' : '创建任务' }}
-      </button>
+      <AButton :disabled="saving" @click="close">取消</AButton>
+      <AButton variant="primary" :loading="saving" :disabled="loading" @click="submit">
+        {{ task ? '保存修改' : cloneFrom ? '创建副本' : '创建任务' }}
+      </AButton>
     </template>
   </AppModal>
 </template>
@@ -56,6 +59,7 @@ import {
   type FormCtx,
 } from '../taskForm';
 import AppModal from './AppModal.vue';
+import AButton from './AButton.vue';
 import SchemaForm from './SchemaForm.vue';
 
 const props = defineProps<{
@@ -248,17 +252,31 @@ onMounted(load);
 </script>
 
 <style scoped>
-.te-skel {
+/* 首次加载镜像骨架：与 SchemaForm 的「字段标签 + 输入控件」上下结构一致 */
+.te-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  padding: 2px 0 6px;
 }
-.te-skel-row {
-  height: 48px;
+.te-m-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.te-m-label {
+  display: block;
+  width: 86px;
+  height: 10px;
+}
+.te-m-ctl {
+  display: block;
+  width: 100%;
+  height: 34px;
   border-radius: 9px;
-  background: linear-gradient(90deg, var(--surface-2), color-mix(in srgb, var(--text) 7%, var(--surface-2)), var(--surface-2));
-  background-size: 200% 100%;
-  animation: shimmer 1.5s linear infinite;
+}
+.te-m-ctl.short {
+  width: 64%;
 }
 
 .te-error {

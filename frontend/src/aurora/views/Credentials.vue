@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="credentials">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />Providers / Key Rotation</div>
@@ -10,19 +11,27 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load">
-          <RefreshOutline />{{ loading ? '读取中' : '重新体检' }}
-        </button>
-        <button class="btn" @click="router.push('/v2/credentials/revoke')">
+        <AButton :loading="loading" @click="load">
+          <RefreshOutline />重新体检
+        </AButton>
+        <AButton @click="router.push('/v2/credentials/revoke')">
           <AlertCircleOutline />应急吊销
-        </button>
-        <button class="btn btn-primary" :disabled="!queue.length" @click="openSchedule(queue[0])">
+        </AButton>
+        <AButton variant="primary" :disabled="!queue.length || firstLoad" @click="openSchedule(queue[0])">
           <CalendarOutline />排下一次
-        </button>
+        </AButton>
       </div>
     </div>
 
-    <div v-if="!loading" class="ck-brief" :class="brief.tone">
+    <div v-if="firstLoad" class="ck-brief ck-brief-mirror" aria-busy="true" aria-label="正在读取凭据体检结果">
+      <span class="sk-b ck-m-bic" />
+      <div class="ck-brief-t">
+        <span class="sk-b ck-m-bt" />
+        <span class="sk-b ck-m-bs" />
+      </div>
+      <span class="sk-b ck-m-bn" />
+    </div>
+    <div v-else-if="!loadError || loadedOnce" class="ck-brief" :class="brief.tone">
       <component :is="brief.tone === 'ok' ? CheckmarkCircleOutline : brief.tone === 'danger' ? AlertCircleOutline : WarningOutline" />
       <div class="ck-brief-t">
         <b>{{ brief.title }}</b>
@@ -34,31 +43,78 @@
     <div class="kpi-row">
       <div class="kpi accent">
         <div class="l"><KeyOutline />在管钥匙</div>
-        <div class="v tnum">{{ liveCount }}</div>
-        <div class="d">{{ exCount }} 把不轮换 · {{ totalImpact }} 个资源</div>
+        <div class="v tnum"><span v-if="firstLoad" class="sk-b ck-m-num" /><template v-else>{{ liveCount }}</template></div>
+        <div class="d"><span v-if="firstLoad" class="sk-b ck-m-desc" /><template v-else>{{ exCount }} 把不轮换 · {{ totalImpact }} 个资源</template></div>
       </div>
       <div class="kpi" :class="{ 'kpi-danger': counts.fail > 0 }">
         <div class="l"><AlertCircleOutline />已失效</div>
-        <div class="v tnum">{{ counts.fail }}</div>
-        <div class="d">{{ counts.fail ? '现在就已经调不通' : '没有失效的凭据' }}</div>
+        <div class="v tnum"><span v-if="firstLoad" class="sk-b ck-m-num" /><template v-else>{{ counts.fail }}</template></div>
+        <div class="d"><span v-if="firstLoad" class="sk-b ck-m-desc" /><template v-else>{{ counts.fail ? '现在就已经调不通' : '没有失效的凭据' }}</template></div>
       </div>
       <div class="kpi" :class="{ 'kpi-danger': counts.overdue > 0 }">
         <div class="l"><TimeOutline />超期未换</div>
-        <div class="v tnum">{{ counts.overdue }}</div>
-        <div class="d">{{ counts.overdue ? `最久 ${worstOverdue} 天` : '全部在承诺周期内' }}</div>
+        <div class="v tnum"><span v-if="firstLoad" class="sk-b ck-m-num" /><template v-else>{{ counts.overdue }}</template></div>
+        <div class="d"><span v-if="firstLoad" class="sk-b ck-m-desc" /><template v-else>{{ counts.overdue ? `最久 ${worstOverdue} 天` : '全部在轮换周期内' }}</template></div>
       </div>
       <div class="kpi">
-        <div class="l"><WarningOutline />没有周期</div>
-        <div class="v tnum">{{ counts.none }}</div>
-        <div class="d">{{ counts.none ? '等于承诺永不更换' : '每把都设了周期' }}</div>
+        <div class="l"><WarningOutline />未设轮换周期</div>
+        <div class="v tnum"><span v-if="firstLoad" class="sk-b ck-m-num" /><template v-else>{{ counts.none }}</template></div>
+        <div class="d"><span v-if="firstLoad" class="sk-b ck-m-desc" /><template v-else>{{ counts.none ? '等于一直不轮换' : '每把都设了轮换周期' }}</template></div>
       </div>
     </div>
 
-    <div v-if="loading" class="ck-list">
-      <div v-for="n in 5" :key="n" class="card ck-row ck-skeleton">
-        <div class="sk-logo" />
-        <div style="flex: 1"><div class="sk-line" /><div class="sk-line short" /></div>
+    <div v-if="firstLoad" class="ck-grid ck-mirror" aria-busy="true" aria-label="正在读取凭据轮换">
+      <div class="ck-left">
+        <div class="section-title">待处理<span class="sk-b ck-m-count" /></div>
+        <div class="ck-list">
+          <div v-for="n in 5" :key="n" class="ck-row ck-m-row">
+            <span class="ck-logo sk-b ck-m-logo" />
+            <div class="ck-main">
+              <div class="ck-t">
+                <span class="sk-b ck-m-name" />
+                <span class="sk-b ck-m-tail" />
+              </div>
+              <div class="ck-s"><span class="sk-b ck-m-sub" /></div>
+              <div class="ck-bar"><span class="sk-b ck-m-bar" /></div>
+              <div class="ck-m"><span class="sk-b ck-m-meta" /></div>
+            </div>
+            <div class="ck-state">
+              <span class="sk-b ck-m-chip" />
+              <span class="sk-b ck-m-lt" />
+            </div>
+            <span class="sk-b ck-m-go ck-go" />
+          </div>
+        </div>
       </div>
+      <aside class="ck-side">
+        <div class="card ck-card">
+          <div class="ck-card-h">
+            <span class="sk-b ck-m-ch" />
+            <span class="sk-b ck-m-chn" />
+          </div>
+          <div class="ck-days">
+            <div v-for="n in 4" :key="n" class="ck-day">
+              <div class="ck-day-h"><span class="sk-b ck-m-day" /></div>
+              <div class="ck-day-b"><span class="sk-b ck-m-pill" /></div>
+            </div>
+          </div>
+        </div>
+        <div class="card ck-card">
+          <div class="ck-card-h"><span class="sk-b ck-m-ch" /></div>
+          <div class="ck-days">
+            <div v-for="n in 2" :key="n" class="ck-day">
+              <div class="ck-day-b"><span class="sk-b ck-m-broad" /></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div v-else-if="loadError && !loadedOnce" class="card ck-error">
+      <AlertCircleOutline />
+      <b>凭据轮换数据加载失败</b>
+      <span>请检查后端服务后重试；其它页面不受影响。</span>
+      <AButton variant="primary" :loading="loading" @click="load">重新体检</AButton>
     </div>
 
     <div v-else class="ck-grid">
@@ -69,15 +125,23 @@
         <div v-if="!queue.length" class="card ck-none">
           <CheckmarkCircleOutline />
           <b>没有需要处理的钥匙</b>
-          <span>全部在承诺周期内。下一次计划轮换在 {{ nextDueText }}。</span>
+          <span>全部在轮换周期内。下一次计划轮换在 {{ nextDueText }}。</span>
         </div>
 
         <div v-else class="ck-list">
           <div
-        v-for="k in queue"
-        :key="k.key"
-        v-row
-        class="ck-row" :class="{ flat: impactTotal(k.impact) === 0 }" @click="selected = k">
+            v-for="k in queue"
+            :key="k.key"
+            role="button"
+            tabindex="0"
+            v-row
+            class="ck-row"
+            :aria-label="`查看 ${k.name} 的轮换详情`"
+            :class="{ flat: impactTotal(k.impact) === 0 }"
+            @click="selected = k"
+            @keydown.enter="selected = k"
+            @keydown.space.prevent="selected = k"
+          >
             <div class="ck-logo" :style="{ background: providerMeta(k.type).color }">{{ providerMeta(k.type).initial }}</div>
 
             <div class="ck-main">
@@ -98,7 +162,7 @@
                   <i class="ck-dot" />{{ k.rotatedAt ? `上次轮换 ${shortDate(k.rotatedAt, today)}` : '从没轮换过' }}
                 </span>
                 <i class="ck-dot" />
-                {{ k.cycleDays ? `承诺 ${k.cycleDays} 天` : '未设周期' }}
+                {{ k.cycleDays ? `轮换周期 ${k.cycleDays} 天` : '未设轮换周期' }}
                 <span class="ck-imp-inline">{{ impactLine(k) }}</span>
               </div>
             </div>
@@ -111,17 +175,28 @@
               <div class="ck-imp">{{ impactLine(k) }}</div>
             </div>
 
-            <button class="btn btn-sm ck-go" @click.stop="openSchedule(k)">安排</button>
+            <AButton size="sm" class="ck-go" @click.stop="openSchedule(k)">安排</AButton>
           </div>
         </div>
 
         <div v-if="rest.length" class="ck-rest">
           <button class="ck-rest-h" @click="showRest = !showRest">
             <ChevronForwardOutline :class="{ open: showRest }" />
-            {{ showRest ? '收起' : `还有 ${rest.length} 把在周期内（展开看一眼）` }}
+            {{ showRest ? '收起' : `还有 ${rest.length} 把在轮换周期内（展开看一眼）` }}
           </button>
           <div v-if="showRest" class="ck-list">
-            <div v-for="k in rest" :key="k.key" v-row class="ck-row slim" @click="selected = k">
+            <div
+              v-for="k in rest"
+              :key="k.key"
+              role="button"
+              tabindex="0"
+              v-row
+              class="ck-row slim"
+              :aria-label="`查看 ${k.name} 的轮换详情`"
+              @click="selected = k"
+              @keydown.enter="selected = k"
+              @keydown.space.prevent="selected = k"
+            >
               <div class="ck-logo sm" :style="{ background: providerMeta(k.type).color }">{{ providerMeta(k.type).initial }}</div>
               <div class="ck-main">
                 <div class="ck-t">
@@ -227,7 +302,7 @@
               <div class="v">{{ selected.rotatedAt ? shortDate(selected.rotatedAt, today) : '从没换过' }}</div>
             </div>
             <div>
-              <div class="l">承诺周期</div>
+              <div class="l">轮换周期</div>
               <div class="v">{{ selected.cycleDays ? `${selected.cycleDays} 天` : '未设置' }}</div>
             </div>
             <div>
@@ -237,7 +312,7 @@
           </div>
 
           <p class="hint" style="margin: 10px 0 0">
-            {{ selected.cycleDays ? `计划轮换日 ${dueDayOf(selected)}，${leftTextOf(selected, today)}。` : '没有周期：这把钥匙从接入那天起就不会再变，直到有人手动处理。' }}
+            {{ selected.cycleDays ? `计划轮换日 ${dueDayOf(selected)}，${leftTextOf(selected, today)}。` : '未设轮换周期：这把钥匙从接入那天起就不会再变，直到有人手动处理。' }}
             {{ SCOPE_META[selected.scope].hint }}
           </p>
 
@@ -309,10 +384,10 @@
             </ul>
           </div>
       <template #foot>
-        <button class="btn" @click="go('/v2/providers')">去服务商页</button>
-        <button class="btn btn-primary" @click="openSchedule(selected)">
+        <AButton @click="go('/v2/providers')">去服务商页</AButton>
+        <AButton variant="primary" @click="openSchedule(selected)">
           <SwapHorizontalOutline />安排轮换
-        </button>
+        </AButton>
       </template>
     </AuroraDrawer>
 
@@ -385,14 +460,12 @@
       </div>
 
       <template #foot>
-        <button class="btn" :disabled="saving" @click="scheduling = null">取消</button>
-        <button class="btn btn-primary" :disabled="saving || !!formFrozen" @click="savePlan">
-          {{ saving ? '保存中…' : '排入日程' }}
-        </button>
+        <AButton :disabled="saving" @click="scheduling = null">取消</AButton>
+        <AButton variant="primary" :loading="saving" :disabled="saving || !!formFrozen" @click="savePlan">排入日程</AButton>
       </template>
     </AppModal>
 
-    <div v-if="toast" class="ck-toast" :style="toast.bad ? 'background:var(--danger);color:#fff' : ''">{{ toast.text }}</div>
+    <div v-if="toast" class="ck-toast" role="status" aria-live="polite" :style="toast.bad ? 'background:var(--danger);color:#fff' : ''">{{ toast.text }}</div>
   </section>
 </template>
 
@@ -414,6 +487,8 @@ import {
 } from '@vicons/ionicons5';
 import { api } from '../../api';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
 import { providerMeta } from '../lib';
 import AppModal from '../components/AppModal.vue';
 import {
@@ -445,6 +520,11 @@ const route = useRoute();
 const router = useRouter();
 
 const loading = ref(true);
+/** 成功拿到过一次数据才离开骨架；已有旧数据时刷新保留旧内容 */
+const loadedOnce = ref(false);
+const loadError = ref(false);
+let inflight = false;
+const firstLoad = computed(() => loading.value && !loadedOnce.value);
 const keys = ref<CredKey[]>([]);
 /** 告警中心里正在跟踪的凭据类告警：和本页同源，所以数字不会打架 */
 const credAlerts = ref<any[]>([]);
@@ -558,7 +638,7 @@ function go(path: string) {
 
 /* ---------------- 排期弹窗 ---------------- */
 
-const SRC_LABEL: Record<string, string> = { dns: '解析', cdn: '加速', cert: '证书' };
+const SRC_LABEL: Record<string, string> = { dns: 'DNS 解析', cdn: 'CDN 加速', cert: '证书' };
 
 const WINDOWS = [
   { key: 'low', label: '02:00 – 04:00', hint: '业务低谷' },
@@ -610,20 +690,19 @@ function openSchedule(k: CredKey) {
 }
 
 async function savePlan() {
-  if (!scheduling.value) return;
+  if (!scheduling.value || saving.value) return;
   saving.value = true;
   try {
     const res = await api<any>('POST', '/credentials/plan', {
       key: scheduling.value.key,
       ...form.value,
     });
-    if (res?.code === 0) {
-      plans.value = { ...plans.value, [scheduling.value.key]: res.data?.plan || form.value };
-      messageOk(res.msg || '已排入日程');
-      scheduling.value = null;
-    } else {
-      messageErr(res?.msg || '保存失败');
-    }
+    if (res?.code !== 0) throw new Error(res?.msg || '保存失败');
+    plans.value = { ...plans.value, [scheduling.value.key]: res.data?.plan || res.data || form.value };
+    messageOk(res?.msg || '已排入日程');
+    scheduling.value = null;
+  } catch (e: any) {
+    messageErr(e?.message || '保存失败，排期未生效');
   } finally {
     saving.value = false;
   }
@@ -670,25 +749,32 @@ function openAlert(a: any) {
 }
 
 async function load() {
+  if (inflight) return;
+  inflight = true;
   loading.value = true;
   try {
     const [res, al] = await Promise.all([
       api<any>('GET', '/credentials/overview'),
       api<any>('GET', '/credentials/alerts').catch(() => null),
     ]);
+    if (res?.code !== 0) throw new Error(res?.msg || '凭据体检数据读取失败');
     credAlerts.value = Array.isArray(al?.data) ? al.data : [];
-    if (res?.code === 0) {
-      const d = res.data || {};
-      keys.value = Array.isArray(d.keys) ? d.keys : [];
-      plans.value = d.plans || {};
-      history.value = d.history || {};
-      if (d.today) today.value = d.today;
-      // 从服务商页点「轮换记录」进来时，直接打开那一把钥匙
-      const want = String(route.query.key || '');
-      if (want) selected.value = keys.value.find((k) => k.key === want) || null;
-    }
+    const d = res.data || {};
+    keys.value = Array.isArray(d.keys) ? d.keys : [];
+    plans.value = d.plans || {};
+    history.value = d.history || {};
+    if (d.today) today.value = d.today;
+    // 从服务商页点「轮换记录」进来时，直接打开那一把钥匙
+    const want = String(route.query.key || '');
+    if (want) selected.value = keys.value.find((k) => k.key === want) || null;
+    loadError.value = false;
+    loadedOnce.value = true;
+  } catch {
+    loadError.value = true;
+    if (loadedOnce.value) messageErr('刷新失败，当前显示的是上一次的体检结果');
   } finally {
     loading.value = false;
+    inflight = false;
   }
 }
 
@@ -1549,27 +1635,191 @@ onMounted(load);
   box-shadow: var(--shadow-lg);
 }
 
-/* 骨架 */
-.ck-skeleton {
-  cursor: default;
+/* 首屏镜像骨架：与真实队列行（4 列）/ 侧栏卡片同结构 */
+.ck-mirror {
   pointer-events: none;
 }
-.sk-logo {
+.ck-m-row {
+  cursor: default;
+}
+.ck-m-row:hover {
+  border-color: var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.ck-m-logo {
   width: 38px;
   height: 38px;
   border-radius: 11px;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
+  flex: 0 0 auto;
 }
-.sk-line {
+.ck-m-row .ck-main {
+  min-width: 0;
+}
+.ck-m-name {
+  display: inline-block;
+  width: 42%;
+  height: 13px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+.ck-m-tail {
+  display: inline-block;
+  width: 64px;
+  height: 10px;
+  border-radius: 4px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+.ck-m-sub {
+  display: block;
+  width: 62%;
+  height: 10px;
+  border-radius: 4px;
+  margin-top: 8px;
+}
+.ck-m-bar {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 99px;
+  margin-top: 12px;
+}
+.ck-m-meta {
+  display: block;
+  width: 74%;
   height: 9px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-  margin-bottom: 7px;
-  width: 60%;
+  margin-top: 10px;
 }
-.sk-line.short {
-  width: 34%;
-  margin-bottom: 0;
+.ck-m-chip {
+  display: block;
+  width: 48px;
+  height: 20px;
+  border-radius: 99px;
+}
+.ck-m-lt {
+  display: block;
+  width: 64px;
+  height: 9px;
+  border-radius: 4px;
+  margin-top: 7px;
+}
+.ck-m-go {
+  display: block;
+  width: 48px;
+  height: 28px;
+  border-radius: 8px;
+}
+.ck-m-count {
+  display: inline-block;
+  width: 18px;
+  height: 10px;
+  margin-left: 6px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.ck-brief-mirror {
+  align-items: center;
+  border-color: var(--line);
+  background: var(--surface);
+}
+.ck-m-bic {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.ck-m-bt {
+  display: block;
+  width: 36%;
+  height: 12px;
+  border-radius: 4px;
+}
+.ck-m-bs {
+  display: block;
+  width: 72%;
+  height: 10px;
+  border-radius: 4px;
+  margin-top: 6px;
+}
+.ck-m-bn {
+  display: block;
+  width: 56px;
+  height: 10px;
+  border-radius: 4px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.ck-m-num {
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  border-radius: 5px;
+  vertical-align: middle;
+}
+.ck-m-desc {
+  display: inline-block;
+  width: 78%;
+  height: 10px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.ck-m-ch {
+  width: 84px;
+  height: 12px;
+  border-radius: 4px;
+}
+.ck-m-chn {
+  width: 48px;
+  height: 9px;
+  border-radius: 4px;
+  margin-left: auto;
+}
+.ck-m-day {
+  display: block;
+  width: 60px;
+  height: 11px;
+  border-radius: 4px;
+}
+.ck-m-pill {
+  display: inline-block;
+  width: 76px;
+  height: 20px;
+  border-radius: 99px;
+}
+.ck-m-broad {
+  display: block;
+  width: 100%;
+  height: 34px;
+  border-radius: 9px;
+}
+.ck-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 46px 20px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.ck-error > svg {
+  width: 26px;
+  height: 26px;
+  stroke: var(--danger);
+  fill: none;
+  stroke-width: 1.6;
+}
+.ck-error b {
+  font-size: 13px;
+  color: var(--text);
+}
+.ck-error span {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.ck-error .btn {
+  margin-top: 6px;
 }
 
 /* ---------------- 响应式 ---------------- */

@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
         <div class="eyebrow"><i />System / Integrations</div>
@@ -10,14 +11,23 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn" :disabled="loading" @click="load(true)">
-          <RefreshOutline />{{ loading ? '加载中' : '刷新' }}
-        </button>
-        <button class="btn btn-primary" @click="openCreate"><AddOutline />新建令牌</button>
+        <AButton :loading="loading" :disabled="loading" @click="load(true)">
+          <RefreshOutline />刷新
+        </AButton>
+        <AButton variant="primary" :disabled="firstLoading || loadFailed" @click="openCreate">
+          <AddOutline />新建令牌
+        </AButton>
       </div>
     </div>
 
-    <div class="kpi-row">
+    <div v-if="firstLoading" class="kpi-row" aria-busy="true" aria-label="正在加载令牌统计">
+      <div v-for="n in 4" :key="n" class="kpi">
+        <div class="l"><span class="sk-b it-m-klabel" /></div>
+        <div class="v tnum"><span class="sk-b it-m-kpi" /></div>
+        <div class="d"><span class="sk-b it-m-kpid" /></div>
+      </div>
+    </div>
+    <div v-else-if="!loadFailed" class="kpi-row">
       <div class="kpi accent">
         <div class="l"><KeyOutline />启用中的令牌</div>
         <div class="v tnum">{{ kpi.active }}<small>/ {{ kpi.total }}</small></div>
@@ -40,7 +50,22 @@
       </div>
     </div>
 
-    <div class="it-grid">
+    <div v-if="loadFailed" class="card empty-state it-loaderr">
+      <WarningOutline />
+      <b>令牌与审计数据加载失败</b>
+      <span>没有取到令牌列表、作用域与最近变更留痕；此时新建令牌可能重复，请检查网络或服务后重试。</span>
+      <AButton
+        size="sm"
+        variant="primary"
+        style="margin-top: 10px"
+        :loading="loading"
+        :disabled="loading"
+        @click="load(true)"
+      >
+        <RefreshOutline />重新加载
+      </AButton>
+    </div>
+    <div v-else class="it-grid">
       <div class="it-main">
         <!-- 令牌 -->
         <div class="card tk-card">
@@ -53,8 +78,30 @@
             </div>
           </div>
 
-          <div v-if="loading && !rows.length" class="tk-grid">
-            <div v-for="n in 4" :key="n" class="tk sk" />
+          <div v-if="firstLoading" class="tk-grid" aria-busy="true" aria-label="正在加载令牌">
+            <div v-for="n in 4" :key="n" class="tk tk--mirror">
+              <div class="tk-top">
+                <span class="sk-b it-m-name" />
+                <span class="sk-b it-m-state" />
+              </div>
+              <div class="tk-key">
+                <span class="sk-b it-m-code" />
+                <span class="sk-b it-m-exp" />
+              </div>
+              <div class="tk-scopes">
+                <span class="sk-b it-m-scope" />
+                <span class="sk-b it-m-scope sm" />
+              </div>
+              <div class="tk-meta">
+                <span class="sk-b it-m-meta" />
+                <span class="sk-b it-m-meta lg" />
+              </div>
+              <div class="tk-foot">
+                <span class="sk-b it-m-act" />
+                <span class="sk-b it-m-act" />
+                <span class="sk-b it-m-act danger" />
+              </div>
+            </div>
           </div>
           <div v-else-if="!rows.length" class="empty-state">
             <KeyOutline />
@@ -131,7 +178,16 @@
             <span>来源</span>
           </div>
 
-          <div class="cl-list">
+          <div v-if="firstLoading" class="cl-list" aria-busy="true" aria-label="正在加载变更留痕">
+            <div v-for="n in 3" :key="n" class="cl-row cl-row--mirror">
+              <span class="sk-b it-m-cltime cl-time" />
+              <span class="sk-b it-m-clact cl-act" />
+              <span class="sk-b it-m-cltk cl-tk" />
+              <span class="sk-b it-m-clres cl-res" />
+              <span class="sk-b it-m-clip cl-ip" />
+            </div>
+          </div>
+          <div v-else class="cl-list">
             <div v-for="a in audits" :key="a.id" class="cl-row" :class="{ bad: a.result !== 1 }">
               <span class="cl-time tnum">{{ shortTime(a.addtime) }}</span>
               <span class="cl-act">
@@ -145,7 +201,7 @@
             </div>
           </div>
 
-          <div v-if="!audits.length" class="cl-empty">最近 7 天没有令牌变更记录</div>
+          <div v-if="!firstLoading && !audits.length" class="cl-empty">最近 7 天没有令牌变更记录</div>
         </div>
       </div>
 
@@ -188,7 +244,15 @@
             <span class="sub">用户表里的单个 apikey 字段</span>
           </div>
           <div class="card-body lg-body">
-            <template v-if="legacy && legacy.prefix">
+            <template v-if="firstLoading">
+              <div class="lg-row">
+                <span class="sk-b it-m-lgkey" />
+                <span class="sk-b it-m-lgchip" />
+              </div>
+              <span class="sk-b it-m-lgline" />
+              <span class="sk-b it-m-lgbtn" />
+            </template>
+            <template v-else-if="legacy && legacy.prefix">
               <div class="lg-row">
                 <code>{{ maskPrefix(legacy.prefix) }}</code>
                 <span class="chip" :class="legacy.enabled ? 'ok' : 'neutral'">
@@ -198,9 +262,7 @@
               <p class="lg-note">
                 旧版密钥不设过期时间、不受作用域限制，只用于兼容老脚本与旧版 MCP 协议。
               </p>
-              <button class="btn btn-sm" :disabled="legacyBusy" @click="ask('disableLegacy')">
-                {{ legacyBusy ? '处理中…' : '停用旧版 Key' }}
-              </button>
+              <AButton size="sm" @click="ask('disableLegacy')">停用旧版 Key</AButton>
             </template>
             <div v-else class="lg-empty">当前账号没有旧版 API Key</div>
           </div>
@@ -212,7 +274,16 @@
             <h3>作用域</h3>
             <span class="sub">{{ scopeModules.length }} 个模块</span>
           </div>
-          <div class="card-body sc-body">
+          <div v-if="firstLoading" class="card-body sc-body" aria-busy="true" aria-label="正在加载作用域说明">
+            <div v-for="n in 4" :key="n" class="sc-row sc-row--mirror">
+              <span class="sk-b it-m-scchip" />
+              <div class="sc-txt">
+                <span class="sk-b it-m-sccode" />
+                <span class="sk-b it-m-scdesc" />
+              </div>
+            </div>
+          </div>
+          <div v-else class="card-body sc-body">
             <p class="sc-lead">
               每个模块可配 <code>:read</code> / <code>:write</code> / <code>:*</code>；全局可用
               <code>read</code>、<code>write</code> 或 <code>*</code>。
@@ -320,10 +391,10 @@
       <template #foot>
         <span class="cf-note">令牌变更会写入审计</span>
         <span style="flex: 1" />
-        <button class="btn" :disabled="formBusy" @click="formOpen = false">取消</button>
-        <button class="btn btn-primary" :disabled="formBusy" @click="saveForm">
-          {{ formBusy ? '处理中…' : editing ? '保存修改' : '创建令牌' }}
-        </button>
+        <AButton :disabled="formBusy" @click="formOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="formBusy" :disabled="formBusy" @click="saveForm">
+          {{ editing ? '保存修改' : '创建令牌' }}
+        </AButton>
       </template>
     </AppModal>
 
@@ -336,7 +407,7 @@
       :tone="actMeta.danger ? 'danger' : 'accent'"
       size="sm"
       @close="act = null"
-    >
+      :busy="actBusy">
       <p class="act-msg">{{ actMeta.message }}</p>
       <label class="fld act-pw">
         <span>登录密码</span>
@@ -351,10 +422,15 @@
       <div v-if="actErr" class="fld-err">{{ actErr }}</div>
       <template #foot>
         <span style="flex: 1" />
-        <button class="btn" :disabled="actBusy" @click="act = null">取消</button>
-        <button class="btn" :class="actMeta.danger ? 'btn-danger' : 'btn-primary'" :disabled="actBusy" @click="runAct">
-          {{ actBusy ? '处理中…' : actMeta.confirmText }}
-        </button>
+        <AButton :disabled="actBusy" @click="act = null">取消</AButton>
+        <AButton
+          :variant="actMeta.danger ? 'danger' : 'primary'"
+          :loading="actBusy"
+          :disabled="actBusy"
+          @click="runAct"
+        >
+          {{ actMeta.confirmText }}
+        </AButton>
       </template>
     </AppModal>
 
@@ -379,11 +455,10 @@
       </div>
       <template #foot>
         <span style="flex: 1" />
-        <button class="btn btn-primary" @click="clearSecret">我已保存</button>
+        <AButton variant="primary" @click="clearSecret">我已保存</AButton>
       </template>
     </AppModal>
 
-    <div class="it-toast" :class="{ show: !!hint }">{{ hint }}</div>
   </section>
 </template>
 
@@ -401,7 +476,10 @@ import {
   WarningOutline,
 } from '@vicons/ionicons5';
 import { api } from '../../api';
+import AButton from '../components/AButton.vue';
 import AppModal from '../components/AppModal.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import {
   CREATE_LIMIT_PER_HOUR,
   MODULES,
@@ -440,22 +518,19 @@ const DAY_OPTIONS = [
   { label: '永久', value: 0 },
 ];
 
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !loading.value);
 const rows = ref<ApiKeyRow[]>([]);
 const audits = ref<any[]>([]);
 const legacy = ref<LegacyKey | null>(null);
 const serverModules = ref<string[]>([]);
 const now = ref(Date.now());
-const hint = ref('');
 const tab = ref<'curl' | 'mcp'>('curl');
-let hintTimer: number | undefined;
 let clock: number | undefined;
-
-function toast(text: string) {
-  hint.value = text;
-  window.clearTimeout(hintTimer);
-  hintTimer = window.setTimeout(() => (hint.value = ''), 2600);
-}
 
 const kpi = computed(() => kpiOf(rows.value, now.value));
 const scopeModules = computed<ScopeModule[]>(() => {
@@ -491,40 +566,48 @@ const activeSnippet = computed(() => {
 });
 
 async function load(force = false) {
-  if (loading.value) return;
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
   now.value = Date.now();
+  if (!loadedOnce.value) loadError.value = false;
   try {
     const [keysRes, scopeRes, auditRes] = await Promise.all([
       api<any>('GET', '/api-keys', undefined, { force }),
-      api<any>('GET', '/api-keys/scopes', undefined, { cache: 300000 }),
-      api<any>('GET', '/audit/logs', { module: 'apikeys', limit: 12 }, { cache: false }),
+      api<any>('GET', '/api-keys/scopes', undefined, { cache: 300000, force }),
+      api<any>('GET', '/audit/logs', { module: 'apikeys', limit: 12 }, { cache: false, force }),
     ]);
-    if (keysRes?.code === 0 && keysRes.data) {
+    if (keysRes?.code !== 0 && keysRes?.code !== undefined) throw new Error(keysRes?.msg || '令牌列表加载失败');
+    if (scopeRes?.code !== 0 && scopeRes?.code !== undefined) throw new Error(scopeRes?.msg || '作用域加载失败');
+    if (auditRes?.code !== 0 && auditRes?.code !== undefined) throw new Error(auditRes?.msg || '变更留痕加载失败');
+    if (keysRes?.data) {
       rows.value = (keysRes.data.list || []) as ApiKeyRow[];
       legacy.value = keysRes.data.legacy || { enabled: false, prefix: '' };
-    } else {
-      toast(keysRes?.msg || '令牌列表加载失败');
     }
-    if (scopeRes?.code === 0 && Array.isArray(scopeRes.data?.modules)) {
+    if (scopeRes.data?.modules && Array.isArray(scopeRes.data.modules)) {
       serverModules.value = scopeRes.data.modules.map(String);
     }
-    if (auditRes?.code === 0 && auditRes.data) {
-      audits.value = Array.isArray(auditRes.data.list) ? auditRes.data.list : [];
+    audits.value = Array.isArray(auditRes?.data?.list) ? auditRes.data.list : [];
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else {
+      appToast.error(`刷新令牌与审计失败：${e?.message || '请稍后重试'}`);
     }
-  } catch {
-    toast('加载失败，稍后再试');
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
 async function copy(text: string, what = '内容') {
   try {
     await navigator.clipboard.writeText(text);
-    toast(`${what}已复制`);
+    appToast.ok(`${what}已复制`);
   } catch {
-    toast('浏览器不允许写剪贴板，请手动选中');
+    appToast.error(`复制${what}失败：浏览器不允许写剪贴板，请手动选中`);
   }
 }
 
@@ -613,6 +696,7 @@ async function saveForm() {
       : await api('POST', '/api-keys', body);
     if (res?.code !== 0) {
       formErr.value = res?.msg || '保存失败';
+      appToast.error(`${wasEdit ? '保存' : '创建'}令牌「${name}」失败：${res?.msg || '请稍后重试'}`);
       return;
     }
     formOpen.value = false;
@@ -621,12 +705,14 @@ async function saveForm() {
       secret.value = String(res.data.key);
       secretName.value = name;
       secretMeta.value = { scopes, expires: form.expires || '' };
+      appToast.ok(`令牌「${name}」已创建，请保存这串一次性密钥`);
     } else {
-      toast(wasEdit ? `「${name}」已保存` : `「${name}」已创建`);
+      appToast.ok(`令牌「${name}」已保存`);
     }
     await load(true);
   } catch (e: any) {
     formErr.value = String(e?.message || '保存失败');
+    appToast.error(`${wasEdit ? '保存' : '创建'}令牌「${name}」失败：${e?.message || '请稍后重试'}`);
   } finally {
     formBusy.value = false;
   }
@@ -638,7 +724,6 @@ const act = ref<{ kind: ActKind; row?: ApiKeyRow } | null>(null);
 const actPw = ref('');
 const actErr = ref('');
 const actBusy = ref(false);
-const legacyBusy = ref(false);
 
 function renewDate(row: ApiKeyRow, nowMs = Date.now()): string {
   const ts = parseTime(row.expires_at);
@@ -725,6 +810,7 @@ async function runAct() {
   const pw = actPw.value;
   const id = a.row?.id || 0;
   const name = a.row?.name || '';
+  const actTitle = actMeta.value.title;
   try {
     let res: any;
     if (a.kind === 'revoke') res = await api('DELETE', `/api-keys/${id}`, { password: pw });
@@ -742,6 +828,7 @@ async function runAct() {
     else if (a.kind === 'revokeAll') res = await api('POST', '/api-keys/revoke-all', { password: pw });
     if (res?.code !== 0) {
       actErr.value = res?.msg || '操作失败';
+      appToast.error(`${actTitle}${name ? `「${name}」` : ''}失败：${res?.msg || '请稍后重试'}`);
       return;
     }
     act.value = null;
@@ -754,9 +841,10 @@ async function runAct() {
               : a.kind === 'revokeAll' ? `已停用 ${res.data?.count ?? ''} 把令牌及旧版 Key`
                 : '旧版 API Key 已停用';
     await load(true);
-    toast(done);
+    appToast.ok(done);
   } catch (e: any) {
     actErr.value = String(e?.message || '操作失败');
+    appToast.error(`${actTitle}${name ? `「${name}」` : ''}失败：${e?.message || '请稍后重试'}`);
   } finally {
     actBusy.value = false;
   }
@@ -776,7 +864,6 @@ onMounted(() => {
   clock = window.setInterval(() => (now.value = Date.now()), 60000);
 });
 onBeforeUnmount(() => {
-  window.clearTimeout(hintTimer);
   window.clearInterval(clock);
 });
 </script>
@@ -846,11 +933,6 @@ onBeforeUnmount(() => {
 .tk.disabled {
   opacity: 0.7;
   background: color-mix(in srgb, var(--surface-2) 34%, transparent);
-}
-.tk.sk {
-  height: 152px;
-  border-style: dashed;
-  background: color-mix(in srgb, var(--text) 4%, transparent);
 }
 
 .tk-top {
@@ -1542,29 +1624,40 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-/* ---------------- 提示 ---------------- */
-.it-toast {
-  position: fixed;
-  right: 28px;
-  bottom: 28px;
-  z-index: 90;
-  max-width: 320px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.5);
-  font-size: 12px;
-  color: var(--text);
-  opacity: 0;
-  transform: translateY(8px);
-  pointer-events: none;
-  transition: opacity 0.2s var(--ease), transform 0.2s var(--ease);
-}
-.it-toast.show {
-  opacity: 1;
-  transform: none;
-}
+/* ---------------- 首屏镜像骨架 / 错误态 ---------------- */
+.it-m-klabel { display: inline-block; width: 56px; height: 10px; border-radius: 5px; }
+.it-m-kpi { display: inline-block; width: 52px; height: 21px; border-radius: 6px; vertical-align: middle; }
+.it-m-kpid { display: inline-block; width: 76%; height: 9px; border-radius: 5px; margin-top: 3px; }
+.tk--mirror { cursor: default; }
+.tk--mirror::before { background: var(--line-2); }
+.it-m-name { width: 42%; height: 13px; border-radius: 5px; }
+.it-m-state { width: 54px; height: 19px; border-radius: 5px; margin-left: auto; flex: 0 0 auto; }
+.it-m-code { width: 44%; height: 12px; border-radius: 4px; }
+.it-m-exp { width: 24%; height: 9px; border-radius: 4px; margin-left: auto; }
+.it-m-scope { width: 60px; height: 18px; border-radius: 5px; }
+.it-m-scope.sm { width: 44px; }
+.it-m-meta { width: 38%; height: 9px; border-radius: 4px; }
+.it-m-meta.lg { width: 52%; }
+.it-m-act { width: 42px; height: 22px; border-radius: 6px; }
+.it-m-act.danger { width: 50px; margin-left: auto; }
+.cl-row--mirror { cursor: default; }
+.it-m-cltime { width: 64px; height: 10px; border-radius: 4px; }
+.it-m-clact { width: 44px; height: 16px; border-radius: 5px; }
+.it-m-cltk { width: 68%; height: 10px; border-radius: 4px; }
+.it-m-clres { width: 36px; height: 16px; border-radius: 5px; }
+.it-m-clip { width: 82px; height: 10px; border-radius: 4px; }
+.lg-body .it-m-lgkey { width: 46%; height: 12px; border-radius: 4px; }
+.lg-body .it-m-lgchip { width: 52px; height: 18px; border-radius: 5px; margin-left: auto; flex: 0 0 auto; }
+.it-m-lgline { display: block; width: 88%; height: 9px; border-radius: 4px; margin-top: 9px; }
+.it-m-lgbtn { display: block; width: 110px; height: 30px; border-radius: 8px; margin-top: 11px; }
+.sc-row--mirror { cursor: default; }
+.it-m-scchip { width: 54px; height: 18px; border-radius: 5px; flex: 0 0 auto; }
+.it-m-sccode { display: block; width: 30%; height: 10px; border-radius: 4px; }
+.it-m-scdesc { display: block; width: 78%; height: 9px; border-radius: 4px; margin-top: 5px; }
+.it-loaderr { border-radius: var(--r-lg); padding: 46px 20px; }
+.it-loaderr > svg { width: 26px; height: 26px; stroke: var(--warn); fill: none; stroke-width: 1.5; opacity: .85; }
+.it-loaderr b { font-size: 13.5px; color: var(--text); }
+.it-loaderr span { font-size: 12px; color: var(--text-3); line-height: 1.6; max-width: 460px; }
 
 /* ---------------- 响应式 ---------------- */
 @media (max-width: 1240px) {

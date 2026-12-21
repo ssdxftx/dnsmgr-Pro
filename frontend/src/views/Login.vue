@@ -6,12 +6,12 @@
     </div>
 
     <div v-if="sso.enabled && !needTotp" class="sso-entry">
-      <button class="btn btn-primary btn-block" type="button" :disabled="loadBusy" @click="goSso">
+      <AButton variant="primary" block :loading="ssoBusy" :disabled="ssoBusy || loadBusy" @click="goSso">
         使用企业账号登录{{ sso.provider ? `（${sso.provider}）` : '' }}
-      </button>
+      </AButton>
       <p v-if="sso.forceSso && !localFallback" class="sso-entry-hint">
         已启用强制单点登录；
-        <button type="button" class="alink" @click="localFallback = true">本地超级管理员应急登录</button>
+        <button type="button" class="btn-link" :disabled="ssoBusy" @click="useLocalFallback">本地超级管理员应急登录</button>
       </p>
       <div v-if="!sso.forceSso || localFallback" class="sso-divider"><span>或使用本地账号</span></div>
     </div>
@@ -28,6 +28,8 @@
           autocomplete="username"
           autocapitalize="off"
           spellcheck="false"
+          :aria-invalid="formError ? 'true' : undefined"
+          :aria-describedby="formError ? 'lg-err' : undefined"
         />
       </div>
       <div class="afield">
@@ -40,19 +42,28 @@
             :type="showPwd ? 'text' : 'password'"
             :placeholder="t('login.passwordPlaceholder')"
             autocomplete="current-password"
+            :aria-invalid="formError ? 'true' : undefined"
+            :aria-describedby="formError ? 'lg-err' : undefined"
           />
-          <button type="button" class="aeye" :aria-label="showPwd ? '隐藏密码' : '显示密码'" @click="showPwd = !showPwd">
+          <button
+            type="button"
+            class="aeye"
+            :aria-label="showPwd ? '隐藏密码' : '显示密码'"
+            :aria-pressed="showPwd"
+            @click="showPwd = !showPwd"
+          >
             <EyeOffOutline v-if="showPwd" />
             <EyeOutline v-else />
           </button>
         </div>
       </div>
-      <button class="btn btn-primary btn-block" type="submit" :disabled="loadBusy">
-        {{ loadBusy ? `${t('login.submit')}…` : t('login.submit') }}
-      </button>
+      <div v-if="formError" id="lg-err" class="anote danger auth-err" role="alert">{{ formError }}</div>
+      <AButton variant="primary" block type="submit" :loading="loadBusy" :disabled="loadBusy">
+        {{ t('login.submit') }}
+      </AButton>
     </form>
 
-    <form v-else novalidate @submit.prevent="onTotp">
+    <form v-else-if="needTotp" novalidate @submit.prevent="onTotp">
       <div class="anote info">{{ t('login.totpAlert') }}</div>
       <div class="afield">
         <label for="lg-totp">{{ t('login.totp') }}</label>
@@ -65,6 +76,8 @@
           inputmode="text"
           :placeholder="t('login.totpPlaceholder')"
           autocomplete="one-time-code"
+          :aria-invalid="formError ? 'true' : undefined"
+          :aria-describedby="formError ? 'lg-err' : undefined"
         />
       </div>
       <label class="acheck">
@@ -73,25 +86,35 @@
       </label>
       <p class="acheck-hint">{{ t('login.rememberHint') }}</p>
 
-      <button class="btn btn-primary btn-block" type="submit" :disabled="loadBusy">
-        {{ loadBusy ? `${t('login.verify')}…` : t('login.verify') }}
-      </button>
-      <button class="alink" type="button" @click="resetLogin">{{ t('login.backToLogin') }}</button>
+      <div v-if="formError" id="lg-err" class="anote danger auth-err" role="alert">{{ formError }}</div>
+      <AButton variant="primary" block type="submit" :loading="loadBusy" :disabled="loadBusy">
+        {{ t('login.verify') }}
+      </AButton>
+      <button class="alink" type="button" :disabled="loadBusy" @click="resetLogin">{{ t('login.backToLogin') }}</button>
     </form>
 
-    <button v-if="!needTotp && (!sso.forceSso || localFallback)" class="alink" type="button" @click="router.push('/register')">{{ t('login.toRegister') }}</button>
+    <button
+      v-if="!needTotp && (!sso.forceSso || localFallback)"
+      class="alink"
+      type="button"
+      :disabled="loadBusy || ssoBusy"
+      @click="router.push('/register')"
+    >
+      {{ t('login.toRegister') }}
+    </button>
   </AuthLayout>
 </template>
 
 <script setup lang="ts">
 import { toast } from '../aurora/toast';
-import { nextTick, onMounted, reactive, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { EyeOffOutline, EyeOutline } from '@vicons/ionicons5';
 import { api, setToken, setUser } from '../api';
 import { useAuthStore } from '../stores/auth';
 import AuthLayout from '../aurora/AuthLayout.vue';
+import AButton from '../aurora/components/AButton.vue';
 
 const { t } = useI18n();
 const router = useRouter();
@@ -101,6 +124,8 @@ const localFallback = ref(false);
 const auth = useAuthStore();
 
 const loadBusy = ref(false);
+const ssoBusy = ref(false);
+const formError = ref('');
 const showPwd = ref(false);
 const form = reactive({ username: '', password: '' });
 const needTotp = ref(false);
@@ -151,7 +176,23 @@ onMounted(async () => {
 });
 
 function goSso() {
+  if (ssoBusy.value || loadBusy.value) return;
+  formError.value = '';
+  ssoBusy.value = true;
+  window.addEventListener('pageshow', onPageShow);
   window.location.href = '/api/auth/sso/start';
+}
+
+/* 页面从浏览器往返缓存恢复（用户点了返回）时，把按钮的等待态复位 */
+function onPageShow(e: PageTransitionEvent) {
+  if (e.persisted) ssoBusy.value = false;
+}
+
+function useLocalFallback() {
+  if (ssoBusy.value) return;
+  formError.value = '';
+  localFallback.value = true;
+  nextTick(() => userEl.value?.focus());
 }
 
 async function doSuccess(res: any) {
@@ -177,35 +218,40 @@ async function doSuccess(res: any) {
 }
 
 async function onLogin() {
+  if (loadBusy.value) return;
+  formError.value = '';
   if (!form.username || !form.password) {
-    toast.warn(t('login.requiredInput'));
+    formError.value = t('login.requiredInput');
     return;
   }
   loadBusy.value = true;
   try {
     const res = await api<any>('POST', '/auth/login', form);
-    if (res.code === 0) {
+    if (res?.code === 0) {
       await doSuccess(res);
-    } else if (res.vcode === 2) {
+    } else if (res?.vcode === 2) {
       // 密码已经对了，但还需要一次二次验证；此时后端只发 pre_token
       needTotp.value = true;
       preToken.value = res.data?.pre_token || '';
       totpCode.value = '';
+      formError.value = '';
       await nextTick();
       totpEl.value?.focus();
     } else {
-      toast.error(res.msg);
+      formError.value = res?.msg || '登录失败，请稍后重试';
     }
   } catch (e: any) {
-    toast.error(e.message || t('login.networkError'));
+    formError.value = e?.message || t('login.networkError');
   } finally {
     loadBusy.value = false;
   }
 }
 
 async function onTotp() {
+  if (loadBusy.value) return;
+  formError.value = '';
   if (!totpCode.value) {
-    toast.warn(t('login.totpRequired'));
+    formError.value = t('login.totpRequired');
     return;
   }
   loadBusy.value = true;
@@ -215,15 +261,15 @@ async function onTotp() {
       code: totpCode.value,
       remember: remember.value,
     });
-    if (res.code === 0) {
+    if (res?.code === 0) {
       await doSuccess(res);
     } else {
-      toast.error(res.msg);
+      formError.value = res?.msg || '验证失败，请检查动态口令后重试';
       totpCode.value = '';
       totpEl.value?.focus();
     }
   } catch (e: any) {
-    toast.error(e.message || t('login.networkError'));
+    formError.value = e?.message || t('login.networkError');
   } finally {
     loadBusy.value = false;
   }
@@ -235,13 +281,16 @@ function resetLogin() {
   totpCode.value = '';
   remember.value = false;
   form.password = '';
+  formError.value = '';
   nextTick(() => userEl.value?.focus());
 }
+
+onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow));
 </script>
 
 <style scoped>
 .sso-entry { margin-bottom: 14px; }
-.sso-entry-hint { margin: 8px 0 0; font-size: 12px; color: var(--text-3); text-align: center; }
+.sso-entry-hint { margin: 8px 0 0; font-size: 12px; color: var(--text-3); text-align: center; line-height: 1.7; }
 .sso-divider { display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; color: var(--text-4); font-size: 12px; }
 .sso-divider::before, .sso-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 </style>

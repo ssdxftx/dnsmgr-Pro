@@ -4,7 +4,7 @@
       <div class="an-head">
         <MegaphoneOutline />
         <span>{{ t('announcement.modalTitle') }}</span>
-        <button class="x" type="button" :aria-label="t('common.close')" @click="dismissAll"><CloseOutline /></button>
+        <button class="x" type="button" :title="t('common.close')" :aria-label="t('common.close')" @click="dismissAll"><CloseOutline /></button>
       </div>
       <div class="an-body">
         <article v-for="item in visible" :key="item.id" class="an-item">
@@ -12,12 +12,12 @@
           <p class="t">{{ item.content }}</p>
           <div class="f">
             <span v-if="itemTime(item)">{{ t('announcement.updatedAt', { time: itemTime(item) }) }}</span>
-            <button class="btn btn-sm btn-ghost" type="button" @click="dismiss(item)">{{ t('announcement.confirm') }}</button>
+            <AButton size="sm" variant="ghost" @click="dismiss(item)">{{ t('announcement.confirm') }}</AButton>
           </div>
         </article>
       </div>
       <div v-if="visible.length > 1" class="an-foot">
-        <button class="btn btn-sm" type="button" @click="dismissAll">{{ t('announcement.closeAll') }}</button>
+        <AButton size="sm" @click="dismissAll">{{ t('announcement.closeAll') }}</AButton>
       </div>
     </div>
   </div>
@@ -28,6 +28,7 @@ import { onMounted, ref } from 'vue';
 import { CloseOutline, MegaphoneOutline } from '@vicons/ionicons5';
 import { useI18n } from 'vue-i18n';
 import { api } from '../api';
+import AButton from './components/AButton.vue';
 
 interface Announcement {
   id: number;

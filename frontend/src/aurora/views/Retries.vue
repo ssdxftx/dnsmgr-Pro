@@ -1,5 +1,6 @@
 <template>
   <section class="view is-active" data-view="retries">
+    <TopProgress :active="loading && loadedOnce" />
     <div class="rt-page">
       <div class="page-head">
         <div>
@@ -11,16 +12,36 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn" :disabled="loading" @click="load()">
-            <RefreshOutline />{{ loading ? '同步中' : '刷新' }}
-          </button>
-          <button class="btn" @click="openProbe"><FlaskOutline />试一条错误</button>
-          <button v-if="canManage" class="btn btn-primary" @click="openPolicy()"><AddOutline />新建策略</button>
+          <AButton :loading="loading" :disabled="loading" @click="load(true)">
+            <RefreshOutline />刷新
+          </AButton>
+          <AButton :disabled="firstLoading || loadFailed" @click="openProbe"><FlaskOutline />试一条错误</AButton>
+          <AButton
+            v-if="canManage || firstLoading"
+            variant="primary"
+            :disabled="firstLoading || loadFailed"
+            @click="openPolicy()"
+          >
+            <AddOutline />新建策略
+          </AButton>
         </div>
       </div>
 
       <!-- ============ 结论 ============ -->
-      <div class="rt-brief" :class="brief.tone">
+      <div
+        v-if="firstLoading"
+        class="rt-brief rt-brief--mirror"
+        aria-busy="true"
+        aria-label="正在加载重试结论"
+      >
+        <span class="sk-b rt-m-bico" />
+        <div class="rt-brief-t" style="flex: 1">
+          <span class="sk-b rt-m-btitle" />
+          <span class="sk-b rt-m-bsub" />
+        </div>
+        <span class="sk-b rt-m-bbtn" />
+      </div>
+      <div v-else-if="!loadFailed" class="rt-brief" :class="brief.tone">
         <div class="rt-brief-ico">
           <WarningOutline v-if="brief.tone === 'warn'" />
           <CheckmarkCircleOutline v-else />
@@ -37,28 +58,119 @@
       <div class="kpi-row">
         <div class="kpi">
           <div class="l"><WarningOutline /><span class="full">7 天失败</span><span class="short">失败</span></div>
-          <div class="v tnum">{{ totals.failed }}</div>
-          <div class="d">分布在 {{ sourceCount }} 类失败里</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b rt-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ totals.failed }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b rt-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>分布在 {{ sourceCount }} 类失败里</template>
+          </div>
         </div>
-        <div class="kpi accent">
+        <div class="kpi" :class="{ accent: !firstLoading && !loadFailed }">
           <div class="l"><CheckmarkCircleOutline /><span class="full">值得重试</span><span class="short">可试</span></div>
-          <div class="v tnum">{{ totals.retryable }}</div>
-          <div class="d">占 {{ pct(totals.retryable, totals.failed) }}%，其余重试也不会成功</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b rt-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ totals.retryable }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b rt-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>占 {{ pct(totals.retryable, totals.failed) }}%，其余重试也不会成功</template>
+          </div>
         </div>
         <div class="kpi">
           <div class="l"><PlayOutline /><span class="full">重试救回</span><span class="short">救回</span></div>
-          <div class="v tnum">{{ totals.saved }}</div>
-          <div class="d">{{ totals.retried ? `重试 ${totals.retried} 次，救回率 ${pct(totals.saved, totals.retried)}%` : '还没有重试记录' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b rt-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ totals.saved }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b rt-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ totals.retried ? `重试 ${totals.retried} 次，救回率 ${pct(totals.saved, totals.retried)}%` : '还没有重试记录' }}</template>
+          </div>
         </div>
-        <div class="kpi" :class="{ 'kpi-danger': totals.worse > 0 }">
+        <div class="kpi" :class="{ 'kpi-danger': !firstLoading && !loadFailed && totals.worse > 0 }">
           <div class="l"><WarningOutline /><span class="full">反而更糟</span><span class="short">更糟</span></div>
-          <div class="v tnum">{{ totals.worse }}</div>
-          <div class="d">{{ totals.worse ? '重试把问题放大了，详见下方案例' : '没有出现重试放大' }}</div>
+          <div class="v tnum">
+            <span v-if="firstLoading" class="sk-b rt-m-kpi" />
+            <template v-else-if="loadFailed">—</template>
+            <template v-else>{{ totals.worse }}</template>
+          </div>
+          <div class="d">
+            <span v-if="firstLoading" class="sk-b rt-m-kpid" />
+            <template v-else-if="loadFailed">加载失败，暂未取到</template>
+            <template v-else>{{ totals.worse ? '重试把问题放大了，详见下方案例' : '没有出现重试放大' }}</template>
+          </div>
         </div>
       </div>
 
+      <div v-if="loadFailed" class="card empty-state rt-loaderr">
+        <WarningOutline />
+        <b>重试策略与队列加载失败</b>
+        <span>没有取到重试策略、等待队列与近 7 天统计；已在队列里的重试仍会按原计划执行，请检查网络或服务后重试。</span>
+        <AButton
+          size="sm"
+          variant="primary"
+          style="margin-top: 10px"
+          :loading="loading"
+          :disabled="loading"
+          @click="load(true)"
+        >
+          <RefreshOutline />重新加载
+        </AButton>
+      </div>
+
+      <template v-else>
       <!-- ============ 分类 + 队列 ============ -->
       <div class="rt-split">
+        <template v-if="firstLoading">
+          <!-- 六类失败镜像骨架 -->
+          <div class="card rt-tax rt-tax--mirror" aria-busy="true" aria-label="正在加载失败分类">
+            <div class="rt-sec-head"><span class="sk-b rt-m-sechead" /></div>
+            <div class="rt-rows">
+              <div v-for="n in 6" :key="n" class="rt-row rt-row--mirror">
+                <div class="rt-row-main">
+                  <span class="sk-b rt-m-dot" />
+                  <div class="rt-name">
+                    <span class="sk-b rt-m-name" />
+                    <span class="sk-b rt-m-pattern" />
+                  </div>
+                  <span class="sk-b rt-m-verdict" />
+                  <span class="sk-b rt-m-num" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <!-- 等待队列镜像骨架 -->
+          <div class="card rt-queue rt-queue--mirror" aria-busy="true" aria-label="正在加载等待重试队列">
+            <div class="rt-sec-head">
+              <span class="sk-b rt-m-sechead" />
+              <span class="sk-b rt-m-secsub" style="margin-left: auto" />
+            </div>
+            <div v-for="n in 3" :key="n" class="rt-q rt-q--mirror">
+              <div class="rt-q-top">
+                <span class="sk-b rt-m-qattempt" />
+                <span class="sk-b rt-m-qtitle" />
+                <span class="sk-b rt-m-qcount" />
+              </div>
+              <span class="sk-b rt-m-qtarget" />
+              <span class="sk-b rt-m-qerr" />
+              <div class="rt-q-foot">
+                <span class="sk-b rt-m-qpolicy" />
+                <span class="rt-spacer" />
+                <span class="sk-b rt-m-qbtn" />
+                <span class="sk-b rt-m-qbtn" />
+              </div>
+            </div>
+          </div>
+        </template>
+        <template v-else>
         <!-- 六类失败 -->
         <div class="card rt-tax">
           <div class="rt-sec-head">
@@ -130,14 +242,30 @@
             <div class="rt-q-foot">
               <span class="rt-q-policy">{{ q.policyName }}</span>
               <span class="rt-spacer" />
-              <button class="btn btn-sm btn-ghost" :disabled="acting === q.id" @click="dropRetry(q)">放弃</button>
-              <button class="btn btn-sm" :disabled="acting === q.id" @click="retryNow(q)">立即重试</button>
+              <AButton
+                size="sm"
+                variant="ghost"
+                :loading="acting === q.id && actingAct === 'drop'"
+                :disabled="acting !== 0"
+                @click="dropRetry(q)"
+              >
+                放弃
+              </AButton>
+              <AButton
+                size="sm"
+                :loading="acting === q.id && actingAct === 'now'"
+                :disabled="acting !== 0"
+                @click="retryNow(q)"
+              >
+                立即重试
+              </AButton>
             </div>
           </div>
           <p class="rt-queue-note">
             倒计时到 0 不代表一定重试：策略关闭、任务被暂停、或总窗口已过，都会让它停在这里等人。
           </p>
         </div>
+        </template>
       </div>
 
       <!-- ============ 策略 ============ -->
@@ -146,7 +274,36 @@
         <span>一条策略 = 覆盖哪几类失败 + 等多久 + 试几次 + 用完之后做什么</span>
       </div>
 
-      <div class="rt-policies">
+      <div v-if="firstLoading" class="rt-policies rt-policies--mirror" aria-busy="true" aria-label="正在加载重试策略">
+        <article v-for="n in 2" :key="n" class="rt-policy rt-policy--mirror">
+          <header class="rt-p-head">
+            <span class="sk-b rt-m-pstate" />
+            <div class="rt-p-name">
+              <span class="sk-b rt-m-pname" />
+              <span class="sk-b rt-m-pnote" />
+            </div>
+            <span class="sk-b rt-m-pswitch" />
+          </header>
+          <div class="rt-p-body">
+            <div class="rt-p-tags">
+              <span class="sk-b rt-m-ptag" /><span class="sk-b rt-m-ptag" /><span class="sk-b rt-m-ptag" />
+            </div>
+            <div class="rt-bars rt-bars--mirror">
+              <div class="rt-bars-grid">
+                <div v-for="i in 4" :key="i" class="rt-bar-wrap">
+                  <span class="sk-b rt-m-bar" :style="{ height: 16 + ((i * 13) % 34) + 'px' }" />
+                </div>
+              </div>
+            </div>
+            <div class="rt-p-foot">
+              <span class="sk-b rt-m-pfoot" />
+              <span class="sk-b rt-m-pfoot sm" />
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div v-else class="rt-policies">
         <article v-for="p in policies" :key="p.id" class="rt-policy" :class="{ off: !p.enabled }">
           <header class="rt-p-head">
             <span class="rt-p-state" :class="p.enabled ? 'on' : 'off'" />
@@ -154,7 +311,16 @@
               <h4>{{ p.name }}</h4>
               <p>{{ p.note }}</p>
             </div>
-            <button v-if="canManage" class="rt-switch" :class="{ on: p.enabled }" :title="p.enabled ? '停用' : '启用'" @click="togglePolicy(p)">
+            <button
+              v-if="canManage"
+              class="rt-switch"
+              :class="{ on: p.enabled, 'is-busy': toggleBusy === p.id }"
+              :title="p.enabled ? '停用' : '启用'"
+              :disabled="toggleBusy !== null"
+              :aria-busy="toggleBusy === p.id ? 'true' : undefined"
+              :aria-label="`${p.enabled ? '停用' : '启用'}策略 ${p.name}`"
+              @click="togglePolicy(p)"
+            >
               <i />
             </button>
             <AuroraMenu v-if="canManage" :options="policyMenu(p)" @select="(k: string) => onPolicyMenu(String(k), p)">
@@ -194,7 +360,16 @@
               <span class="rt-p-stat">
                 7 天命中 <b>{{ p.hit7d || 0 }}</b> 次<template v-if="p.saved7d"> · 救回 <b>{{ p.saved7d }}</b></template>
               </span>
-              <button v-if="canManage" class="btn btn-sm btn-ghost rt-p-edit" @click="openPolicy(p)"><CreateOutline />编辑</button>
+              <AButton
+                v-if="canManage"
+                size="sm"
+                variant="ghost"
+                class="rt-p-edit"
+                :disabled="toggleBusy !== null"
+                @click="openPolicy(p)"
+              >
+                <CreateOutline />编辑
+              </AButton>
             </div>
           </div>
         </article>
@@ -207,7 +382,15 @@
             <h3>按类型的重试效果</h3>
             <span>7 天</span>
           </div>
-          <div class="rt-echart">
+          <div v-if="firstLoading" class="rt-echart" aria-busy="true" aria-label="正在加载按类型的重试效果">
+            <div v-for="n in 5" :key="n" class="rt-erow rt-erow--mirror">
+              <span class="sk-b rt-m-edot" />
+              <span class="sk-b rt-m-ename" />
+              <div class="rt-ebar"><span class="sk-b rt-m-ebase" /></div>
+              <span class="sk-b rt-m-enum" />
+            </div>
+          </div>
+          <div v-else class="rt-echart">
             <div v-for="s in stats" :key="s.cls" class="rt-erow">
               <span class="rt-edot" :style="{ background: FAIL_META[s.cls as FailClass].color }" />
               <span class="rt-ename">{{ FAIL_META[s.cls as FailClass].label }}</span>
@@ -236,6 +419,18 @@
             <h3>值得看的几次重试</h3>
             <span>好坏都有</span>
           </div>
+          <template v-if="firstLoading">
+            <div v-for="n in 3" :key="n" class="rt-case rt-case--mirror" aria-busy="true">
+              <div class="rt-case-top">
+                <span class="sk-b rt-m-cdot" />
+                <span class="sk-b rt-m-ctask" />
+                <span class="sk-b rt-m-cres" />
+              </div>
+              <span class="sk-b rt-m-cnote" />
+              <span class="sk-b rt-m-cmeta" />
+            </div>
+          </template>
+          <template v-else>
           <div v-if="!cases.length" class="rt-case">近 7 天还没有重试过的记录。失败作业命中策略入队并执行后会出现在这里。</div>
           <div v-for="(c, ci) in cases" :key="ci" class="rt-case" :class="c.result">
             <div class="rt-case-top">
@@ -246,6 +441,7 @@
             <p>{{ c.note }}</p>
             <span class="rt-case-at mono">{{ c.at }} · {{ FAIL_META[c.cls as FailClass].short }}</span>
           </div>
+          </template>
         </div>
       </div>
 
@@ -256,6 +452,7 @@
           所以「退避 + 上限」比「多试几次」重要——上限决定最长多久能发现真问题，退避决定会不会把对方打疼。
         </span>
       </div>
+      </template>
     </div>
 
     <!-- ============ 策略抽屉 ============ -->
@@ -267,7 +464,7 @@
       :title="form.id ? '编辑策略' : '新建策略'"
       subtitle="改完对下一次失败与队列中尚未派发的重试生效"
       @update:show="(v: boolean) => !v && closePolicy()"
-    >
+      :busy="saving">
       <template #icon><RepeatOutline /></template>
       <div @input="touched = true" @change="touched = true">
           <div class="rt-block">
@@ -387,10 +584,18 @@
       </div>
 
       <template #foot>
-        <button v-if="form.id" class="btn btn-ghost rt-danger" @click="askDelete(form.id)"><TrashOutline />删除</button>
+        <AButton
+          v-if="form.id"
+          variant="ghost"
+          class="rt-danger"
+          :disabled="saving"
+          @click="askDelete(form.id)"
+        >
+          <TrashOutline />删除
+        </AButton>
         <span class="rt-spacer" />
-        <button class="btn" :disabled="saving" @click="closePolicy">取消</button>
-        <button class="btn btn-primary" :disabled="saving" @click="savePolicy">{{ saving ? '保存中' : '保存' }}</button>
+        <AButton :disabled="saving" @click="closePolicy">取消</AButton>
+        <AButton variant="primary" :loading="saving" :disabled="saving" @click="savePolicy">保存</AButton>
       </template>
     </AuroraDrawer>
 
@@ -456,7 +661,6 @@
       @confirm="doDelete"
     />
 
-    <div v-if="toastText" class="rt-toast" :class="toastTone">{{ toastText }}</div>
   </section>
 </template>
 
@@ -483,8 +687,11 @@ import {
 } from '@vicons/ionicons5';
 import { api } from '../../api';
 import AppModal from '../components/AppModal.vue';
+import AButton from '../components/AButton.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import { KIND_META, KIND_ORDER, type TaskKind } from '../tasks';
 import { vSheet } from '../sheet';
 import {
@@ -508,9 +715,16 @@ import {
   type RetryPolicy,
 } from '../retries';
 
-const loading = ref(false);
+const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
+const loadFailed = computed(() => loadError.value && !firstLoading.value);
 const saving = ref(false);
 const acting = ref(0);
+const actingAct = ref<'' | 'now' | 'drop'>('');
+const toggleBusy = ref<number | null>(null);
 const policies = ref<RetryPolicy[]>([]);
 const queue = ref<RetryJob[]>([]);
 const canManage = ref(false);
@@ -542,16 +756,8 @@ const showProbe = ref(false);
 const probeText = ref('');
 const pendingDelete = ref<RetryPolicy | null>(null);
 
-const toastText = ref('');
-const toastTone = ref('ok');
-let toastTimer: any = null;
 let tickTimer: any = null;
-function toast(text: string, tone = 'ok') {
-  toastText.value = text;
-  toastTone.value = tone;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastText.value = ''), 2600);
-}
+let flashTimer: any = null;
 
 const classKeys: FailClass[] = ['transient', 'rate-limit', 'auth', 'not-ready', 'config', 'unreachable', 'unknown'];
 const kindKeys = KIND_ORDER;
@@ -568,20 +774,31 @@ const samples = [
 
 /* ---------------- 加载 ---------------- */
 
-async function load(silent = false) {
+async function load(force = false, silent = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   if (!silent) loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res = await api<any>('GET', '/retries/overview', undefined, { cache: false });
+    const res = await api<any>('GET', '/retries/overview', undefined, { cache: false, force });
+    if (res?.code !== 0 && res?.code !== undefined) throw new Error(res?.msg || '加载失败');
     const d = res?.data ?? res;
     policies.value = d?.policies || [];
     queue.value = d?.queue || [];
     stats.value = d?.stats || [];
     cases.value = d?.cases || [];
     canManage.value = !!d?.canManage;
-  } catch {
-    toast('加载失败，检查后端是否可用', 'danger');
+    loadedOnce.value = true;
+    loadError.value = false;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      loadError.value = true;
+    } else if (!silent) {
+      appToast.error('刷新失败，当前显示的是上一次的重试策略与队列');
+    }
   } finally {
-    if (!silent) loading.value = false;
+    loading.value = false;
+    inflight.value = false;
   }
 }
 
@@ -658,40 +875,51 @@ function barHeight(sec: number, p: RetryPolicy) {
 /* ---------------- 队列操作 ---------------- */
 
 async function retryNow(q: RetryJob) {
+  if (acting.value) return;
   acting.value = q.id;
+  actingAct.value = 'now';
   try {
     const res = await api<any>('POST', '/retries/queue', { id: q.id, action: 'now' });
     if (res?.code !== 0 && res?.code !== undefined) {
-      toast(res?.msg || '操作失败', 'danger');
+      appToast.error(`立即重试「${q.taskTitle}」失败：${res?.msg || '请稍后重试'}`);
       return;
     }
-    toast(res?.msg || `已立即重试「${q.taskTitle}」`);
+    appToast.ok(`已立即重试「${q.taskTitle}」`);
     await load(true);
     flash();
+  } catch {
+    appToast.error(`立即重试「${q.taskTitle}」失败：网络异常`);
   } finally {
     acting.value = 0;
+    actingAct.value = '';
   }
 }
 
 async function dropRetry(q: RetryJob) {
+  if (acting.value) return;
   acting.value = q.id;
+  actingAct.value = 'drop';
   try {
     const res = await api<any>('POST', '/retries/queue', { id: q.id, action: 'drop' });
     if (res?.code !== 0 && res?.code !== undefined) {
-      toast(res?.msg || '操作失败', 'danger');
+      appToast.error(`放弃「${q.taskTitle}」的重试失败：${res?.msg || '请稍后重试'}`);
       return;
     }
-    toast('已放弃这次重试');
+    appToast.ok(`已放弃「${q.taskTitle}」的下一次重试`);
     await load(true);
     flash();
+  } catch {
+    appToast.error(`放弃「${q.taskTitle}」的重试失败：网络异常`);
   } finally {
     acting.value = 0;
+    actingAct.value = '';
   }
 }
 
 function flash() {
   flashQueue.value = true;
-  setTimeout(() => (flashQueue.value = false), 900);
+  if (flashTimer) window.clearTimeout(flashTimer);
+  flashTimer = window.setTimeout(() => (flashQueue.value = false), 900);
 }
 
 function focusMisrouted() {
@@ -793,16 +1021,21 @@ const touched = ref(false);
 const issues = computed(() => (editing.value && touched.value ? validatePolicy(previewPolicy.value, policies.value) : []));
 
 async function togglePolicy(p: RetryPolicy) {
+  if (toggleBusy.value !== null) return;
+  const next = !p.enabled;
+  toggleBusy.value = p.id;
   try {
-    const res = await api<any>('POST', '/retries/toggle', { id: p.id, enabled: !p.enabled });
+    const res = await api<any>('POST', '/retries/toggle', { id: p.id, enabled: next });
     if (res?.code !== 0 && res?.code !== undefined) {
-      toast(res?.msg || '操作失败', 'danger');
+      appToast.error(`${next ? '启用' : '停用'}策略「${p.name}」失败：${res?.msg || '请稍后重试'}`);
       return;
     }
-    toast(p.enabled ? '已停用' : '已启用');
+    appToast.ok(`策略「${p.name}」已${next ? '启用' : '停用'}`);
     await load(true);
   } catch {
-    toast('操作失败', 'danger');
+    appToast.error(`${next ? '启用' : '停用'}策略「${p.name}」失败：网络异常`);
+  } finally {
+    toggleBusy.value = null;
   }
 }
 
@@ -827,40 +1060,44 @@ function askDelete(id: number) {
 }
 
 async function doDelete() {
-  if (!pendingDelete.value) return;
+  if (!pendingDelete.value || saving.value) return;
+  const target = pendingDelete.value;
   saving.value = true;
   try {
-    // 预览层没有单独的删除接口，交给 save 的 delete 语义太绕；这里直接调用
-    const res = await api<any>('POST', '/retries/delete', { id: pendingDelete.value.id });
+    const res = await api<any>('POST', '/retries/delete', { id: target.id });
     if (res?.code !== 0 && res?.code !== undefined) {
-      toast(res?.msg || '删除失败', 'danger');
+      appToast.error(`删除策略「${target.name}」失败：${res?.msg || '请稍后重试'}`);
       return;
     }
-    toast('已删除');
+    appToast.ok(`已删除策略「${target.name}」`);
     pendingDelete.value = null;
     editing.value = false;
     await load(true);
+  } catch {
+    appToast.error(`删除策略「${target.name}」失败：网络异常`);
   } finally {
     saving.value = false;
   }
 }
 
 async function savePolicy() {
+  if (saving.value) return;
   touched.value = true;
-  if (issues.value.some((x) => x.level === 'error')) {
-    toast('先把下面的问题改掉', 'warn');
-    return;
-  }
+  if (issues.value.some((x) => x.level === 'error')) return;
+  const isEdit = !!form.id;
+  const name = String(form.name || '').trim() || '未命名策略';
   saving.value = true;
   try {
     const res = await api<any>('POST', '/retries/save', { policy: { ...previewPolicy.value, enabled: form.enabled } });
     if (res?.code !== 0 && res?.code !== undefined) {
-      toast(res?.msg || '保存失败', 'danger');
+      appToast.error(`${isEdit ? '保存' : '创建'}策略「${name}」失败：${res?.msg || '请稍后重试'}`);
       return;
     }
-    toast(form.id ? '已保存' : '已创建');
+    appToast.ok(isEdit ? `已保存策略「${name}」` : `已创建策略「${name}」`);
     editing.value = false;
     await load(true);
+  } catch {
+    appToast.error(`${isEdit ? '保存' : '创建'}策略「${name}」失败：网络异常`);
   } finally {
     saving.value = false;
   }
@@ -898,7 +1135,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
   clearInterval(tickTimer);
-  clearTimeout(toastTimer);
+  if (flashTimer) window.clearTimeout(flashTimer);
 });
 </script>
 
@@ -1316,16 +1553,6 @@ onBeforeUnmount(() => {
 }
 
 /* ---------------- toast ---------------- */
-.rt-toast {
-  position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom));
-  transform: translateX(-50%); z-index: 90;
-  padding: 9px 16px; border-radius: var(--r-pill); font-size: 12px;
-  background: var(--surface-3); color: var(--text);
-  border: 1px solid var(--line-2); box-shadow: var(--shadow);
-}
-.rt-toast.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 34%, transparent); }
-.rt-toast.warn { color: var(--warn); }
-
 /* ---------------- 响应式 ---------------- */
 @container (max-width: 1180px) {
   .rt-split { grid-template-columns: 1fr; }
@@ -1372,7 +1599,6 @@ onBeforeUnmount(() => {
   .rt-p-body { padding: 0 13px 11px; }
   .rt-p-foot { flex-wrap: wrap; }
   .rt-p-edit { margin-left: auto; }
-  .rt-toast { bottom: calc(80px + env(safe-area-inset-bottom)); max-width: calc(100% - 32px); text-align: center; }
   .rt-samples { gap: 4px; }
   .rt-verdict { font-size: 9px; padding: 1px 5px; }
 }

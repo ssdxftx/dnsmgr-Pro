@@ -70,10 +70,10 @@
 
     <template #foot>
       <span class="left">{{ footHint }}</span>
-      <button class="btn" :disabled="busy" @click="close">取消</button>
-      <button class="btn btn-primary" :disabled="busy || !count" @click="apply">
-        {{ busy ? `保存中 ${done}/${total}` : count ? `调整 ${count} 个` : '调整时间' }}
-      </button>
+      <AButton :disabled="busy" @click="close">取消</AButton>
+      <AButton variant="primary" :loading="busy" :disabled="!count" @click="apply">
+        {{ count ? `调整 ${count} 个` : '调整时间' }}
+      </AButton>
     </template>
   </AppModal>
 </template>
@@ -82,6 +82,7 @@
 import { computed, reactive, ref } from 'vue';
 import { InformationCircleOutline, TimeOutline } from '@vicons/ionicons5';
 import AppModal from './AppModal.vue';
+import AButton from './AButton.vue';
 import { api } from '../../api';
 import { isTime, normalizeTime } from '../form';
 import { bodyFor, emptyCtx, endpointFor, initModel, loadFormCtx, type FormCtx } from '../taskForm';

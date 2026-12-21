@@ -210,10 +210,17 @@ export { rowsOf };
 
 /* ---------------- 取数与操作（任务中心 / 调度日历共用） ---------------- */
 export async function fetchTasks(): Promise<TaskVM[]> {
+  let failed = 0;
   const get = async (url: string) => {
     try {
-      return await api<any>('GET', url);
+      const res = await api<any>('GET', url);
+      if (res && typeof res === 'object' && 'code' in res && Number(res.code) !== 0) {
+        failed += 1;
+        return null;
+      }
+      return res;
     } catch {
+      failed += 1;
       return null;
     }
   };
@@ -224,6 +231,9 @@ export async function fetchTasks(): Promise<TaskVM[]> {
     get('/deploy/tasks?limit=100&offset=0'),
     get('/cdn/preheat-tasks?basic=1'),
   ]);
+  // 任一类任务取不到都不能静默丢掉：任务中心 / 调度日历要区分「没有任务」与「加载失败」，
+  // 少一类还显示正常列表，会让人以为那些任务被删了。
+  if (failed) throw new Error('任务数据加载失败');
   return adaptTasks({
     switch: rowsOf(sw),
     optimize: rowsOf(op),

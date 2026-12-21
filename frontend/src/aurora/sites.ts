@@ -254,7 +254,9 @@ export async function fetchSites(force = false): Promise<SiteSummary[]> {
 
 async function fetchSitesFromZones(): Promise<SiteSummary[]> {
   const res = await api<any>('GET', '/cdn/zones', undefined, { cache: false, force: true, timeout: 12000 });
-  const zones: any[] = res?.code === 0 && Array.isArray(res.data) ? res.data : [];
+  // 回退接口也拿不到数据时必须抛错：返回空数组会被当成「一个站点都没有」，把已有列表清空。
+  if (res?.code !== 0) throw new Error(res?.msg || '站点列表加载失败');
+  const zones: any[] = Array.isArray(res.data) ? res.data : [];
   return zones.map((z) => {
     const route = String(z.route || z.type || z.vendor || '');
     const status = siteStatus(z);
@@ -280,15 +282,23 @@ async function fetchSitesFromZones(): Promise<SiteSummary[]> {
   });
 }
 
-export async function fetchSite(id: string): Promise<SiteDetail | null> {
+export async function fetchSite(id: string, force = false): Promise<SiteDetail | null> {
+  let directErr: any = null;
   try {
-    const res = await api<any>('GET', `/cdn/sites/${encodeURIComponent(id)}`, undefined, { cache: false, timeout: 12000 });
+    const res = await api<any>('GET', `/cdn/sites/${encodeURIComponent(id)}`, undefined, { cache: false, force, timeout: 12000 });
     if (res?.code === 0 && res.data?.id) return res.data as SiteDetail;
-  } catch {
-    /* ignore */
+    if (res && res.code !== 0 && res.code !== -2) directErr = new Error(res.msg || '站点加载失败');
+  } catch (e) {
+    directErr = e;
   }
-  // 回退：站点信息从 zones 列表中找，域名与缓存无法聚合时留空
-  const list = await fetchSitesFromZones();
+  // 回退：站点信息从 zones 列表中找，域名与缓存无法聚合时留空。
+  // 只有 zones 也拿不到列表时才当作「加载失败」；zones 正常返回且没有这个 id 才是「确实不存在」。
+  let list: SiteSummary[];
+  try {
+    list = await fetchSitesFromZones();
+  } catch (e) {
+    throw directErr || e;
+  }
   const found = list.find((s) => s.id === id);
   if (!found) return null;
   return {

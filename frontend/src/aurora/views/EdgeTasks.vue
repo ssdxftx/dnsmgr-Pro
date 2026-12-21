@@ -1,6 +1,7 @@
 <template>
   <section class="view is-active" data-view="edge-tasks">
     <div class="eg-page">
+      <TopProgress :active="loading && loadedOnce" />
       <div class="page-head">
         <div>
           <div class="eyebrow"><i />Assets / Edge Tasks</div>
@@ -10,15 +11,23 @@
           </p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-sm" :disabled="loading" @click="load">
-            <RefreshOutline />刷新
-          </button>
-          <button class="btn btn-sm btn-primary" @click="openCreate"><AddOutline />新建任务</button>
+          <AButton size="sm" :loading="loading" @click="load(true)">
+            <RefreshOutline />刷新任务列表
+          </AButton>
+          <AButton size="sm" variant="primary" :disabled="firstLoading" @click="openCreate"><AddOutline />新建任务</AButton>
         </div>
       </div>
 
       <!-- 结论带 -->
-      <div v-if="brief" class="eg-brief" :class="brief.tone">
+      <div v-if="firstLoading" class="eg-brief eg-brief-mirror" aria-busy="true" aria-label="正在加载边缘任务概览">
+        <span class="sk-b eg-m-bico" />
+        <div class="eg-brief-t">
+          <span class="sk-b eg-m-bt" />
+          <span class="sk-b eg-m-bs" />
+        </div>
+        <span class="sk-b eg-m-bgo" />
+      </div>
+      <div v-else-if="brief" class="eg-brief" :class="brief.tone">
         <div class="eg-brief-ico">
           <CheckmarkCircleOutline v-if="brief.tone === 'calm'" />
           <AlertCircleOutline v-else />
@@ -37,27 +46,35 @@
       <div class="kpi-row">
         <div class="kpi">
           <div class="l"><RefreshOutline />今日刷新</div>
-          <div class="v tnum">{{ fmtNum(kpi?.refreshToday) }}<small>条</small></div>
-          <div class="d">今日提交 {{ fmtNum(kpi?.refreshToday ?? 0) }} 条 · 后端不提供配额接口</div>
+          <div class="v tnum"><span v-if="firstLoading" class="sk-b eg-m-kv" /><template v-else>{{ fmtNum(kpi?.refreshToday) }}<small>条</small></template></div>
+          <div class="d"><span v-if="firstLoading" class="sk-b eg-m-kd" /><template v-else>今日提交 {{ fmtNum(kpi?.refreshToday ?? 0) }} 条 · 后端不提供配额接口</template></div>
         </div>
-        <div class="kpi" :class="{ 'kpi-danger': (kpi?.failedPending ?? 0) > 0 }">
+        <div class="kpi" :class="{ 'kpi-danger': !firstLoading && (kpi?.failedPending ?? 0) > 0 }">
           <div class="l"><AlertCircleOutline />失败待重试</div>
-          <div class="v tnum">{{ kpi?.failedPending ?? '—' }}<small>条</small></div>
-          <div class="d">{{ kpi?.failedTasks ? `涉及 ${kpi.failedTasks} 个任务` : '没有失败的条目' }}</div>
+          <div class="v tnum"><span v-if="firstLoading" class="sk-b eg-m-kv" /><template v-else>{{ kpi?.failedPending ?? '—' }}<small>条</small></template></div>
+          <div class="d"><span v-if="firstLoading" class="sk-b eg-m-kd" /><template v-else>{{ kpi?.failedTasks ? `涉及 ${kpi.failedTasks} 个任务` : '没有失败的条目' }}</template></div>
         </div>
         <div class="kpi">
           <div class="l"><CloudDownloadOutline />预热受理率</div>
-          <div class="v tnum">{{ kpi?.preheatRate ?? '—' }}<small>%</small></div>
-          <div class="d">近 24 小时 · 平均提交 {{ kpi?.originMs || '—' }} ms</div>
+          <div class="v tnum"><span v-if="firstLoading" class="sk-b eg-m-kv" /><template v-else>{{ kpi?.preheatRate ?? '—' }}<small>%</small></template></div>
+          <div class="d"><span v-if="firstLoading" class="sk-b eg-m-kd" /><template v-else>近 24 小时 · 平均提交 {{ kpi?.originMs || '—' }} ms</template></div>
         </div>
         <div class="kpi">
           <div class="l"><TimeOutline />平均提交耗时</div>
-          <div class="v tnum">{{ kpi?.avgSec || '—' }}<small>秒</small></div>
-          <div class="d">P95 {{ kpi?.p95Sec ? fmtDur(kpi.p95Sec) : '—' }}</div>
+          <div class="v tnum"><span v-if="firstLoading" class="sk-b eg-m-kv" /><template v-else>{{ kpi?.avgSec || '—' }}<small>秒</small></template></div>
+          <div class="d"><span v-if="firstLoading" class="sk-b eg-m-kd" /><template v-else>P95 {{ kpi?.p95Sec ? fmtDur(kpi.p95Sec) : '—' }}</template></div>
         </div>
       </div>
 
-      <div class="eg-split">
+      <!-- 首次加载失败：给出错误与重试，不伪装成「还没有边缘任务」 -->
+      <div v-if="loadError && !o" class="card empty-state eg-loaderr">
+        <WarningOutline />
+        <div>边缘任务加载失败</div>
+        <span>请检查网络或后端服务后重试；页面不会把失败显示成空列表。</span>
+        <AButton size="sm" variant="primary" :loading="loading" @click="load(true)">重新加载</AButton>
+      </div>
+
+      <div v-else class="eg-split">
         <div class="eg-main">
           <div class="eg-bar">
             <div class="eg-seg">
@@ -70,11 +87,34 @@
             </span>
           </div>
 
-          <div v-if="loading && !o" class="eg-list">
-            <div v-for="i in 5" :key="i" class="eg-skel">
-              <span class="sk-b" style="width: 32px; height: 32px; border-radius: 8px" />
-              <span class="sk-b" style="width: 40%" />
-              <span class="sk-b" style="width: 120px" />
+          <div v-if="firstLoading" class="eg-list" aria-busy="true" aria-label="正在加载边缘任务">
+            <div v-for="i in 5" :key="i" class="eg-item eg-m-row">
+              <span class="sk-b eg-m-kind" />
+              <div class="eg-id">
+                <div class="eg-id-top">
+                  <span class="sk-b eg-m-title" />
+                  <span class="sk-b eg-m-chip" />
+                </div>
+                <div class="eg-id-sub">
+                  <span class="sk-b eg-m-sub" />
+                </div>
+              </div>
+              <div class="eg-prog">
+                <span class="sk-b eg-m-track" />
+                <div class="eg-prog-l">
+                  <span class="sk-b eg-m-pl" />
+                  <span class="sk-b eg-m-ps" />
+                </div>
+              </div>
+              <div class="eg-num">
+                <span class="sk-b eg-m-num" />
+                <span class="sk-b eg-m-cap" />
+              </div>
+              <div class="eg-when">
+                <span class="sk-b eg-m-num" />
+                <span class="sk-b eg-m-cap" />
+              </div>
+              <span class="sk-b eg-m-go" />
             </div>
           </div>
 
@@ -82,7 +122,7 @@
             <LayersOutline />
             <b>{{ o ? '没有符合条件的任务' : '还没有边缘任务' }}</b>
             <span>{{ o ? '换个筛选条件看看。' : '刷新缓存或预热内容，提交后会在这里看到下发到每个节点的进度。' }}</span>
-            <button v-if="!o" class="btn btn-sm" @click="openCreate"><AddOutline />新建任务</button>
+            <AButton v-if="!o" size="sm" @click="openCreate"><AddOutline />新建任务</AButton>
           </div>
 
           <div v-else class="eg-list">
@@ -136,13 +176,55 @@
                 <span>{{ t.status === 'running' ? `已用 ${fmtDur(t.durSec)}` : t.status === 'queued' ? '排队中' : `用时 ${fmtDur(t.durSec)}` }}</span>
               </div>
 
-              <ChevronForwardOutline class="eg-go" />
+              <button
+                v-if="t.status === 'failed' || t.status === 'partial'"
+                type="button"
+                class="eg-retry-btn"
+                :class="{ 'is-busy': retryBusy === t.id }"
+                :disabled="!!retryBusy || saving"
+                :title="`只重试 ${t.failed} 条失败项`"
+                @click.stop="retry(t)"
+              >
+                <RepeatOutline />
+              </button>
+              <ChevronForwardOutline v-else class="eg-go" />
             </article>
           </div>
         </div>
 
-        <!-- 右栏 -->
-        <aside class="eg-side">
+        <!-- 右栏：首屏镜像骨架 -->
+        <aside v-if="firstLoading" class="eg-side" aria-busy="true" aria-label="正在加载边缘任务侧栏">
+          <div class="card eg-card">
+            <div class="eg-card-h">
+              <b><span class="sk-b eg-m-h" /></b>
+              <span class="sk-b eg-m-hs" />
+            </div>
+            <div v-for="n in 4" :key="n" class="eg-card-line">
+              <span class="sk-b eg-m-k" />
+              <span class="sk-b eg-m-v" />
+            </div>
+          </div>
+          <div class="card eg-card">
+            <div class="eg-card-h">
+              <b><span class="sk-b eg-m-h" /></b>
+              <span class="sk-b eg-m-hs" />
+            </div>
+            <span class="sk-b eg-m-bars" />
+          </div>
+          <div class="card eg-card">
+            <div class="eg-card-h">
+              <b><span class="sk-b eg-m-h" /></b>
+              <span class="sk-b eg-m-hs" />
+            </div>
+            <div v-for="n in 2" :key="n" class="eg-card-line">
+              <span class="sk-b eg-m-dot2" />
+              <span class="sk-b eg-m-k" />
+              <span class="sk-b eg-m-v" />
+            </div>
+          </div>
+        </aside>
+
+        <aside v-else class="eg-side">
           <div class="card eg-card">
             <div class="eg-card-h">
               <b>执行方式</b>
@@ -197,7 +279,8 @@
                 <span class="eg-job-n tnum" :title="`${j.urls} 条内容`">{{ j.urls }}</span>
                 <button
                   class="eg-sw"
-                  :class="{ on: j.enabled }"
+                  :class="{ on: j.enabled, 'is-busy': jobBusyId === j.id }"
+                  :disabled="jobBusyId === j.id"
                   role="switch"
                   :aria-checked="j.enabled"
                   :title="j.enabled ? '暂停' : '启用'"
@@ -232,6 +315,7 @@
         <AuroraDrawer
           :show="true"
           size="lg"
+          :busy="retryBusy === sel.id"
           :meta="`${KIND_META[sel.kind].label} · #${sel.id}${sel.retryOf ? ` · 重试 #${sel.retryOf}` : ''}`"
           :title="sel.target"
           :subtitle="`${sel.site}${sel.provider && sel.provider !== '—' ? ` · ${sel.provider}` : ''}`"
@@ -330,12 +414,12 @@
           </div>
 
           <template #foot>
-            <button v-if="sel.failures.length" class="btn btn-sm btn-primary" :disabled="saving" @click="retry(sel)">
+            <AButton v-if="sel.failures.length" size="sm" variant="primary" :loading="retryBusy === sel.id" :disabled="!!retryBusy || saving" @click="retry(sel)">
               <RepeatOutline />重试 {{ sel.failed }} 条
-            </button>
-            <button class="btn btn-sm btn-ghost" @click="copyList(sel)"><CopyOutline />复制清单</button>
+            </AButton>
+            <AButton size="sm" variant="ghost" :loading="copying" :disabled="copying || !!retryBusy" @click="copyList(sel)"><CopyOutline />复制清单</AButton>
             <span style="flex: 1" />
-            <button class="btn btn-sm" @click="sel = null">关闭</button>
+            <AButton size="sm" :disabled="retryBusy === sel.id" @click="sel = null">关闭</AButton>
           </template>
         </AuroraDrawer>
       </div>
@@ -424,10 +508,10 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="saving" @click="creating = false">取消</button>
-          <button class="btn btn-primary" :disabled="saving" @click="submit">
-            {{ saving ? '提交中…' : parsed.count ? `提交 ${parsed.count} 条` : '提交' }}
-          </button>
+          <AButton :disabled="saving" @click="creating = false">取消</AButton>
+          <AButton variant="primary" :loading="saving" :disabled="saving" @click="submit">
+            {{ parsed.count ? `提交 ${parsed.count} 条` : '提交' }}
+          </AButton>
         </template>
       </AppModal>
 
@@ -484,12 +568,11 @@
         </div>
         <template #foot>
           <span class="left" />
-          <button class="btn" :disabled="saving" @click="jobEditing = null">取消</button>
-          <button class="btn btn-primary" :disabled="saving" @click="saveJob">{{ saving ? '保存中…' : '保存' }}</button>
+          <AButton :disabled="saving" @click="jobEditing = null">取消</AButton>
+          <AButton variant="primary" :loading="saving" :disabled="saving" @click="saveJob">保存</AButton>
         </template>
       </AppModal>
 
-      <div v-if="toastText" class="eg-toast">{{ toastText }}</div>
     </div>
   </section>
 </template>
@@ -514,6 +597,9 @@ import {
 import { api } from '../../api';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
 import AppModal from '../components/AppModal.vue';
+import AButton from '../components/AButton.vue';
+import TopProgress from '../components/TopProgress.vue';
+import { toast as appToast } from '../toast';
 import { vRow } from '../a11y';
 import {
   KIND_META,
@@ -538,14 +624,19 @@ import {
 } from '../edge';
 
 const loading = ref(true);
+const loadedOnce = ref(false);
+const loadError = ref(false);
+const inflight = ref(false);
 const o = ref<EdgeOverview | null>(null);
 const filter = ref<'all' | 'purge' | 'preheat' | 'fail'>('all');
 const sel = ref<EdgeTask | null>(null);
 const creating = ref(false);
 const saving = ref(false);
 const touched = ref(false);
-const toastText = ref('');
-let toastTimer: number | undefined;
+const retryBusy = ref(0);
+const copying = ref(false);
+const jobBusyId = ref(0);
+const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
 
 const FILTERS = [
   { key: 'all' as const, label: '全部' },
@@ -625,23 +716,39 @@ function codeTone(code: number): string {
   return 'muted';
 }
 
-async function load() {
+async function load(force = false) {
+  if (inflight.value) return;
+  inflight.value = true;
   loading.value = true;
+  if (!loadedOnce.value) loadError.value = false;
   try {
-    const res: any = await api('GET', '/edge/overview');
-    // 之前写的是 `res?.data ?? res`：404 时 data 为空，于是把 {code:-1,msg} 当成数据塞给了页面，
-    // 模板里一读 o.tasks.filter 就崩。取值必须认 code。
-    o.value = res?.code === 0 && res.data ? res.data : null;
+    const res: any = await api('GET', '/edge/overview', undefined, { cache: false, force });
+    // 取值必须认 code：404/异常时 data 为空，不能把 {code:-1,msg} 当成数据塞给页面。
+    if (res?.code !== 0 || !res.data) throw new Error(res?.msg || '边缘任务加载失败');
+    o.value = res.data;
+    loadedOnce.value = true;
+    loadError.value = false;
     if (sel.value) sel.value = o.value?.tasks.find((t) => t.id === sel.value!.id) || null;
+  } catch (e: any) {
+    if (!loadedOnce.value) {
+      o.value = null;
+      loadError.value = true;
+    } else {
+      toast('刷新失败，当前显示的是上一次的边缘任务', 'danger');
+    }
+    void e;
   } finally {
     loading.value = false;
+    inflight.value = false;
   }
 }
 
-function toast(text: string) {
-  toastText.value = text;
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toastText.value = ''), 2600);
+onMounted(() => load());
+
+function toast(text: string, tone = 'ok') {
+  if (tone === 'danger') appToast.error(text);
+  else if (tone === 'warn') appToast.warn(text);
+  else appToast.ok(text);
 }
 
 function open(t: EdgeTask) {
@@ -711,7 +818,7 @@ function setKind(k: 'purge' | 'preheat') {
 
 async function submit() {
   touched.value = true;
-  if (!formOk.value) return;
+  if (!formOk.value || saving.value) return;
   saving.value = true;
   try {
     const res: any = await api('POST', '/edge/submit', {
@@ -721,41 +828,47 @@ async function submit() {
       targets: form.value.scope === 'site' ? [] : parsed.value.list,
       note: [form.value.reason.trim(), form.value.note.trim()].filter(Boolean).join(' · '),
     });
-    if (res?.code !== 0) {
-      toast(res?.msg || '提交失败');
-      return;
-    }
+    if (res?.code !== 0) throw new Error(res?.msg || '提交失败');
     creating.value = false;
     toast(res.msg || '已提交，正在排队下发');
     await load();
+  } catch (e: any) {
+    toast(e?.message || '提交请求没有完成', 'danger');
   } finally {
     saving.value = false;
   }
 }
 
 async function retry(t: EdgeTask) {
-  saving.value = true;
+  if (retryBusy.value || saving.value) return;
+  retryBusy.value = t.id;
   try {
     const res: any = await api('POST', '/edge/retry', { id: t.id });
-    if (res?.code !== 0) {
-      toast(res?.msg || '重试失败');
-      return;
-    }
+    if (res?.code !== 0) throw new Error(res?.msg || '重试失败');
     toast(res.msg || '已重新提交失败项');
-    sel.value = null;
+    if (sel.value?.id === t.id) sel.value = null;
     await load();
+  } catch (e: any) {
+    toast(e?.message || '重试请求没有完成', 'danger');
   } finally {
-    saving.value = false;
+    retryBusy.value = 0;
   }
 }
 
 async function copyList(t: EdgeTask) {
+  if (copying.value) return;
+  copying.value = true;
   const text = t.failures.length ? t.failures.map((f) => f.url).join('\n') : `${t.site}\n${t.target}`;
   try {
-    await navigator.clipboard.writeText(text);
+    await Promise.all([
+      navigator.clipboard.writeText(text),
+      new Promise((r) => window.setTimeout(r, 200)),
+    ]);
     toast(t.failures.length ? `已复制 ${t.failures.length} 条失败地址` : '已复制任务信息');
   } catch {
-    toast('浏览器不允许写剪贴板');
+    toast('浏览器不允许写剪贴板', 'danger');
+  } finally {
+    copying.value = false;
   }
 }
 
@@ -775,17 +888,22 @@ function openJob(j: EdgeJob) {
 }
 
 async function toggleJob(j: EdgeJob) {
-  const res: any = await api('POST', '/edge/job/toggle', { id: j.id, enabled: !j.enabled });
-  if (res?.code !== 0) {
-    toast(res?.msg || '操作失败');
-    return;
+  if (jobBusyId.value) return;
+  jobBusyId.value = j.id;
+  try {
+    const res: any = await api('POST', '/edge/job/toggle', { id: j.id, enabled: !j.enabled });
+    if (res?.code !== 0) throw new Error(res?.msg || '操作失败');
+    toast(res.msg || '已更新');
+    await load();
+  } catch (e: any) {
+    toast(e?.message || '操作请求没有完成', 'danger');
+  } finally {
+    jobBusyId.value = 0;
   }
-  toast(res.msg || '已更新');
-  await load();
 }
 
 async function saveJob() {
-  if (!jobEditing.value) return;
+  if (!jobEditing.value || saving.value) return;
   saving.value = true;
   try {
     const res: any = await api('POST', '/edge/job/save', {
@@ -796,19 +914,16 @@ async function saveJob() {
       intervalMin: jobForm.value.intervalMin,
       enabled: jobForm.value.enabled,
     });
-    if (res?.code !== 0) {
-      toast(res?.msg || '保存失败');
-      return;
-    }
+    if (res?.code !== 0) throw new Error(res?.msg || '保存失败');
     jobEditing.value = null;
     toast('已保存');
     await load();
+  } catch (e: any) {
+    toast(e?.message || '保存请求没有完成', 'danger');
   } finally {
     saving.value = false;
   }
 }
-
-onMounted(load);
 </script>
 
 <style scoped>
@@ -984,7 +1099,7 @@ onMounted(load);
 .eg-item {
   display: grid;
   grid-template-areas: 'k i p n w g';
-  grid-template-columns: 34px minmax(0, 1fr) 142px 74px 86px 14px;
+  grid-template-columns: 34px minmax(0, 1fr) 142px 74px 86px 22px;
   align-items: center;
   gap: 13px;
   padding: 11px 13px;
@@ -1247,17 +1362,210 @@ onMounted(load);
   grid-area: g;
   width: 13px;
   height: 13px;
+  justify-self: center;
   stroke: var(--text-4);
   fill: none;
   stroke-width: 2;
 }
-.eg-skel {
+.eg-retry-btn {
+  grid-area: g;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-3);
+  cursor: pointer;
+}
+.eg-retry-btn:hover {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 34%, var(--line));
+}
+.eg-retry-btn svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+}
+.eg-retry-btn:disabled {
+  opacity: 0.55;
+}
+
+/* ---------- 首屏镜像骨架（阶段 7） ---------- */
+.eg-loaderr {
+  margin-top: 4px;
+}
+.eg-brief-mirror {
+  pointer-events: none;
+}
+.eg-m-bico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: 0 0 auto;
+}
+.eg-m-bt {
+  display: block;
+  width: 36%;
+  height: 12px;
+  border-radius: 5px;
+}
+.eg-m-bs {
+  display: block;
+  width: 64%;
+  height: 9px;
+  border-radius: 4px;
+  margin-top: 6px;
+}
+.eg-m-bgo {
+  width: 68px;
+  height: 28px;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+.eg-m-kv {
+  display: inline-block;
+  width: 46px;
+  height: 24px;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+.eg-m-kd {
+  display: inline-block;
+  width: 72%;
+  height: 9px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.eg-item.eg-m-row {
+  cursor: default;
+  pointer-events: none;
+}
+.eg-item.eg-m-row:hover {
+  border-color: var(--line);
+  background: var(--surface);
+}
+.eg-m-kind {
+  grid-area: k;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+.eg-m-title {
+  display: inline-block;
+  width: 40%;
+  height: 13px;
+  border-radius: 5px;
+}
+.eg-m-chip {
+  display: inline-block;
+  width: 56px;
+  height: 18px;
+  border-radius: 99px;
+}
+.eg-m-sub {
+  display: inline-block;
+  width: 46%;
+  height: 9px;
+  border-radius: 4px;
+}
+.eg-m-track {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 99px;
+}
+.eg-m-row .eg-prog-l {
+  margin-top: 8px;
+}
+.eg-m-pl {
+  display: inline-block;
+  width: 38px;
+  height: 9px;
+  border-radius: 4px;
+}
+.eg-m-ps {
+  display: inline-block;
+  width: 58px;
+  height: 8px;
+  border-radius: 4px;
+}
+.eg-m-num {
+  display: block;
+  width: 42px;
+  height: 14px;
+  border-radius: 5px;
+  margin-left: auto;
+}
+.eg-m-cap {
+  display: block;
+  width: 48px;
+  height: 8px;
+  border-radius: 4px;
+  margin: 5px 0 0 auto;
+}
+.eg-m-go {
+  grid-area: g;
+  width: 14px;
+  height: 10px;
+  border-radius: 4px;
+  justify-self: center;
+}
+.eg-card-line {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 16px 13px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.eg-card-line:last-child {
+  border-bottom: 0;
+}
+.eg-m-h {
+  display: inline-block;
+  width: 64px;
+  height: 11px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.eg-m-hs {
+  display: inline-block;
+  width: 48px;
+  height: 9px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+.eg-m-k {
+  display: inline-block;
+  width: 60px;
+  height: 9px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+.eg-m-v {
+  display: inline-block;
+  width: 44px;
+  height: 10px;
+  border-radius: 4px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.eg-m-bars {
+  display: block;
+  width: 100%;
+  height: 84px;
+  border-radius: 8px;
+}
+.eg-m-dot2 {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: 0 0 auto;
 }
 
 /* ---------- 右栏 ---------- */
@@ -2076,32 +2384,10 @@ onMounted(load);
   font-size: 10px;
   color: var(--danger);
 }
-.eg-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
-  z-index: 90;
-  padding: 8px 14px;
-  border-radius: 9px;
-  background: var(--surface-3);
-  border: 1px solid var(--line-3);
-  color: var(--text);
-  font-size: 11.5px;
-  box-shadow: var(--shadow-lg, 0 18px 40px -18px rgba(0, 0, 0, 0.6));
-  animation: eg-in var(--dur-2) var(--ease);
-}
-@keyframes eg-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 8px);
-  }
-}
-
 /* ---------- 响应式 ---------- */
 @media (max-width: 1240px) {
   .eg-item {
-    grid-template-columns: 34px minmax(0, 1fr) 124px 70px 14px;
+    grid-template-columns: 34px minmax(0, 1fr) 124px 70px 22px;
     grid-template-areas: 'k i p n g';
   }
   .eg-when {
@@ -2143,7 +2429,7 @@ onMounted(load);
 }
 @media (max-width: 900px) {
   .eg-item {
-    grid-template-columns: 32px minmax(0, 1fr) 14px;
+    grid-template-columns: 32px minmax(0, 1fr) 22px;
     grid-template-areas: 'k i g' 'p p p';
     row-gap: 9px;
     padding: 12px 13px;
@@ -2158,6 +2444,13 @@ onMounted(load);
   .eg-kind {
     width: 32px;
     height: 32px;
+  }
+  .eg-m-kind {
+    width: 32px;
+    height: 32px;
+  }
+  .eg-m-go {
+    display: none;
   }
 }
 @media (max-width: 760px) {
