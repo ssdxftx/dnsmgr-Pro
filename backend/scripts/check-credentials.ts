@@ -153,7 +153,8 @@ const planKeys = [
   { ...k, key: 'dns:2', failing: true, errorType: 'auth' },
   { ...k, key: 'dns:3', impact: { domains: 0, sites: 0, certs: 0 } },
 ];
-const plan = planOf(planKeys, today, 20, 2);
+// 窗口放宽到 40 天：若今天落在跨年冻结期内，20 天内可能一个可排期日都没有
+const plan = planOf(planKeys, today, 40, 2);
 assert(plan[0].keys[0] === 'dns:2', '失效的排在最前');
 assert(plan.every((d) => !frozenOf(d.date)), '排期不落在冻结日');
 assert(plan.flatMap((d) => d.keys).includes('dns:3') === false, '没有资源的钥匙不进自动排期');
@@ -219,11 +220,23 @@ const r5 = await app.inject({
 });
 assert(r5.statusCode === 400 && r5.json().msg.includes('不排今天'), '后端拦住「排到今天」');
 
+// 必须挑一个「只被周末挡住」的日子：年末（12-24～01-02）与月末月初另有更高优先级冻结规则，
+// 落在这些窗口里的周末会被后端以冻结原因拒绝，断言就拿不到「周末」这条提示。
 const nextWeekend = (() => {
   let d = addDays(today, 1);
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 60; i++) {
     const w = new Date(`${d}T00:00:00`).getDay();
-    if (w === 0 || w === 6) return d;
+    if ((w === 0 || w === 6) && frozenOf(d)?.includes('周末')) return d;
+    d = addDays(d, 1);
+  }
+  return d;
+})();
+
+// 合法排期要避开所有冻结日（跨年冻结 / 月末结算 / 周末）
+const nextWorkday = (() => {
+  let d = addDays(today, 1);
+  for (let i = 0; i < 60; i++) {
+    if (!frozenOf(d)) return d;
     d = addDays(d, 1);
   }
   return d;
@@ -238,7 +251,7 @@ assert(r6.statusCode === 400 && r6.json().msg.includes('周末'), `后端拦住�
 const r7 = await app.inject({
   method: 'POST',
   url: '/api/credentials/plan',
-  payload: { key: 'dns:1', date: addDays(today, 5), win: 'low', mode: 'pair', review: true },
+  payload: { key: 'dns:1', date: nextWorkday, win: 'low', mode: 'pair', review: true },
 });
 assert(r7.statusCode === 200, `合法排期返回 200（实际 ${r7.statusCode} ${r7.body}）`);
 
