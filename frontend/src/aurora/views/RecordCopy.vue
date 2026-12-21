@@ -6,7 +6,7 @@
 
     <div class="page-head" style="margin-bottom: 14px">
       <div>
-        <div class="eyebrow"><i />DNS / Copy</div>
+        <div class="eyebrow"><i />域名解析 / 记录复制</div>
         <h1>复制解析记录</h1>
         <p>把记录搬到另一个域名。目标域名已有的同名记录会先标出来，跳过还是替换由你决定，提交前能看到会写进去几条。</p>
       </div>
@@ -572,7 +572,7 @@ async function loadSource() {
       sourceRecords.value = r.data?.list || r.data || [];
       sourceTotal.value = Number(r.data?.total ?? sourceRecords.value.length);
     } else if (!sourceLoaded.value) {
-      throw new Error(r?.msg || '请检查网络或后端服务后重试');
+      throw new Error(r?.msg || '请检查网络或服务状态后重试');
     }
     if (d?.code === 0) domain.value = d.data;
     if (ds?.code === 0) domains.value = Array.isArray(ds.data) ? ds.data : ds.data?.list || [];
@@ -580,7 +580,7 @@ async function loadSource() {
     if (r?.code !== 0) toast.error('刷新失败，当前显示的是上一次的解析记录');
   } catch (e: any) {
     if (sourceLoaded.value) toast.error('刷新失败，当前显示的是上一次的解析记录');
-    else sourceError.value = e?.message || '请检查网络或后端服务后重试';
+    else sourceError.value = e?.message || '请检查网络或服务状态后重试';
   } finally {
     sourceInflight = false;
     sourceLoading.value = false;

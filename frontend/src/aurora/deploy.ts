@@ -39,10 +39,10 @@ export interface DeployStats {
 }
 
 export const STATE_META: Record<DeployState, { label: string; tone: string; hint: string }> = {
-  deployed: { label: '已部署', tone: 'ok', hint: '这张证书已经成功推送过一次' },
-  pending: { label: '待部署', tone: 'info', hint: '证书已签发，但还没有成功部署过——点「部署」推一次' },
-  failed: { label: '部署失败', tone: 'danger', hint: '上次部署失败，展开可看后端返回的错误与日志' },
-  paused: { label: '已暂停', tone: 'neutral', hint: '任务被暂停，续签后不会自动部署' },
+  deployed: { label: '已部署', tone: 'ok', hint: '该证书已成功部署' },
+  pending: { label: '待部署', tone: 'info', hint: '证书已签发但尚未成功部署，点击「部署」开始' },
+  failed: { label: '部署失败', tone: 'danger', hint: '上次部署失败，展开可查看错误信息与日志' },
+  paused: { label: '已暂停', tone: 'neutral', hint: '部署任务已暂停，证书续签后不会自动部署' },
 };
 
 /** 状态优先级：暂停 > 已部署 > 失败 > 待部署 */

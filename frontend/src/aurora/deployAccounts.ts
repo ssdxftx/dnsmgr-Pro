@@ -75,7 +75,7 @@ export const TYPE_META: Record<
     icon: ServerOutline,
     where: '面板 → 设置 → API 接口',
     secret: 'key',
-    tip: '面板地址要填完整 URL（含端口），不要带路径后缀；接口密钥只用于调用面板接口，不是面板登录密码',
+    tip: '面板地址需填写完整 URL（含端口），不带路径后缀；接口密钥仅用于调用面板接口，不是面板登录密码',
   },
   qzyun: {
     name: '全栈云',
@@ -84,7 +84,7 @@ export const TYPE_META: Record<
     icon: CloudOutline,
     where: 'panel.qzyun.cn 账号',
     secret: 'password',
-    tip: '全栈云部署用的是登录邮箱与密码，由程序登录后更新证书，不是 AccessKey',
+    tip: '全栈云部署使用登录邮箱和密码，由程序登录控制台更新证书，无需 AccessKey',
   },
   s3storage: {
     name: 'S3 存储',
@@ -102,7 +102,7 @@ export const TYPE_META: Record<
     icon: TerminalOutline,
     where: '服务器上的 ~/.ssh 与登录信息',
     secret: 'privatekey',
-    tip: '支持密码或私钥认证；填了主机密钥指纹会校验服务器身份，防中间人',
+    tip: '支持密码或私钥认证；填写主机密钥指纹后将校验服务器身份，防止中间人攻击',
   },
 };
 
@@ -124,7 +124,7 @@ export function typeMeta(type: string): {
       icon: ServerOutline,
       where: '',
       secret: '',
-      tip: '这个部署类型由证书模块维护，这里只展示状态与任务引用',
+      tip: '该部署类型由证书模块维护，此处仅展示状态与任务引用',
     }
   );
 }
@@ -133,9 +133,9 @@ export const HEALTH_META: Record<CredHealth, { label: string; tone: string; hint
   ok: { label: '正常', tone: 'ok', hint: '最近一次验证通过，凭据在有效期内' },
   expiring: { label: '即将到期', tone: 'warn', hint: '30 天内到期，建议在过期前完成轮换' },
   expired: { label: '已过期', tone: 'danger', hint: '凭据已过期，认证会被直接拒绝' },
-  invalid: { label: '验证失败', tone: 'danger', hint: '最近一次验证失败，可能是密钥被撤销或权限被收回' },
-  unverified: { label: '未验证', tone: 'neutral', hint: '还没验证过，无法确认这套凭据是否可用' },
-  disabled: { label: '已停用', tone: 'neutral', hint: '账户被手动停用，引用它的任务不会再执行' },
+  invalid: { label: '验证失败', tone: 'danger', hint: '最近一次验证失败，可能是密钥已撤销或权限被收回' },
+  unverified: { label: '未验证', tone: 'neutral', hint: '尚未验证，无法确认该凭据是否可用' },
+  disabled: { label: '已停用', tone: 'neutral', hint: '账户已手动停用，引用它的任务将不再执行' },
 };
 
 /** 各类型的字段定义：与后端 deployConfig.inputs 对齐，新建与编辑共用一套 */
@@ -200,13 +200,13 @@ export function accountFields(type: string): SchemaField[] {
   }
   if (type === 's3storage') {
     return [
-      { key: 'AccessKeyId', label: 'AccessKeyId', type: 'text', required: true, placeholder: 'AKIA… 或 LTAI…' },
+      { key: 'AccessKeyId', label: 'AccessKeyId', type: 'text', required: true, placeholder: '示例：AKIA…（AWS）或 LTAI…（阿里云）' },
       {
         key: 'SecretAccessKey',
         label: 'SecretAccessKey',
         type: 'password',
         required: true,
-        placeholder: '只在创建时显示一次',
+        placeholder: '仅在创建时显示一次',
       },
       {
         key: 'endpoint',
@@ -219,7 +219,7 @@ export function accountFields(type: string): SchemaField[] {
       },
       { key: 'region', label: '区域', type: 'text', required: true, placeholder: 'us-east-1' },
       proxy,
-      { key: 'expireAt', label: '凭据到期日', type: 'date', span: 1, hint: '云厂商 AK 默认 90 天，过期即拒签' },
+      { key: 'expireAt', label: '凭据到期日', type: 'date', span: 1, hint: '云厂商访问密钥通常有效期为 90 天，过期后调用会被拒绝' },
     ];
   }
   if (type === 'ssh') {
@@ -294,19 +294,19 @@ export function rotateFields(type: string, auth?: string): SchemaField[] {
   if (type === 'btpanel') {
     return [
       { key: 'key', label: '新的接口密钥', type: 'password', span: 2, required: true },
-      { key: 'expireAt', label: '新的到期日', type: 'date', span: 1, hint: '按平台默认有效期填，之后会按这个日期提醒' },
+      { key: 'expireAt', label: '新的到期日', type: 'date', span: 1, hint: '按平台设定的有效期填写，系统将据此提前提醒' },
     ];
   }
   if (type === 'qzyun') {
     return [
       { key: 'password', label: '新的登录密码', type: 'password', span: 2, required: true },
-      { key: 'expireAt', label: '新的到期日', type: 'date', span: 1, hint: '按平台默认有效期填，之后会按这个日期提醒' },
+      { key: 'expireAt', label: '新的到期日', type: 'date', span: 1, hint: '按平台设定的有效期填写，系统将据此提前提醒' },
     ];
   }
   if (type === 's3storage') {
     return [
       { key: 'SecretAccessKey', label: '新的 SecretAccessKey', type: 'password', span: 2, required: true },
-      { key: 'expireAt', label: '新的到期日', type: 'date', span: 1, hint: '按平台默认有效期填，之后会按这个日期提醒' },
+      { key: 'expireAt', label: '新的到期日', type: 'date', span: 1, hint: '按平台设定的有效期填写，系统将据此提前提醒' },
     ];
   }
   return [];

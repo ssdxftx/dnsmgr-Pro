@@ -5,11 +5,11 @@
     <template v-if="!phase">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Providers / Credentials / Emergency</div>
+          <div class="eyebrow"><i />服务商 / 凭据 / 应急吊销</div>
           <h1>应急吊销</h1>
           <p>
             轮换是计划内的，泄露是计划外的。区别不在操作，在时间压力——轮换可以等到凌晨两点，泄露是每多一分钟就多一分钟的暴露窗口。
-            所以这个流程不先问「怎么泄露的」，先让那把钥匙失效。
+            本流程优先使泄露凭据失效，再排查泄露途径。
           </p>
         </div>
         <div class="page-actions">
@@ -34,8 +34,8 @@
         </div>
         <div class="card rv-rule">
           <span class="rv-n">2</span>
-          <b>吊销只关一扇门</b>
-          <p>它不会告诉你钥匙怎么出去的。仓库、日志、同事电脑、工单附件——泄露路径要单独查，而且通常不止一处。</p>
+          <b>吊销仅阻断当前凭据的使用</b>
+          <p>吊销不会说明凭据如何泄露。仓库、日志、同事电脑、工单附件——泄露路径需单独排查，且通常不止一处。</p>
         </div>
         <div class="card rv-rule">
           <span class="rv-n">3</span>
@@ -50,7 +50,7 @@
           <thead>
             <tr>
               <th>时间</th>
-              <th>钥匙</th>
+              <th>凭据</th>
               <th>发现方式</th>
               <th>发现 → 吊销</th>
               <th>影响</th>
@@ -70,7 +70,7 @@
             </template>
             <tr v-else-if="loadError && !loadedOnce">
               <td colspan="6" class="rv-empty rv-loaderr">
-                <span>处置记录读取失败，请检查后端服务后重试。</span>
+                <span>处置记录读取失败，请检查服务状态后重试。</span>
                 <AButton size="sm" :loading="loading" @click="load">重新加载</AButton>
               </td>
             </tr>
@@ -82,7 +82,7 @@
             <template v-else>
               <tr v-for="(h, i) in history" :key="i">
                 <td class="mono" data-l="时间">{{ h.at }}</td>
-                <td data-l="钥匙">{{ h.keyName }}</td>
+                <td data-l="凭据">{{ h.keyName }}</td>
                 <td data-l="发现方式"><span class="chip neutral">{{ DISCOVERY[h.method].label }}</span></td>
                 <td data-l="发现 → 吊销">
                   <span class="rv-lat" :class="latencyTone(h.latencySec)">{{ latencyText(h.latencySec) }}</span>
@@ -144,7 +144,7 @@
         <div class="rv-body card">
           <!-- 1 选钥匙 -->
           <div v-if="idx === 0" class="rv-pane">
-            <h3>哪一把钥匙泄露了</h3>
+            <h3>哪个凭据发生泄露</h3>
             <p class="rv-lead">不确定就选「可能都泄露了」，按最坏情况处置——多换一把的代价，远小于漏掉一把。</p>
             <div class="input rv-search">
               <SearchOutline />
@@ -235,7 +235,7 @@
 
             <label class="rv-confirm">
               <input v-model="acked" type="checkbox" />
-              <span>我知道这会中断上面 {{ impactSum(current!) }} 个资源的同步，且<strong>旧钥吊销后无法恢复</strong></span>
+              <span>我知道这会中断上述 {{ impactSum(current!) }} 项资源的同步，且<strong>旧凭据吊销后无法恢复</strong></span>
             </label>
 
             <div class="rv-actions">
@@ -302,7 +302,7 @@
               <AlertCircleOutline />
               <div>
                 <b>厂商侧旧钥还没有确认禁用</b>
-                <span>请登录厂商控制台禁用这把旧钥，再回来点「我已在厂商控制台禁用」。不确认就归档，这条记录会记成「有遗留」。</span>
+                <span>请登录厂商控制台禁用该旧密钥，再返回点击「我已在厂商控制台禁用」。未确认即归档时，该记录将标记为「有遗留」。</span>
               </div>
             </div>
 
@@ -329,7 +329,7 @@
           <div v-else class="rv-pane">
             <h3>善后</h3>
             <p class="rv-lead">
-              钥匙换完了，事情只做了一半。下面这些不勾完，三天后还会以「任务失败」「发布挂了」的形式回来。
+              凭据轮换完成只是第一步。以下事项未完成时，后续仍可能出现任务失败或发布中断。
             </p>
 
             <div class="rv-advice">
@@ -419,7 +419,7 @@ const router = useRouter();
 const SRC_LABEL: Record<string, string> = { dns: 'DNS 解析', cdn: 'CDN 加速', cert: '证书' };
 
 const STEPS = [
-  { key: 'pick', label: '选钥匙', desc: '哪一把泄露了' },
+  { key: 'pick', label: '选择凭据', desc: '选择发生泄露的凭据' },
   { key: 'preview', label: '看影响', desc: '会断什么、系统会做什么' },
   { key: 'run', label: '执行', desc: '清本机密钥 → 停用 → 留痕' },
   { key: 'verify', label: '核实', desc: '本机状态与厂商确认' },
@@ -466,7 +466,7 @@ const current = computed(() => keys.value.find((k) => k.key === picked.value) ||
 const blinds = computed(() => (current.value ? blindSpots((method.value || 'audit') as DiscoverMethod, current.value.impact) : []));
 
 const headTitle = computed(() => {
-  if (idx.value === 0) return '选择要吊销的钥匙';
+  if (idx.value === 0) return '请选择要吊销的凭据';
   if (idx.value === 1) return current.value?.name || '';
   if (idx.value === 2) return '执行中，别关页面';
   if (idx.value === 3) return '核实处置';

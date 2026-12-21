@@ -4,10 +4,10 @@
     <div class="op-page">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Records / Prefer IP</div>
+          <div class="eyebrow"><i />域名解析 / 优选 IP</div>
           <h1>优选 IP</h1>
           <p>
-            按全局间隔从数据源拉一批 IP，按线路写进解析记录。后端只保存任务配置、最近一次成功或失败与失败原因——不保存每条线路此刻写了哪些 IP、也没有延迟曲线，所以这一页只说任务与结果，不画测速图。
+            按全局间隔从数据源拉取 IP，并按解析线路写入解析记录。系统仅保存任务配置、最近一次执行结果与失败原因，不保存各线路当前写入的 IP 及延迟曲线。
           </p>
         </div>
         <div class="page-actions">
@@ -56,7 +56,7 @@
             <span v-if="firstLoading" class="sk-b op-m-kpi" /><template v-else>{{ failedCount }}<small>条</small></template>
           </div>
           <div class="d">
-            <span v-if="firstLoading" class="sk-b op-m-kpid" /><template v-else>{{ failedCount ? (failed[0]?.errmsg || '后端没给失败原因').slice(0, 24) + '…' : '没有失败任务' }}</template>
+            <span v-if="firstLoading" class="sk-b op-m-kpid" /><template v-else>{{ failedCount ? (failed[0]?.errmsg || '未返回失败原因').slice(0, 24) + '…' : '没有失败任务' }}</template>
           </div>
         </div>
         <div class="kpi">
@@ -173,7 +173,7 @@
                 </div>
                 <div v-if="stateOf(t) === 'failed'" class="op-line-empty">
                   <WarningOutline />
-                  <span class="op-err-line">{{ t.errmsg || '后端没有给出失败原因' }}</span>
+                  <span class="op-err-line">{{ t.errmsg || '未返回失败原因' }}</span>
                 </div>
               </div>
 
@@ -273,7 +273,7 @@
           <WarningOutline />
           <div>
             <b>最近一次执行失败</b>
-            <p>{{ sel.errmsg || '后端没有给出失败原因' }}</p>
+            <p>{{ sel.errmsg || '未返回失败原因' }}</p>
             <p class="op-alert-hint">失败时不会写入新 IP，记录里保持上一次成功的样子；修好原因后点「立即执行」。</p>
           </div>
         </div>
@@ -316,7 +316,7 @@
           <ul class="op-bullets">
             <li>按 <code>cdn_type={{ PROVIDERS[sel.provider].cdnType }}</code> 从数据源取 IP，按 <code>ip_type={{ sel.ipRaw }}</code> 逐个类型写入。</li>
             <li>每条线路保留最多 {{ sel.perLine }} 条 A / AAAA 记录，多出的删除、缺的补上；同线路上的 CNAME 会先被删除。</li>
-            <li>调度器按全局设置的 {{ settings ? fmtCycle(settings.min) : '—' }} 巡检一轮；「立即执行」走同一套逻辑，失败会写 <code>status=2</code> 与 <code>errmsg</code>。</li>
+            <li>系统按全局设置的 {{ settings ? fmtCycle(settings.min) : '—' }} 周期执行巡检；「立即执行」使用相同逻辑，失败时会记录状态与原因。</li>
           </ul>
         </section>
       </div>

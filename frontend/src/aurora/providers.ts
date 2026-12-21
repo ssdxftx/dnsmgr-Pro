@@ -147,11 +147,11 @@ export function impactOf(members: Member[], src: ImpactSource): Impact {
 }
 
 export const PROBE_META: Record<ProbeErrorType, { label: string; action: string; tone: 'danger' | 'warn' }> = {
-  auth: { label: '凭据失效', action: '换一把钥匙：走轮换，先验证再切换。', tone: 'danger' },
-  perm: { label: '权限不足', action: '补权限比换钥匙快：给这个账号加只读权限，再重试。', tone: 'danger' },
-  net: { label: '网络不通', action: '先别换：可能是代理或出口网络，重试一次再判断。', tone: 'warn' },
-  quota: { label: '调用超限', action: '不是钥匙的问题：等配额恢复，或把轮询周期拉长。', tone: 'warn' },
-  unknown: { label: '未知错误', action: '看原文：这类错误换钥匙通常无效。', tone: 'warn' },
+  auth: { label: '凭据失效', action: '请轮换凭据：先验证新凭据，再切换使用。', tone: 'danger' },
+  perm: { label: '权限不足', action: '建议先补充权限：为该账号添加只读权限后重试。', tone: 'danger' },
+  net: { label: '网络不通', action: '建议先重试，排除代理或出口网络问题。', tone: 'warn' },
+  quota: { label: '调用超限', action: '该问题与凭据无关：请等待配额恢复，或延长轮询周期。', tone: 'warn' },
+  unknown: { label: '未知错误', action: '请查看错误详情：此类错误通常无法通过轮换凭据解决。', tone: 'warn' },
 };
 
 export interface Verdict {
@@ -161,8 +161,8 @@ export interface Verdict {
 }
 
 export function agoText(min: number | null): string {
-  if (min == null) return '还没探测过';
-  if (min < 1) return '刚刚探测过';
+  if (min == null) return '尚未检测';
+  if (min < 1) return '刚刚检测';
   if (min < 60) return `${min} 分钟前探测`;
   const h = Math.floor(min / 60);
   if (h < 24) return `${h} 小时前探测`;
@@ -182,16 +182,16 @@ export function verdictOf(detail: AccountDetail | null, impact: Impact): Verdict
   if (detail.vault === 'locked') {
     return {
       tone: 'warn',
-      title: '保险库已锁定，读不出凭据',
-      sub: '私有账户的凭据用主密码加密；解锁之后才能探测、轮换或编辑。',
+      title: '保险库已锁定，无法读取凭据',
+      sub: '私有账户的凭据由主密码加密，解锁后才能检测、轮换或编辑。',
     };
   }
   const h = detail.health;
   if (h.lastProbeMinAgo == null) {
     return {
       tone: 'warn',
-      title: '还没探测过这把钥匙',
-      sub: '接入之后应该自动探测一次。没有探测结果，就不知道它现在还能不能打开服务商。',
+      title: '尚未检测该凭据的可用性',
+      sub: '接入后应自动执行一次检测。尚未检测时，无法确认该凭据能否正常访问服务商。',
     };
   }
   if (!h.ok && h.error) {
@@ -200,26 +200,26 @@ export function verdictOf(detail: AccountDetail | null, impact: Impact): Verdict
         tone: 'danger',
         title: `凭据已失效${h.error.code ? `（${h.error.code}）` : ''}`,
         sub: impact.total
-          ? `${counts} 还挂在这个账户下，下一次同步就会失败。`
-          : '还没有资源挂在它下面；换钥匙之前先确认新钥匙能打开同一扇门。',
+          ? `${counts} 依赖该账户，下一次同步将失败。`
+          : '当前没有资源依赖该凭据；轮换前请确认新凭据具备相同权限。',
       };
     }
     if (h.error.type === 'perm') {
-      return { tone: 'danger', title: '能连上，但权限不够', sub: `${h.error.text}。补权限比换钥匙快。` };
+      return { tone: 'danger', title: '连接正常，但权限不足', sub: `${h.error.text}。建议补充权限后再重试。` };
     }
     if (h.error.type === 'net') {
-      return { tone: 'warn', title: '连不上服务商', sub: `${h.error.text}。这多半不是钥匙坏了，先重试。` };
+      return { tone: 'warn', title: '无法连接服务商', sub: `${h.error.text}。该问题通常与凭据无关，建议先重试。` };
     }
     return { tone: 'warn', title: PROBE_META[h.error.type].label, sub: `${h.error.text}。${PROBE_META[h.error.type].action}` };
   }
   if (h.fails >= 2) {
-    return { tone: 'danger', title: `连续 ${h.fails} 次探测失败`, sub: h.error?.text || '最近几次都没通过，先看错误原文再决定换不换。' };
+    return { tone: 'danger', title: `连续 ${h.fails} 次探测失败`, sub: h.error?.text || '最近多次检测未通过，请先查看错误详情再决定是否轮换。' };
   }
   if (impact.total === 0) {
     return {
       tone: 'muted',
-      title: '还没接管任何资源',
-      sub: '凭据是好的，但没有任何域名、站点或证书挂在这个账户下——可以先放着，也可以删掉。',
+      title: '尚未关联任何资源',
+      sub: '凭据状态正常，但该账户下没有任何域名、站点或证书。可保留账户，也可删除。',
     };
   }
   return {
@@ -235,8 +235,8 @@ export function canRemove(impact: Impact): boolean {
 }
 
 export function removeHint(impact: Impact): string {
-  if (impact.total === 0) return '这个账户下没有资源，可以安全移除';
-  return `${impact.total} 个资源还挂着，只能先停用或先迁移`;
+  if (impact.total === 0) return '该账户下没有资源，可以安全移除';
+  return `${impact.total} 项资源仍依赖该账户，请先停用账户或迁移资源`;
 }
 
 export interface RotationView {

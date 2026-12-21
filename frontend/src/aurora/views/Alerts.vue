@@ -4,10 +4,10 @@
     <div class="al-page">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Observability / Alerts</div>
+          <div class="eyebrow"><i />观测 / 告警中心</div>
           <h1>告警中心</h1>
           <p>
-            告警不是一条消息，是有人得动手的事。这一页只回答三个问题：什么在响、谁接了、还没接的还剩多少时间。
+            告警需要人工处置。本页展示当前触发中的告警、认领状态与剩余响应时限。
           </p>
         </div>
         <div class="page-actions">
@@ -50,7 +50,7 @@
 
       <div class="kpi-row">
         <div class="kpi" :class="{ 'kpi-danger': !firstLoading && !loadFailed && unacked.length > 0 }">
-          <div class="l"><AlertCircleOutline />正在响</div>
+          <div class="l"><AlertCircleOutline />已触发</div>
           <div class="v tnum">
             <span v-if="firstLoading" class="sk-b al-m-kpi" />
             <template v-else-if="loadFailed">—</template>
@@ -108,7 +108,7 @@
         <div class="al-rhythm-head">
           <div>
             <h3>过去 24 小时</h3>
-            <span>哪几个小时最吵，一眼能看出来。柱子颜色取该小时最严重的一条。</span>
+            <span>展示各小时告警数量，柱体颜色表示该小时最高告警级别。</span>
           </div>
           <div class="al-legend">
             <span><i class="d" />严重</span>
@@ -215,7 +215,7 @@
               </div>
               <div class="input al-search">
                 <SearchOutline />
-                <input v-model="kw" placeholder="搜标题、对象" />
+                <input v-model="kw" placeholder="搜索标题、目标" />
               </div>
             </div>
 
@@ -286,7 +286,7 @@
                 </div>
                 <div class="al-acts" @click.stop>
                   <!-- 凭据类不给「认领」：它等的是排期不是认领，给了按钮就会有人点，
-                       点完这把坏钥匙还是坏的，只是看上去有人在管 -->
+                       静默不会修复已失效的凭据，只会延迟发现 -->
                   <AButton
                     v-if="a.state === 'firing' && !isCred(a)"
                     size="sm"
@@ -446,7 +446,7 @@
               <div class="al-storm-n tnum">{{ storm.count }}<small>条</small></div>
               <div class="al-storm-t">{{ storm.title }}</div>
               <div class="al-storm-d">
-                {{ storm.spanMin }} 分钟内反复触发，对象 {{ storm.target }}。已合并成一条，别一个个回。
+                {{ storm.spanMin }} 分钟内反复触发，影响目标 {{ storm.target }}。已合并为一条告警，请优先处理代表项。
               </div>
               <div class="al-side-acts">
                 <AButton size="sm" @click="focusStorm">看合并后的</AButton>
@@ -559,7 +559,7 @@
           </div>
 
           <div class="al-facts">
-            <div><span>对象</span><b>{{ TARGET_META[cur.target.kind].label }} · {{ cur.target.name }}</b></div>
+            <div><span>目标</span><b>{{ TARGET_META[cur.target.kind].label }} · {{ cur.target.name }}</b></div>
             <div><span>首次触发</span><b class="tnum">{{ clockOf(cur.startMinAgo, base) }}（{{ fmtMin(cur.startMinAgo) }}前）</b></div>
             <div><span>已响</span><b class="tnum">{{ fmtStopwatch(elapsedSec(cur, base, now)) }}</b></div>
             <div><span>认领</span><b>{{ ackText(cur) }}</b></div>
@@ -716,7 +716,7 @@
         </div>
         <p v-if="silenceCap < 1440" class="al-caphint">
           <KeyOutline />
-          {{ silenceCap === 0 ? '这类告警不允许静默——它不会自己好，静默只会把问题藏起来' : `凭据类最长静默 ${silenceCap / 60} 小时：静默期过了，钥匙还是坏的` }}
+          {{ silenceCap === 0 ? '此类告警不允许静默，静默不会使告警恢复，只会延迟发现' : `凭据类最长静默 ${silenceCap / 60} 小时。静默结束后，若凭据未轮换，告警会再次触发` }}
         </p>
         <label>为什么</label>
         <textarea
@@ -727,7 +727,7 @@
         />
         <div v-if="silenceFor.err" class="al-err">{{ silenceFor.err }}</div>
         <div class="al-formhint">
-          静默期间这条告警仍然会记录，只是不推送；同一个对象的其他告警照常推送。结束前 5 分钟会提醒你一次。
+          静默期间该告警仍会记录，但不会推送通知；同一目标的其他告警照常推送。静默结束前 5 分钟会发送提醒。
         </div>
       </div>
       <template #foot>
@@ -775,7 +775,7 @@
         <div v-if="closeFor.err" class="al-err">{{ closeFor.err }}</div>
       </div>
       <template #foot>
-        <span class="left">写下的这句话，下次同因复发时会被翻出来</span>
+        <span class="left">处理说明会在下次同类告警复发时一并展示</span>
         <AButton variant="ghost" :disabled="closeBusy" @click="closeFor = null">取消</AButton>
         <AButton variant="primary" :loading="closeBusy" :disabled="closeBusy" @click="doClose">
           {{ closeFor.mode === 'resolve' ? '关闭' : '标记误报' }}
@@ -934,7 +934,7 @@ const closeFor = ref<{ alert: Alert; mode: 'resolve' | 'false'; note: string; er
 const escalateFor = ref<{ alert: Alert; to: string } | null>(null);
 
 const FILTERS: { key: Filter; label: string }[] = [
-  { key: 'open', label: '正在响' },
+  { key: 'open', label: '已触发' },
   { key: 'unacked', label: '没人接' },
   { key: 'resolved', label: '已恢复' },
   { key: 'all', label: '全部' },
@@ -1256,7 +1256,7 @@ async function doSilence() {
     // 全局静默要跳过凭据类：一次「静音全部」不该顺手把坏掉的钥匙也藏起来
     const targets = openList.value.filter((a) => !isCred(a)).slice();
     if (!targets.length) {
-      f.err = '现在没有正在响的告警，不用静默';
+      f.err = '当前没有触发中的告警，无需静默';
       return;
     }
     silenceBusy.value = true;

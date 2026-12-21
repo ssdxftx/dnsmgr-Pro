@@ -39,7 +39,7 @@ export const FAIL_META: Record<
     verdict: 'yes',
     pattern: '连接超时、ECONNRESET、502 / 504、TLS 握手失败',
     advice: '指数退避重试 3 次，越往后间隔越长，直到撞上总窗口',
-    why: '这类失败和参数无关，重来一次往往就好了。但必须退避：立刻重试多半还会撞上同一个坏节点。',
+    why: '此类失败与参数无关，重试通常可恢复。但需采用退避策略，立即重试可能再次遇到同一故障节点。',
   },
   'rate-limit': {
     label: '被限流',
@@ -48,8 +48,8 @@ export const FAIL_META: Record<
     color: 'var(--accent-3)',
     verdict: 'limit',
     pattern: '429、QPS 超限、Too Many Requests、请求频率过高',
-    advice: '有 Retry-After 就照它等；没有就固定 60 秒，最多 2 次',
-    why: '对方已经明确说「慢一点」。立刻重试等于继续打，封禁窗口通常按次数加长：60 秒 → 15 分钟 → 1 小时。',
+    advice: '优先按 Retry-After 等待；未提供时固定等待 60 秒，最多重试 2 次',
+    why: '上游已返回限流信号。持续重试会延长限流时间：60 秒 → 15 分钟 → 1 小时。',
   },
   auth: {
     label: '认证或权限',
@@ -58,8 +58,8 @@ export const FAIL_META: Record<
     color: 'var(--danger)',
     verdict: 'no',
     pattern: '401 / 403、AccessDenied、签名错误、密钥过期',
-    advice: '不重试，直接通知人，并在待办里生成一条',
-    why: '过期的密钥不会因为再试一次而恢复。连续失败还可能被厂商风控标记，把「密钥过期」升级成「账号锁定」。',
+    advice: '不自动重试，通知相关人员并生成待办',
+    why: '过期密钥不会因重试而恢复。连续失败还可能触发厂商风控，导致账号被锁定。',
   },
   'not-ready': {
     label: '上游没准备好',
@@ -69,7 +69,7 @@ export const FAIL_META: Record<
     verdict: 'later',
     pattern: 'DNS 未生效、NXDOMAIN、证书尚未签发、记录不存在',
     advice: '分钟级延迟重试（从 5 分钟起），重试前先确认上游状态',
-    why: '这不是故障，是时序。秒级重试没有意义——解析生效本来就要几分钟，重试十次也只是催了十次。',
+    why: '此类问题由时序导致，秒级重试无效。解析生效通常需要数分钟，需等待上游完成。',
   },
   config: {
     label: '参数或配置错',
@@ -79,7 +79,7 @@ export const FAIL_META: Record<
     verdict: 'no',
     pattern: '400、格式非法、规则冲突、不支持的类型',
     advice: '不重试，回退到人',
-    why: '参数非法是确定性的。重试只会把同一条错误写进日志三遍，让人误以为「试过了，不行」。',
+    why: '参数错误属于确定性失败，重试会重复记录相同错误，并造成已尝试处理的误判。',
   },
   unreachable: {
     label: '目标不可达',
@@ -89,7 +89,7 @@ export const FAIL_META: Record<
     verdict: 'limit',
     pattern: 'ECONNREFUSED、源站 502、节点宕机、端口不通',
     advice: '重试 1–2 次；连续失败切备用通道或标记节点异常',
-    why: '可能是节点重启，也可能是真的挂了。两次之内分不清，但超过两次就该换路，而不是继续敲同一扇门。',
+    why: '可能为节点重启或节点故障，重试两次即可判断；仍失败时应切换通道或节点。',
   },
   unknown: {
     label: '未识别',
@@ -99,15 +99,15 @@ export const FAIL_META: Record<
     verdict: 'limit',
     pattern: '没有匹配到任何特征',
     advice: '保守重试 1 次，然后交给人',
-    why: '分类器不认识，就不该假装认识。一次试探性重试足够，剩下的人工看。',
+    why: '未匹配到已知失败类型，仅执行一次试探性重试，其余交由人工处理。',
   },
 };
 
 export const VERDICT_META: Record<RetryVerdict, { label: string; tone: string; text: string }> = {
-  yes: { label: '值得重试', tone: 'ok', text: '再试一次有较大概率成功' },
-  limit: { label: '有限重试', tone: 'warn', text: '可以试，但必须退避并有上限' },
-  later: { label: '稍后再试', tone: 'info', text: '现在试没用，等上游准备好' },
-  no: { label: '不要重试', tone: 'danger', text: '同样的输入会得到同样的结果' },
+  yes: { label: '值得重试', tone: 'ok', text: '重试成功概率较高' },
+  limit: { label: '有限重试', tone: 'warn', text: '可重试，但需设置退避与次数上限' },
+  later: { label: '稍后再试', tone: 'info', text: '当前重试无效，需等待上游就绪' },
+  no: { label: '不要重试', tone: 'danger', text: '相同输入会得到相同结果' },
 };
 
 /* ---------------- 分类器 ---------------- */
@@ -229,9 +229,9 @@ export const BACKOFF_META: Record<BackoffMode, { label: string }> = {
 };
 
 export const EXHAUST_META: Record<RetryPolicy['onExhaust'], { label: string; note: string }> = {
-  notify: { label: '通知人', note: '按通知路由发给值班' },
-  pause: { label: '暂停任务', note: '避免继续失败刷屏，等人处理' },
-  fallback: { label: '切备用', note: '换通道 / 换节点再试一次' },
+  notify: { label: '通知人', note: '按通知路由发送给值班人员' },
+  pause: { label: '暂停任务', note: '避免重复失败产生大量通知，等待人工处理' },
+  fallback: { label: '切备用', note: '切换通道或节点后重试一次' },
 };
 
 /** 第 n 次重试之前要等多少秒；n 从 1 开始 */
@@ -303,14 +303,14 @@ export function matchPolicy(policies: RetryPolicy[], cls: FailClass, kind?: Task
 /** 用一句话解释「这条失败会怎么走」 */
 export function explain(cls: FailClass, policy: RetryPolicy | null, kind?: TaskKind | null): string {
   if (!policy) {
-    return `没有策略覆盖「${FAIL_META[cls].label}」，这条失败不会自动重试，只能等人看到。`;
+    return `没有策略覆盖「${FAIL_META[cls].label}」，该失败不会自动重试，需人工处理。`;
   }
   const plan = planOf(policy);
   if (!plan.length) {
-    return `「${policy.name}」把它排除在重试之外，会直接${EXHAUST_META[policy.onExhaust].label}。`;
+    return `「${policy.name}」未包含该类失败，将直接${EXHAUST_META[policy.onExhaust].label}。`;
   }
   if (cls === 'auth' || cls === 'config') {
-    return `注意：「${policy.name}」会重试 ${plan.length} 次，但这类失败重试不会成功——这是策略配错了。`;
+    return `注意：「${policy.name}」设置了 ${plan.length} 次重试，但此类失败重试不会成功，请检查策略配置。`;
   }
   const last = plan[plan.length - 1];
   return `按「${policy.name}」重试 ${plan.length} 次：${plan
@@ -327,22 +327,22 @@ export interface PolicyIssue {
 
 export function validatePolicy(draft: RetryPolicy, all: RetryPolicy[]): PolicyIssue[] {
   const out: PolicyIssue[] = [];
-  if (!draft.name.trim()) out.push({ level: 'error', text: '策略要有名字，通知里会带上它。' });
-  if (!draft.classes.length) out.push({ level: 'error', text: '至少选一类失败，否则这条策略永远不会命中。' });
+  if (!draft.name.trim()) out.push({ level: 'error', text: '请填写策略名称，通知中会显示该名称。' });
+  if (!draft.classes.length) out.push({ level: 'error', text: '请至少选择一类失败类型。' });
   if (draft.classes.includes('auth') && draft.maxAttempts > 0 && draft.classes.length === 1) {
     out.push({
       level: 'warn',
-      text: '只覆盖「认证或权限」却又开了重试——这类失败重试不会成功，建议改成 0 次并直接通知。',
+      text: '该策略仅覆盖「认证或权限」却开启了重试，此类失败重试不会成功，建议将重试次数设为 0 并直接通知。',
     });
   }
   if (draft.maxAttempts > 0 && backoffSec(draft, 1) < 5 && draft.mode !== 'exp') {
-    out.push({ level: 'warn', text: '第一次重试间隔不到 5 秒，多半会在同一个故障点再撞一次。' });
+    out.push({ level: 'warn', text: '首次重试间隔小于 5 秒，可能再次遇到同一故障。' });
   }
   if (draft.mode === 'exp' && draft.factor < 1.5) {
-    out.push({ level: 'warn', text: '指数退避的倍数小于 1.5，实际效果接近固定间隔。' });
+    out.push({ level: 'warn', text: '指数退避倍数小于 1.5，实际效果接近固定间隔。' });
   }
-  if (draft.jitter > 50) out.push({ level: 'error', text: '抖动最多 50%，再大就变成随机等待了。' });
-  if (draft.maxAttempts > 5) out.push({ level: 'warn', text: '超过 5 次的重试，救回率通常不再上升，只是延长了失败时间。' });
+  if (draft.jitter > 50) out.push({ level: 'error', text: '抖动比例不能超过 50%。' });
+  if (draft.maxAttempts > 5) out.push({ level: 'warn', text: '重试超过 5 次后成功率通常不再提升，只会延长失败处理时间。' });
   const scope = (k: string[]) => [...k].sort().join();
   const overlap = all.find(
     (p) => p.id !== draft.id && p.enabled && p.classes.some((c) => draft.classes.includes(c)) && scope(p.kinds) === scope(draft.kinds),
@@ -350,7 +350,7 @@ export function validatePolicy(draft: RetryPolicy, all: RetryPolicy[]): PolicyIs
   if (overlap) {
     out.push({
       level: 'warn',
-      text: `「${overlap.name}」覆盖了同一批失败类型和范围，后保存的会盖掉前一条。`,
+      text: `「${overlap.name}」覆盖了相同的失败类型与范围，后保存的策略会覆盖前一条。`,
     });
   }
   return out;

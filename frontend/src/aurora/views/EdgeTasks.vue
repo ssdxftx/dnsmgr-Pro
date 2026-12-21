@@ -4,10 +4,10 @@
       <TopProgress :active="loading && loadedOnce" />
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Assets / Edge Tasks</div>
+          <div class="eyebrow"><i />资产 / 边缘任务</div>
           <h1>边缘任务</h1>
           <p>
-            刷新是把旧内容从节点上赶走，预热是提前把新内容拉过去——方向相反，但都是向 CDN 厂商提交一条任务。这一页记录每次提交的真实回执：哪些条厂商已受理、哪些条失败、失败原因是什么。
+            刷新用于清除边缘节点上的旧缓存，预热用于提前将内容缓存至节点。两者均向 CDN 厂商提交任务，本页记录每次提交的回执与失败原因。
           </p>
         </div>
         <div class="page-actions">
@@ -47,7 +47,7 @@
         <div class="kpi">
           <div class="l"><RefreshOutline />今日刷新</div>
           <div class="v tnum"><span v-if="firstLoading" class="sk-b eg-m-kv" /><template v-else>{{ fmtNum(kpi?.refreshToday) }}<small>条</small></template></div>
-          <div class="d"><span v-if="firstLoading" class="sk-b eg-m-kd" /><template v-else>今日提交 {{ fmtNum(kpi?.refreshToday ?? 0) }} 条 · 后端不提供配额接口</template></div>
+          <div class="d"><span v-if="firstLoading" class="sk-b eg-m-kd" /><template v-else>今日提交 {{ fmtNum(kpi?.refreshToday ?? 0) }} 条 · 系统不提供配额接口</template></div>
         </div>
         <div class="kpi" :class="{ 'kpi-danger': !firstLoading && (kpi?.failedPending ?? 0) > 0 }">
           <div class="l"><AlertCircleOutline />失败待重试</div>
@@ -70,7 +70,7 @@
       <div v-if="loadError && !o" class="card empty-state eg-loaderr">
         <WarningOutline />
         <div>边缘任务加载失败</div>
-        <span>请检查网络或后端服务后重试；页面不会把失败显示成空列表。</span>
+        <span>请检查网络或服务状态后重试；页面不会把失败显示成空列表。</span>
         <AButton size="sm" variant="primary" :loading="loading" @click="load(true)">重新加载</AButton>
       </div>
 
@@ -237,7 +237,7 @@
               <div><span>已启用</span><b class="tnum">{{ activeJobs }} 个</b></div>
             </div>
             <p class="eg-card-note">
-              刷新/预热是同步调用厂商接口：返回后立即写入 cdn_cache_task，没有节点级异步队列。后端也不提供配额接口，页面不再显示配额与节点进度。
+              刷新与预热为同步调用厂商接口，提交后即写入任务记录，不提供节点级进度与配额信息。
             </p>
           </div>
 
@@ -290,7 +290,7 @@
                 </button>
               </div>
             </div>
-            <p class="eg-card-note">暂停只影响后续自动提交，历史任务和正在跑的不受影响。</p>
+            <p class="eg-card-note">暂停仅影响后续自动提交，历史任务与执行中的任务不受影响。</p>
           </div>
 
           <div v-if="o?.reasons.length" class="card eg-card">
@@ -409,7 +409,7 @@
                   <span class="eg-rel-w">{{ agoShort(r.startMinAgo) }}</span>
                 </button>
               </div>
-              <p class="eg-sec-note">同一站点的历史任务都在这里；重试只会重跑失败条目，已受理的不会重复提交。</p>
+              <p class="eg-sec-note">同一站点的历史任务均在此展示；重试仅处理失败条目，已受理的任务不会重复提交。</p>
             </section>
           </div>
 
@@ -519,7 +519,7 @@
       <AppModal
         v-if="jobEditing"
         title="编辑计划任务"
-        subtitle="到点由调度器执行，最近结果写回 last_status"
+        subtitle="到点由系统自动执行，并记录最近一次结果"
         :icon="RepeatOutline"
         :busy="saving"
         @close="jobEditing = null"

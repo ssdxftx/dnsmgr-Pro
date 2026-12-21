@@ -2,6 +2,17 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.2] - 2026-12-21
+
+UI 文案全量审查与修正（仅前端文案，不改接口与交互）。
+
+### 优化
+
+- **去除口语化与拟人表达**：将「钥匙 / 一道门 / 赶走 / 拍板 / 拖不得 / 顺手 / 停摆 / 卡住 / 正在响」等隐喻与口语统一改为业务术语与状态词（凭据、清除缓存、决策、需尽快处理、已停止调度、已触发等）。
+- **清理内部信息与阶段用语**：移除界面中的「首期 / 二期 / 这一句只覆盖告警与证书 / 未接入」等研发备注，去掉长期挂在 31 个导航项上的 NEW 标签，并将 `recordinfo`、`nexttime=0`、`last_status` 等字段名改为用户可读表述。
+- **统一术语与文案风格**：统一「其他 / 其它」、API 令牌、解析记录、资源等口径；重写页面说明、空态、错误提示与确认弹窗中的说教式长句；将 41 个页面的英文眉标题与设置页英文分组小标题改为中文；修正英文认证页的机翻腔。
+- **同步门禁断言**：更新 `test:logic` 与 `check:shell` 中依赖旧文案的断言，检查项数量保持不变。
+
 ## [1.39.1] - 2026-12-21
 
 移动端导航重构与触屏交互细节打磨。**不新增或修改后端接口**。
@@ -109,6 +120,7 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.2]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.2
 [1.39.1]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.1
 [1.39.0]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.0
 [1.38.0]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.38.0

@@ -4,10 +4,10 @@
     <div class="sc-page">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Automation / Scheduled Changes</div>
+          <div class="eyebrow"><i />自动化 / 定时变更</div>
           <h1>定时变更</h1>
           <p>
-            定时任务会在没人看着的时候改线上解析。所以这一页不只回答「有几条任务」，而是把「改成什么、什么时候、会不会撞上」放在同一屏——看不到目标值，就不算看过这条计划。
+            定时任务会在无人值守时修改线上解析记录。本页集中展示变更目标、执行时间与冲突情况，便于提交前确认完整计划。
           </p>
         </div>
         <div class="page-actions">
@@ -174,7 +174,7 @@
                   <b class="sc-fqdn">{{ p.fqdn }}</b>
                   <span class="sc-chip" :class="ACTION_META[p.action].tone">{{ ACTION_META[p.action].short }}</span>
                   <span v-if="conflicts.has(p.id)" class="sc-chip danger"><WarningOutline />冲突</span>
-                  <span v-if="p.active && p.action === 'modify' && !p.recordinfoOk" class="sc-chip danger">缺 Line/TTL</span>
+                  <span v-if="p.active && p.action === 'modify' && !p.recordinfoOk" class="sc-chip danger">缺少解析线路或 TTL</span>
                   <span v-if="p.active && !p.nextAt" class="sc-chip danger">未排期</span>
                   <span v-if="!p.active" class="sc-chip muted">已暂停</span>
                 </div>
@@ -235,7 +235,7 @@
                 <span class="sc-soon-l">{{ dayLabel(x.at) }}</span>
               </button>
             </div>
-            <p class="sc-card-note">时间是本地时区。到点后由后端调度器直接改记录，不比对当前值；接口失败会按重试规则再试。</p>
+            <p class="sc-card-note">时间按本地时区显示。到点后系统将直接更新解析记录，不再比对当前值；执行失败时将按重试规则处理。</p>
           </div>
 
           <div class="card sc-card">
@@ -316,7 +316,7 @@
               </div>
             </div>
             <p v-if="sel.ttl" class="sc-tll">TTL {{ sel.ttl }} 秒：改完之后旧值还会被缓存一段时间，大约 {{ Math.max(1, Math.ceil((sel.ttl / 60) * 2)) }} 分钟全网切完。</p>
-            <p v-else class="sc-tll">没有可解析的 TTL：修改解析缺少 recordinfo 时，后端到点会直接判失败。</p>
+            <p v-else class="sc-tll">缺少解析记录信息（含 TTL），到点执行将失败。</p>
 
             <div v-if="conflicts.has(sel.id)" class="sc-alert">
               <WarningOutline />
@@ -378,7 +378,7 @@
           </div>
 
         <template #foot>
-          <AButton v-if="sel.active" size="sm" variant="primary" :disabled="saving || !!toggling || !sel.nextAt" :title="sel.nextAt ? '' : '没有下次执行时间，后端会拒绝执行'" @click="askRun(sel)">
+          <AButton v-if="sel.active" size="sm" variant="primary" :disabled="saving || !!toggling || !sel.nextAt" :title="sel.nextAt ? '' : '未设置下次执行时间，无法执行'" @click="askRun(sel)">
             <PlayOutline />立即执行
           </AButton>
           <AButton size="sm" :loading="toggling === sel.id" :disabled="saving || !!toggling" @click="toggle(sel)">
@@ -479,7 +479,7 @@
             <span>目标值</span>
             <input v-model="form.after" placeholder="例如 203.0.113.55" />
           </label>
-          <p v-if="form.action === 'modify'" class="sc-form-hint">提交时的记录值 {{ currentRecordValue || '—' }}。执行时会写成上面的目标值，不会先比对是否被改过。</p>
+          <p v-if="form.action === 'modify'" class="sc-form-hint">提交时的记录值为 {{ currentRecordValue || '—' }}。执行时将写入目标值，不再比对当前记录是否已变更。</p>
           <p v-else-if="form.action === 'delete'" class="sc-form-warn">
             <WarningOutline />删除后这条记录不再解析。如果只是想停一会儿，选「暂停」。
           </p>
@@ -527,7 +527,7 @@
           </div>
           <p v-if="previewConflict" class="sc-form-warn warn"><WarningOutline />{{ previewConflict }}</p>
           <p v-if="form.action === 'modify' && form.after && form.after === currentRecordValue" class="sc-err">
-            目标值和提交时的记录值一样，这条计划执行时等于没改。
+            目标值与提交时的记录值相同，执行后不会产生实际变化。
           </p>
           <p v-if="touched && !formOk" class="sc-err">{{ formError }}</p>
         </div>
@@ -710,7 +710,7 @@ const checks = computed(() => [
     label: '同一记录时间重叠',
     count: conflictPlans.value.length,
     state: conflictPlans.value.length ? 'danger' : 'ok',
-    note: conflictPlans.value.length ? '30 分钟内两条，后跑的会覆盖先跑的' : '没有被两条计划同时改的记录',
+    note: conflictPlans.value.length ? '30 分钟内存在两条计划，后执行的计划会覆盖先执行的计划' : '未来 30 分钟内没有其他计划修改该记录',
   },
   {
     key: 'recordinfo',
@@ -724,7 +724,7 @@ const checks = computed(() => [
     label: '启用但未排期',
     count: noNextPlans.value.length,
     state: noNextPlans.value.length ? 'danger' : 'ok',
-    note: noNextPlans.value.length ? 'nexttime=0，调度器永远不会选中' : '所有启用中的计划都有下次执行时间',
+    note: noNextPlans.value.length ? '未计算下次执行时间，计划不会被调度执行' : '所有启用中的计划都有下次执行时间',
   },
   {
     key: 'retry',

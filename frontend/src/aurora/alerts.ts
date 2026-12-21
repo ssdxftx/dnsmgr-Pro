@@ -92,7 +92,7 @@ export const SEV_META: Record<Sev, { label: string; short: string; rank: number;
 };
 
 export const STATE_META: Record<AlertState, { label: string; tone: string }> = {
-  firing: { label: '正在响', tone: 'danger' },
+  firing: { label: '已触发', tone: 'danger' },
   acked: { label: '已认领', tone: 'warn' },
   silenced: { label: '静默中', tone: 'muted' },
   resolved: { label: '已恢复', tone: 'ok' },
@@ -319,7 +319,7 @@ export function briefOf(list: Alert[], elapsedMin = 0): { tone: string; title: s
   const over = unacked.filter((a) => a.target.kind !== 'account' && a.startMinAgo + elapsedMin > SEV_META[a.sev].sla);
   const merged = list.reduce((n, a) => n + (a.children?.length || 0), 0);
   if (!open.length) {
-    return { tone: 'calm', title: '现在没有正在响的告警', sub: '已有的都关掉了，恢复记录里能查到每一次是怎么好的。' };
+    return { tone: 'calm', title: '当前没有触发中的告警', sub: '已有告警均已关闭，可在恢复记录中查看处理过程。' };
   }
   if (over.length) {
     const worst = over.slice().sort((a, b) => b.startMinAgo - a.startMinAgo)[0];
@@ -332,14 +332,14 @@ export function briefOf(list: Alert[], elapsedMin = 0): { tone: string; title: s
   if (merged) {
     return {
       tone: 'warn',
-      title: `${open.length} 条正在响，另有 ${merged} 条同因记录被合并`,
-      sub: '合并后只推一条，先处理代表项，别一个个回。',
+      title: `${open.length} 条告警已触发，另有 ${merged} 条同因告警已合并`,
+      sub: '合并后仅推送一条通知，请优先处理代表项。',
     };
   }
   return {
     tone: 'calm',
-    title: `${open.length} 条正在响，都有人认领了`,
-    sub: '接下来看恢复情况，超时的会自动升级给上一级。',
+    title: `${open.length} 条告警已触发，均已有人认领`,
+    sub: '请关注恢复情况，超过认领时限将自动升级至上一级。',
   };
 }
 
@@ -352,14 +352,14 @@ export function overSlaOf(list: Alert[]): Alert[] {
 export function nextStepOf(a: Alert): string {
   // 凭据类不适用「等恢复」：认领之后下一步仍然是换钥匙
   if (a.target.kind === 'account' && (a.state === 'firing' || a.state === 'acked')) {
-    if (a.credKind === 'leaked') return '泄露处置中：先把五步走完，再谈关单';
-    if (a.credKind === 'overdue') return '它还能用，所以不着急——但正因为这样才没人换';
-    return '换钥匙才会好：去凭据轮换，先验证再切换';
+    if (a.credKind === 'leaked') return '泄露处置中：请先完成五步流程，再关闭告警';
+    if (a.credKind === 'overdue') return '该凭据仍可调用，因此未触发故障；但长期不轮换会增加泄露风险';
+    return '请前往凭据轮换：先验证新凭据，再切换使用';
   }
-  if (a.state === 'firing') return `还没人认领，${SEV_META[a.sev].sla} 分钟内要有人接`;
-  if (a.state === 'acked') return a.resolvedMinAgo == null ? '已认领，等恢复；处理不动就升级' : '已恢复，补一句怎么处理的再关';
-  if (a.state === 'silenced') return `静默还剩 ${fmtMin(a.silenceMin || 0)}，结束会自动恢复通知`;
-  if (a.state === 'false') return '标了误报，建议顺手调阈值，否则明天还来';
+  if (a.state === 'firing') return `尚未认领，请在 ${SEV_META[a.sev].sla} 分钟内处理`;
+  if (a.state === 'acked') return a.resolvedMinAgo == null ? '已认领，等待恢复；无法处理请升级' : '已恢复，请填写处理说明后关闭';
+  if (a.state === 'silenced') return `静默剩余 ${fmtMin(a.silenceMin || 0)}，结束后将自动恢复通知`;
+  if (a.state === 'false') return '已标记为误报。建议调整告警阈值，避免重复触发';
   return a.closeNote ? `已关闭：${a.closeNote}` : '已关闭';
 }
 
@@ -372,14 +372,14 @@ export const SILENCE_OPTIONS = [
 ];
 
 export function validateSilence(min: number, reason: string, maxMin = 1440): string {
-  if (!min) return '选一个静默时长';
+  if (!min) return '请选择静默时长';
   if (maxMin <= 0) return '这类告警不允许静默';
-  if (min > maxMin) return `最长只能静默 ${Math.round(maxMin / 60)} 小时：静默期过了，钥匙还是坏的`;
-  if (reason.trim().length < 6) return '写清为什么静默，至少 6 个字（以后有人会问）';
+  if (min > maxMin) return `最长可静默 ${Math.round(maxMin / 60)} 小时。静默结束后，若凭据未轮换，告警会再次触发`;
+  if (reason.trim().length < 6) return '请填写静默原因（至少 6 个字），便于后续追溯';
   return '';
 }
 
 export function validateClose(note: string): string {
-  if (note.trim().length < 6) return '写一句怎么处理的，至少 6 个字';
+  if (note.trim().length < 6) return '请填写处理说明（至少 6 个字）';
   return '';
 }

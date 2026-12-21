@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / Backup</div>
+        <div class="eyebrow"><i />系统 / 备份与恢复</div>
         <h1>备份与恢复</h1>
         <p>
           备份的价值不在导出成功，而在能不能恢复。<b style="color: var(--text)">恢复前先把归档解密校验、逐表看清会写入多少行</b>，

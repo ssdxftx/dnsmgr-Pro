@@ -114,8 +114,8 @@ export function channelMeta(k: string) {
 
 export const CH_STATUS: Record<ChannelStatus, { label: string; tone: string }> = {
   ok: { label: '正常', tone: 'ok' },
-  warn: { label: '有失败', tone: 'warn' },
-  error: { label: '最近失败', tone: 'danger' },
+  warn: { label: '部分发送失败', tone: 'warn' },
+  error: { label: '近期发送失败', tone: 'danger' },
   off: { label: '未启用', tone: 'neutral' },
 };
 

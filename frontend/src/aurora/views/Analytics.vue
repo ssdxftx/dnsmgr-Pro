@@ -3,7 +3,7 @@
     <TopProgress :active="(loading || detailLoading) && !!overview" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Observability / Traffic</div>
+        <div class="eyebrow"><i />观测 / 流量分析</div>
         <h1>流量分析</h1>
         <p>
           数据来自各服务商的统计接口：<b style="color: var(--text)">流量、带宽、请求数、命中率与响应码</b>。

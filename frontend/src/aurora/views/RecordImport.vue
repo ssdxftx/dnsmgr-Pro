@@ -6,7 +6,7 @@
 
     <div class="page-head" style="margin-bottom: 14px">
       <div>
-        <div class="eyebrow"><i />DNS / Import</div>
+        <div class="eyebrow"><i />域名解析 / 导入记录</div>
         <h1>导入解析记录</h1>
         <p>粘贴文本、拖入 CSV 或 BIND 区域文件，先在这里逐行核对。格式错误、重复记录不会提交，同名冲突由你决定跳过还是替换。</p>
       </div>
@@ -83,10 +83,10 @@
 
         <p class="hint imp-note">
           <template v-if="format === 'text'">
-            每行「主机记录 值」，按值识别 <code>A</code> / <code>AAAA</code>，其余按 <code>CNAME</code>；<code>#</code> 开头的行忽略。
+            每行「主机记录 记录值」，按值识别 <code>A</code> / <code>AAAA</code>，其余按 <code>CNAME</code>；<code>#</code> 开头的行忽略。
           </template>
           <template v-else-if="format === 'csv'">
-            识别表头 <code>name / type / value / ttl / line</code>（也认中文名）；无表头按「主机, 类型, 值」读取。
+            识别表头 <code>name / type / value / ttl / line</code>（也认中文名）；无表头按「主机记录, 类型, 记录值」读取。
           </template>
           <template v-else>
             读取 <code>$ORIGIN</code> / <code>$TTL</code>，支持 <code>@</code>、相对名、省略所有者与括号续行；SOA 自动忽略。
@@ -144,7 +144,7 @@
 
         <div v-else-if="!rows.length" class="imp-empty">
           <CloudUploadOutline />
-          <div>还没有可预览的内容</div>
+          <div>暂无可预览内容</div>
           <span>把记录粘贴到左侧，或直接把 CSV / 区域文件拖进来，这里会实时显示主机记录、类型、TTL 与冲突</span>
           <div class="imp-hints">
             <button v-for="h in HINTS" :key="h.value" type="button" @click="useHint(h.value)">

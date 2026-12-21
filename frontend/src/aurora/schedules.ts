@@ -136,9 +136,9 @@ function parseRecordInfo(raw: any): { ok: boolean; value: string | null; line: s
   try {
     obj = JSON.parse(text);
   } catch {
-    return { ok: false, value: null, line: '', ttl: null, bad: 'recordinfo 不是合法 JSON' };
+    return { ok: false, value: null, line: '', ttl: null, bad: '解析记录信息格式不正确' };
   }
-  if (!obj || typeof obj !== 'object') return { ok: false, value: null, line: '', ttl: null, bad: 'recordinfo 为空' };
+  if (!obj || typeof obj !== 'object') return { ok: false, value: null, line: '', ttl: null, bad: '解析记录信息缺失' };
   const line = String(obj.Line ?? '').trim();
   const ttl = Number(obj.TTL);
   const value = obj.Value === undefined || obj.Value === null ? null : String(obj.Value);
@@ -413,22 +413,22 @@ export function riskOf(p: SchedulePlan, conflicts: Map<number, { message: string
         key: 'recordinfo',
         label: '解析记录信息（Line / TTL）',
         state: 'danger',
-        note: p.recordinfoBad || 'recordinfo 里缺 Line 或 TTL，到点执行会直接失败并停用',
+        note: p.recordinfoBad || '解析记录信息缺少解析线路或 TTL，到点执行将失败并停用',
       });
     } else if (!p.after) {
-      rows.push({ key: 'target', label: '目标值', state: 'danger', note: '没有填目标值，后端在创建时就会拒绝' });
+      rows.push({ key: 'target', label: '目标值', state: 'danger', note: '未填写目标值，系统将无法创建该计划' });
     } else if (p.snapshot !== null && p.after === p.snapshot) {
       rows.push({
         key: 'target',
         label: '目标值',
         state: 'warn',
-        note: '和提交计划时的记录值一样；如果这期间没人改过，执行后等于没变',
+        note: '目标值与提交时的记录值相同；若期间解析记录未变更，执行后不会产生实际变化',
       });
     } else {
-      rows.push({ key: 'target', label: '目标值', state: 'ok', note: `提交时 ${p.snapshot || '—'} → 到点写成 ${p.after}` });
+      rows.push({ key: 'target', label: '目标值', state: 'ok', note: `提交时 ${p.snapshot || '—'} → 到点更新为 ${p.after}` });
     }
   } else if (p.action === 'delete') {
-    rows.push({ key: 'target', label: '删除影响', state: 'danger', note: '删除后这条记录不再解析，所有依赖它的请求都会失败' });
+    rows.push({ key: 'target', label: '删除影响', state: 'danger', note: '删除后该解析记录将失效，依赖它的请求可能失败' });
   } else {
     rows.push({
       key: 'target',
@@ -443,14 +443,14 @@ export function riskOf(p: SchedulePlan, conflicts: Map<number, { message: string
       key: 'schedule',
       label: '下次执行时间',
       state: 'danger',
-      note: '单次计划没有可解析的执行时间，后端会按「未排期」处理：永远不会执行',
+      note: '单次计划未设置可解析的执行时间，将按「未排期」处理，不会执行',
     });
   } else if (p.active && !p.nextAt) {
     rows.push({
       key: 'schedule',
       label: '下次执行时间',
       state: 'danger',
-      note: '后端没有算出 nexttime=0；这条计划启用中但不会被执行，重新保存一次可重算',
+      note: '该计划未计算出下次执行时间，虽已启用但不会执行，请重新保存以重新计算',
     });
   }
 
@@ -466,7 +466,7 @@ export function riskOf(p: SchedulePlan, conflicts: Map<number, { message: string
       key: 'retry',
       label: '连续失败',
       state: 'warn',
-      note: p.retry > 0 ? `后端已累计失败 ${p.retry} 次，再失败会停用（瞬时错误延后 60 秒重试）` : '今天已有一次执行失败',
+      note: p.retry > 0 ? `已累计失败 ${p.retry} 次，再次失败将自动停用（瞬时错误延后 60 秒重试）` : '今天已有一次执行失败',
     });
   }
 
@@ -504,24 +504,24 @@ export function briefOf(
     return {
       tone: 'danger',
       title: `${conflictPlans.length} 条计划会改同一条记录，时间只差不到 30 分钟`,
-      sub: `${first.fqdn}：${conflicts.get(first.id)?.message}。后跑的会覆盖先跑的，结果取决于队列顺序。`,
-      cta: '看冲突',
+      sub: `${first.fqdn}：${conflicts.get(first.id)?.message}。后执行的计划会覆盖先执行的计划，结果取决于队列顺序。`,
+      cta: '查看冲突',
     };
   }
   if (badInfo.length) {
     return {
       tone: 'danger',
       title: `${badInfo.length} 条修改计划缺少 Line / TTL`,
-      sub: `${badInfo[0].fqdn} 的 recordinfo 不完整，到点执行会直接失败并自动停用。重新编辑保存一次即可重建。`,
-      cta: '处理失效计划',
+      sub: `${badInfo[0].fqdn} 的解析记录信息不完整，到点执行将失败并自动停用。请重新编辑保存以重建信息。`,
+      cta: '处理异常计划',
     };
   }
   if (noNext.length) {
     return {
       tone: 'danger',
       title: `${noNext.length} 条启用中的计划没有下次执行时间`,
-      sub: `${noNext[0].fqdn} 的 nexttime=0，调度器不会选中它。`,
-      cta: '处理失效计划',
+      sub: `${noNext[0].fqdn} 未计算出下次执行时间，计划不会被调度执行。`,
+      cta: '处理异常计划',
     };
   }
   if (retry.length) {
@@ -536,7 +536,7 @@ export function briefOf(
     return {
       tone: 'warn',
       title: `${noop.length} 条计划的目标值等于提交时的值`,
-      sub: `${noop[0].fqdn}：如果这期间没人改过，跑了等于没跑。`,
+      sub: `${noop[0].fqdn}：若期间解析记录未变更，执行后不会产生实际变化。`,
       cta: '检查目标值',
     };
   }
@@ -548,13 +548,13 @@ export function briefOf(
       sub: `${patternText(next.p, next.at)} · ${changeText(next.p)}。接下来 24 小时还有 ${Math.max(0, runsIn24h(plans, from) - 1)} 次${
         failed7 ? `；近 7 天有 ${failed7} 次失败记录` : ''
       }。`,
-      cta: '看这一条',
+      cta: '查看该计划',
     };
   }
   return {
     tone: 'calm',
     title: '没有启用中的定时变更',
-    sub: '所有计划都暂停或执行完了。需要临时改解析，直接去解析工作台更快。',
+    sub: '当前没有启用中的定时变更。如需临时修改解析，请前往解析工作台。',
     cta: '新建变更',
   };
 }

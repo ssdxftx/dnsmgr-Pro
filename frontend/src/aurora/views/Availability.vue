@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Observability / Availability</div>
+        <div class="eyebrow"><i />观测 / 可用性</div>
         <h1>可用性</h1>
         <p>
           同一条记录，从三个递归解析器各问一遍：<b style="color: var(--text)">解析是否一致、多久返回</b>。

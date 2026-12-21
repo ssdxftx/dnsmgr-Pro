@@ -78,8 +78,8 @@ export function formatBuiltAt(iso: string): string {
 
 export function versionState(backend: string, frontend: string): { same: boolean; label: string; tone: string } {
   if (!backend || !frontend) return { same: false, label: '版本未知', tone: 'neutral' };
-  if (backend === frontend) return { same: true, label: '前后端一致', tone: 'ok' };
-  return { same: false, label: '前后端不一致', tone: 'warn' };
+  if (backend === frontend) return { same: true, label: '界面与服务版本一致', tone: 'ok' };
+  return { same: false, label: '界面与服务版本不一致', tone: 'warn' };
 }
 
 export function updateLabel(update: UpdateInfo | null): { text: string; tone: string } {
@@ -107,8 +107,8 @@ export function buildDiagnostics(about: AboutData, fe: FrontendInfo, update: Upd
     '',
     `生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}`,
     `产品: ${about.name || '—'} v${about.version || '—'} (${about.license || '—'})`,
-    `后端版本: ${about.version || '—'}`,
-    `前端版本: ${fe.version || '—'} · 构建于 ${formatBuiltAt(fe.builtAt)}`,
+    `服务版本: ${about.version || '—'}`,
+    `界面版本: ${fe.version || '—'} · 构建于 ${formatBuiltAt(fe.builtAt)}`,
     `数据库: ${about.db || '—'}`,
     `仓库: ${about.repo || '—'}`,
     `MCP 旧版接口: ${about.mcpLegacy ? '已开启' : '未开启'}`,

@@ -93,7 +93,7 @@ export interface Chain {
 export const STEP_STATE: Record<StepState, { label: string; tone: string; icon: string }> = {
   done: { label: '完成', tone: 'ok', icon: 'check' },
   running: { label: '执行中', tone: 'info', icon: 'play' },
-  waiting: { label: '等上游', tone: 'warn', icon: 'clock' },
+  waiting: { label: '等待上游', tone: 'warn', icon: 'clock' },
   blocked: { label: '未执行', tone: 'neutral', icon: 'lock' },
   skipped: { label: '已跳过', tone: 'neutral', icon: 'skip' },
   failed: { label: '失败', tone: 'danger', icon: 'x' },
@@ -101,20 +101,20 @@ export const STEP_STATE: Record<StepState, { label: string; tone: string; icon: 
 };
 
 export const CHAIN_STATE: Record<ChainState, { label: string; tone: string; color: string }> = {
-  ok: { label: '已跑完', tone: 'ok', color: 'var(--ok)' },
+  ok: { label: '已完成', tone: 'ok', color: 'var(--ok)' },
   partial: { label: '带告警完成', tone: 'warn', color: 'var(--warn)' },
   running: { label: '执行中', tone: 'info', color: 'var(--info)' },
   waiting: { label: '等待中', tone: 'warn', color: 'var(--accent-3)' },
-  stuck: { label: '卡住了', tone: 'danger', color: 'var(--danger)' },
+  stuck: { label: '执行阻塞', tone: 'danger', color: 'var(--danger)' },
   blocked: { label: '未执行', tone: 'danger', color: 'var(--danger)' },
-  idle: { label: '待首轮', tone: 'info', color: 'var(--info)' },
+  idle: { label: '待首次执行', tone: 'info', color: 'var(--info)' },
   off: { label: '未启用', tone: 'neutral', color: 'var(--text-4)' },
 };
 
 export const TRIGGER_META: Record<ChainTrigger, { label: string; note: string }> = {
-  cron: { label: '定时', note: '按周期自己开始' },
+  cron: { label: '定时', note: '按周期自动触发' },
   event: { label: '事件', note: '由外部事件触发' },
-  manual: { label: '手动', note: '点一下才开始' },
+  manual: { label: '手动', note: '手动触发' },
 };
 
 export const ACTION_META: Record<StepAction, { label: string; verb: string }> = {
@@ -227,7 +227,7 @@ export function chainHeadline(c: Chain): { title: string; sub: string; tone: str
   if (st === 'off') {
     return {
       title: '未启用',
-      sub: c.steps.length ? `已配好 ${c.steps.length} 步，启用后才会开始跑` : '还没有步骤',
+      sub: c.steps.length ? `已配置 ${c.steps.length} 个步骤，启用后才会执行` : '尚未配置步骤',
       tone: 'neutral',
     };
   }
@@ -235,56 +235,56 @@ export function chainHeadline(c: Chain): { title: string; sub: string; tone: str
     const s = stuck.step;
     if (s.state === 'failed') {
       return {
-        title: `卡在第 ${stuck.index + 1} 步：${s.label}`,
-        sub: `${stuck.rest ? `后面 ${stuck.rest} 步还没跑` : '这是最后一步'} · ${s.why || s.note || '没有给出原因'}`,
+        title: `在第 ${stuck.index + 1} 步阻塞：${s.label}`,
+        sub: `${stuck.rest ? `后续 ${stuck.rest} 步尚未执行` : '这是最后一步'} · ${s.why || s.note || '未返回原因'}`,
         tone: 'danger',
       };
     }
     return {
-      title: `第 ${stuck.index + 1} 步没有执行`,
-      sub: `${s.why || '上游没有给出可继续的结果'}`,
+      title: `第 ${stuck.index + 1} 步未执行`,
+      sub: `${s.why || '上游未返回可继续的结果'}`,
       tone: 'danger',
     };
   }
   if (st === 'running' || st === 'waiting') {
     const cur = wait.find((s) => s.state === 'running') || wait[0];
-    if (!cur) return { title: '执行中', sub: '正在推进', tone: 'info' };
+    if (!cur) return { title: '执行中', sub: '正在执行', tone: 'info' };
     const idx = c.steps.indexOf(cur);
     const up = upstreamOf(c, idx);
     if (cur.state === 'running') {
       return {
-        title: `第 ${idx + 1} 步正在跑：${cur.label}`,
-        sub: cur.waitedMin !== undefined ? `已经开始 ${sinceText(cur.waitedMin)}${cur.note ? ` · ${cur.note}` : ''}` : cur.note || '正在执行',
+        title: `第 ${idx + 1} 步正在执行：${cur.label}`,
+        sub: cur.waitedMin !== undefined ? `已开始 ${sinceText(cur.waitedMin)}${cur.note ? ` · ${cur.note}` : ''}` : cur.note || '正在执行',
         tone: 'info',
       };
     }
     return {
-      title: `第 ${idx + 1} 步在等${up ? `「${up.label}」` : '上游'}`,
-      sub: cur.waitedMin !== undefined ? `已等 ${sinceText(cur.waitedMin)} · 上限 ${cur.timeoutMin} 分钟` : `上限 ${cur.timeoutMin} 分钟`,
+      title: `第 ${idx + 1} 步正在等待${up ? `「${up.label}」` : '上游'}`,
+      sub: cur.waitedMin !== undefined ? `已等待 ${sinceText(cur.waitedMin)} · 上限 ${cur.timeoutMin} 分钟` : `上限 ${cur.timeoutMin} 分钟`,
       tone: 'warn',
     };
   }
   if (st === 'idle') {
-    return { title: '等待首轮', sub: c.triggerText, tone: 'info' };
+    return { title: '等待首次执行', sub: c.triggerText, tone: 'info' };
   }
   if (st === 'partial') {
     const bad = c.steps.find((s) => s.state === 'failed');
     if (bad) {
       return {
-        title: `「${bad.label}」失败了，链仍然往下走`,
-        sub: `${bad.why || bad.note || '没有给出原因'} · 这一步设的是「不论结果都继续」`,
+        title: `「${bad.label}」执行失败，任务链仍继续执行`,
+        sub: `${bad.why || bad.note || '未返回原因'} · 该步骤设置为「不论结果都继续」`,
         tone: 'warn',
       };
     }
     const skip = c.steps.find((s) => s.state === 'skipped');
     return {
-      title: '跑完了，但有一处需要看',
+      title: '执行完成，但有步骤需关注',
       sub: skip ? `「${skip.label}」被跳过：${skip.note || '条件不满足'}` : '有步骤返回了告警',
       tone: 'warn',
     };
   }
   return {
-    title: '本轮已跑完',
+    title: '本轮执行完成',
     sub: c.cycle?.totalMs ? `用时 ${durationText(c.cycle.totalMs)} · ${c.steps.length} 步全部完成` : `${c.steps.length} 步全部完成`,
     tone: 'ok',
   };
@@ -293,10 +293,10 @@ export function chainHeadline(c: Chain): { title: string; sub: string; tone: str
 /** 人工放行会打断「上游成功才继续」，所以要留痕；这里给出放行后谁会跟着跑 */
 export function releaseImpact(c: Chain, index: number): { steps: ChainStep[]; text: string } {
   const steps = downstreamOf(c, index).filter((s) => s.state === 'blocked' || s.state === 'waiting' || s.state === 'idle');
-  if (!steps.length) return { steps, text: '这是最后一步，放行后不会连带触发别的步骤。' };
+  if (!steps.length) return { steps, text: '这是最后一步，继续后不会触发其他步骤。' };
   return {
     steps,
-    text: `放行后，后面的 ${steps.map((s) => `「${s.label}」`).join('、')} 会按各自条件继续。它们拿到的上游结果仍然是失败的那一次。`,
+    text: `继续后，后续 ${steps.map((s) => `「${s.label}」`).join('、')} 将按各自条件执行，但上游结果仍为失败的那一次。`,
   };
 }
 
@@ -329,15 +329,15 @@ export function validateChain(
   chains: Chain[],
 ): ChainIssue[] {
   const out: ChainIssue[] = [];
-  if (!draft.name.trim()) out.push({ level: 'error', text: '链要有名字——出问题时通知里会带上它。' });
-  if (!draft.steps.length) out.push({ level: 'error', text: '至少要有一步，否则这条链没有意义。' });
+  if (!draft.name.trim()) out.push({ level: 'error', text: '请填写任务链名称，告警通知中会显示该名称。' });
+  if (!draft.steps.length) out.push({ level: 'error', text: '请至少配置一个步骤。' });
   const keys = draft.steps.map((s) => s.taskKey || s.label);
   const dup = keys.find((k, i) => keys.indexOf(k) !== i);
   if (dup) {
     const s = draft.steps.find((x) => (x.taskKey || x.label) === dup);
-    out.push({ level: 'error', text: `「${s?.label || dup}」出现了两次。同一步骤跑两遍会拿同一份结果，多半是配错了。` });
+    out.push({ level: 'error', text: `「${s?.label || dup}」出现了两次。重复步骤会得到相同结果，请检查配置。` });
   }
-  if (draft.steps.length === 1) out.push({ level: 'warn', text: '只有一个步骤，没有依赖关系——直接放任务中心跑就行。' });
+  if (draft.steps.length === 1) out.push({ level: 'warn', text: '当前只有一个步骤，无需使用任务链，可直接在任务中心执行。' });
   if (draft.after) {
     const ring = findCycle(chains, draft.after, {
       ...Object.fromEntries(chains.map((c) => [c.id, c.after ?? null])),
@@ -345,7 +345,7 @@ export function validateChain(
     if (ring) {
       out.push({
         level: 'error',
-        text: `这条链会和 ${ring.map((id) => `#${id}`).join(' → ')} 首尾相接成环，永远不会开始。`,
+        text: `该任务链会与 ${ring.map((id) => `#${id}`).join(' → ')} 形成循环依赖，无法开始执行。`,
       });
     }
   }

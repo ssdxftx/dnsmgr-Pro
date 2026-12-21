@@ -133,7 +133,7 @@
           </div>
 
           <button class="card db-stat" @click="router.push('/v2/alerts')">
-            <div class="db-stat-h"><AlertCircleOutline />正在响的告警</div>
+            <div class="db-stat-h"><AlertCircleOutline />触发中的告警</div>
             <div class="db-stat-n tnum" :class="{ danger: p.now.alerts.overdue > 0 }">{{ p.now.alerts.open }}</div>
             <div class="db-stat-d">
               {{ p.now.alerts.overdue ? `${p.now.alerts.overdue} 条超时未认领` : `${p.now.alerts.unacked} 条还没人接` }}
@@ -302,7 +302,7 @@
       <div v-else class="db-fail">
         <WarningOutline />
         <b>汇总数据暂时取不到</b>
-        <span>请确认后端服务正常后重试；其它页面不受影响。</span>
+        <span>请确认服务状态正常后重试；其他页面不受影响。</span>
         <AButton :loading="loading" @click="load">重试</AButton>
       </div>
     </div>

@@ -3,11 +3,10 @@
     <div class="ch">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Automation / Chains</div>
+          <div class="eyebrow"><i />自动化 / 依赖编排</div>
           <h1>依赖编排</h1>
           <p>
-            证书签下来才部署、解析生效才刷缓存——这些顺序以前靠人记，漏一步就是「配置改了但没生效」。
-            写成链之后，谁在等谁、卡在第几步，一眼能看见。
+            证书签发后再部署、解析生效后再刷新缓存——这些执行顺序可编排为任务链，并查看各步骤的依赖与执行状态。
           </p>
         </div>
         <div class="page-actions">
@@ -30,7 +29,7 @@
           <span>{{ brief.sub }}</span>
         </div>
         <button v-if="brief.tone !== 'ok'" class="btn btn-sm ch-brief-go" @click="filter = 'bad'">
-          只看没跑完的<ChevronForwardOutline />
+          只看未完成的<ChevronForwardOutline />
         </button>
       </div>
 
@@ -39,17 +38,17 @@
         <div class="kpi accent">
           <div class="l"><GitBranchOutline /><span class="full">依赖链</span><span class="short">链</span></div>
           <div class="v tnum">{{ chains.length }}</div>
-          <div class="d">{{ enabledCount }} 条启用 · {{ chains.length - enabledCount }} 条没开</div>
+          <div class="d">{{ enabledCount }} 条启用 · {{ chains.length - enabledCount }} 条未启用</div>
         </div>
         <div class="kpi">
-          <div class="l"><TimeOutline /><span class="full">在等上游</span><span class="short">等待</span></div>
+          <div class="l"><TimeOutline /><span class="full">等待上游</span><span class="short">等待</span></div>
           <div class="v tnum" :style="{ color: waitingSteps ? 'var(--warn)' : undefined }">{{ waitingSteps }}</div>
-          <div class="d">{{ waitingSteps ? `最长已等 ${sinceText(longestWait)}` : '没有步骤在等' }}</div>
+          <div class="d">{{ waitingSteps ? `最长已等待 ${sinceText(longestWait)}` : '没有步骤在等待' }}</div>
         </div>
         <div class="kpi" :class="{ 'kpi-danger': blockedSteps > 0 }">
-          <div class="l"><LockClosedOutline /><span class="full">没执行</span><span class="short">未跑</span></div>
+          <div class="l"><LockClosedOutline /><span class="full">未执行</span><span class="short">未执行</span></div>
           <div class="v tnum">{{ blockedSteps }}</div>
-          <div class="d">{{ blockedSteps ? '上游没给出结果，这些步骤一步也没跑' : '所有该跑的步骤都跑了' }}</div>
+          <div class="d">{{ blockedSteps ? '上游未返回结果，这些步骤未执行' : '所有应执行步骤均已完成' }}</div>
         </div>
         <div class="kpi">
           <div class="l"><CheckmarkDoneOutline /><span class="full">最近轮次</span><span class="short">通过</span></div>
@@ -189,7 +188,7 @@
             </div>
             <div class="ch-acts">
               <button v-if="stuckOf(c)" class="btn btn-sm" @click="openStep(c, stuckOf(c)!.index)">
-                看卡点
+                查看阻塞步骤
               </button>
               <AButton
                 size="sm"
@@ -198,7 +197,7 @@
                 :disabled="runningId === c.id || !c.steps.length"
                 @click="runChain(c)"
               >
-                <PlayOutline />{{ runningId === c.id ? '执行中' : '跑一轮' }}
+                <PlayOutline />{{ runningId === c.id ? '执行中' : '执行一次' }}
               </AButton>
               <AuroraMenu :options="menuOf(c)" @select="(k: string) => onMenu(String(k), c)">
                 <button class="btn btn-sm btn-ghost ch-dots" title="更多"><EllipsisHorizontalOutline /></button>
@@ -212,7 +211,7 @@
       <div v-if="releases.length" class="ch-releases">
         <div class="ch-sec">
           <h4><PlayForwardOutline />人工放行记录</h4>
-          <span>跳过依赖是允许的，但不能是无痕的——每一条都会写进审计。</span>
+          <span>可跳过依赖步骤，但每次操作都会记录到审计日志。</span>
         </div>
         <div class="ch-rel-list">
           <div v-for="r in releases.slice(0, 4)" :key="r.id" class="ch-rel">
@@ -230,8 +229,8 @@
       <div class="ch-tip">
         <InformationCircleOutline />
         <span>
-          链只决定「什么时候开始」，不改变任务本身的调度。任务中心里看到的时间仍然按各自周期跑；
-          如果一条任务被链引用，它的下一次运行会由链来触发。
+          任务链仅决定执行顺序，不改变任务本身的调度周期。任务中心显示的时间仍按各自周期计算；
+          被任务链引用的任务，其下一次执行由任务链触发。
         </span>
       </div>
     </div>
@@ -260,7 +259,7 @@
             <h4>这一步发生了什么</h4>
             <div class="ch-kv">
               <div><span>开始</span><b class="mono">{{ step.step.startedAt || '—' }}</b></div>
-              <div><span>结束</span><b class="mono">{{ step.step.endedAt || (step.step.state === 'running' ? '还在跑' : '—') }}</b></div>
+              <div><span>结束</span><b class="mono">{{ step.step.endedAt || (step.step.state === 'running' ? '执行中' : '—') }}</b></div>
               <div><span>耗时</span><b>{{ durationText(step.step.ms) }}</b></div>
               <div><span>条件</span><b>{{ step.index === 0 ? '链的起点' : gateText(step.step.gate) + '继续' }}</b></div>
             </div>
@@ -269,16 +268,16 @@
           </div>
 
           <div v-if="step.step.artifact" class="ch-block">
-            <h4>它产出了什么</h4>
+            <h4>该步骤输出</h4>
             <div class="ch-artifact">
               <span>{{ step.step.artifact.label }}</span>
               <b class="mono">{{ step.step.artifact.value }}</b>
             </div>
-            <p class="ch-hint">下一步拿到的就是这个值。上游失败时，下游没有值可用——所以它不会跑。</p>
+            <p class="ch-hint">后续步骤将使用该输出值；上游失败时无可用输出，后续步骤不会执行。</p>
           </div>
 
           <div class="ch-block">
-            <h4>{{ step.index === 0 ? '谁触发它' : '它在等谁' }}</h4>
+            <h4>{{ step.index === 0 ? '触发方式' : '上游步骤' }}</h4>
             <div v-if="step.index === 0" class="ch-up">
               <span class="ch-up-ico"><FlashOutline /></span>
               <div>
@@ -295,25 +294,25 @@
               <span class="ch-pill sm" :class="STEP_STATE[upstream!.state].tone">{{ STEP_STATE[upstream!.state].label }}</span>
             </div>
             <p class="ch-hint">
-              上游最多等 {{ step.step.timeoutMin }} 分钟。到点不会自动放行——链会停在这一步并通知你，因为继续跑多半是在用旧数据。
+              上游最多等待 {{ step.step.timeoutMin }} 分钟。超时后不会自动继续，任务链将停在该步骤并发送通知，避免使用过期数据继续执行。
             </p>
           </div>
 
           <div class="ch-block">
             <h4>谁在等它 <em>{{ downstream.length }}</em></h4>
-            <div v-if="!downstream.length" class="ch-hint">这是最后一步，跑完这条链就结束了。</div>
+            <div v-if="!downstream.length" class="ch-hint">这是最后一步，完成后任务链即结束。</div>
             <div v-for="(d, i) in downstream" :key="d.key" class="ch-down" :class="d.state">
               <span class="ch-down-no">{{ step.index + 2 + i }}</span>
               <span class="ch-down-name">{{ d.label }}</span>
               <span class="ch-down-state">{{ STEP_STATE[d.state].label }}</span>
             </div>
             <p v-if="downstream.length" class="ch-hint">
-              这一步没成功，后面这些步骤一步都不会跑。它们不是「失败」，是「没执行」——两种情况的处理方式完全不同。
+              该步骤未成功，后续步骤不会执行。后续步骤状态为「未执行」，与「失败」含义不同，处理方式也不同。
             </p>
           </div>
 
           <div class="ch-block">
-            <h4>这一轮的其它步骤</h4>
+            <h4>本轮其他步骤</h4>
             <div class="ch-mini">
               <button
                 v-for="(s, i) in step.chain.steps"
@@ -365,7 +364,7 @@
             <div><span>触发</span><b>{{ detail.triggerText }}</b></div>
             <div><span>负责人</span><b>{{ detail.owner }}</b></div>
             <div><span>本轮开始</span><b class="mono">{{ detail.cycle?.startedAt || '从未运行' }}</b></div>
-            <div><span>本轮用时</span><b>{{ detail.cycle?.totalMs ? durationText(detail.cycle.totalMs) : chainStateOf(detail) === 'stuck' ? '还没跑完' : '—' }}</b></div>
+            <div><span>本轮用时</span><b>{{ detail.cycle?.totalMs ? durationText(detail.cycle.totalMs) : chainStateOf(detail) === 'stuck' ? '执行中' : '—' }}</b></div>
           </div>
           <p class="ch-hint">{{ detail.triggerDetail }}</p>
 
@@ -389,10 +388,10 @@
 
           <div class="ch-block">
             <h4>最近几轮 <em>{{ detail.history.length }}</em></h4>
-            <div v-if="!detail.history.length" class="ch-hint">还没有跑过。启用后第一轮结束会出现在这里。</div>
+            <div v-if="!detail.history.length" class="ch-hint">尚无执行记录。启用后首轮完成会显示在此处。</div>
             <table v-else class="ch-htable">
               <thead>
-                <tr><th>开始</th><th>结果</th><th>用时</th><th>卡在</th></tr>
+                <tr><th>开始</th><th>结果</th><th>用时</th><th>阻塞步骤</th></tr>
               </thead>
               <tbody>
                 <tr v-for="h in detail.history" :key="h.at">
@@ -441,7 +440,7 @@
         </AButton>
         <span class="ch-spacer" />
         <AButton :loading="runningId === detail.id" :disabled="runningId === detail.id" @click="runChain(detail)">
-          <PlayOutline />{{ runningId === detail.id ? '执行中' : '跑一轮' }}
+          <PlayOutline />{{ runningId === detail.id ? '执行中' : '执行一次' }}
         </AButton>
       </template>
     </AuroraDrawer>
@@ -513,7 +512,7 @@
         <div class="field">
           <label>触发条件</label>
           <div class="control"><input v-model="form.triggerText" :placeholder="triggerPlaceholder" /></div>
-          <div class="hint">{{ TRIGGER_META[form.trigger as ChainTrigger].note }}。这句会显示在卡片上，写具体些。</div>
+          <div class="hint">{{ TRIGGER_META[form.trigger as ChainTrigger].note }}。该说明会显示在卡片上，请填写具体描述。</div>
         </div>
 
         <div class="ch-steps-head">
@@ -582,7 +581,7 @@
       danger
       title="删除这条链？"
       :subtitle="pendingDelete.name"
-      :message="`链的 ${pendingDelete.steps.length} 个步骤配置会一起删除，任务本身不受影响——它们会回到各自的调度里单独跑。已产生的轮次记录保留。`"
+      :message="`任务链的 ${pendingDelete.steps.length} 个步骤配置会一并删除，任务本身不受影响，将恢复按各自调度独立执行。已产生的轮次记录保留。`"
       confirm-text="删除链"
       :busy="busy"
       hint="删除后无法恢复"
@@ -692,7 +691,7 @@ function toast(text: string, tone = 'ok') {
 
 const FILTERS = [
   { key: 'all' as const, label: '全部' },
-  { key: 'bad' as const, label: '没跑完' },
+  { key: 'bad' as const, label: '未完成' },
   { key: 'live' as const, label: '进行中' },
   { key: 'off' as const, label: '未启用' },
 ];
@@ -715,7 +714,7 @@ async function load(silent = false) {
     chains.value = d?.chains || [];
     releases.value = d?.releases || [];
   } catch {
-    toast('加载失败，检查后端是否可用', 'danger');
+    toast('加载失败，请检查服务状态', 'danger');
   } finally {
     if (!silent) loading.value = false;
   }
@@ -754,7 +753,7 @@ const passRate = computed(() => {
 });
 const passInfo = computed(() => {
   const rows = chains.value.flatMap((c) => c.history);
-  if (!rows.length) return '还没有跑过';
+  if (!rows.length) return '尚无执行记录';
   return `${rows.length} 轮里 ${rows.filter((h) => h.result !== 'fail').length} 轮走完`;
 });
 
@@ -766,15 +765,15 @@ const brief = computed(() => {
     const st = stuckOf(c)!;
     return {
       tone: 'danger',
-      title: `${stuck.length} 条链卡住了，${blockedSteps.value} 个步骤跟着没跑`,
+      title: `${stuck.length} 条任务链阻塞，${blockedSteps.value} 个步骤未执行`,
       sub: `「${c.name}」停在第 ${st.index + 1} 步 ${st.step.label}${st.step.why ? `：${st.step.why.split('，')[0]}` : ''}`,
     };
   }
   if (live.length) {
     return {
       tone: 'warn',
-      title: `${live.length} 条链正在跑，${waitingSteps.value} 个步骤在等上游`,
-      sub: `最长的一步已经等了 ${sinceText(longestWait.value)}。等待本身正常，超过上限才是问题。`,
+      title: `${live.length} 条任务链执行中，${waitingSteps.value} 个步骤等待上游`,
+      sub: `最长等待时间为 ${sinceText(longestWait.value)}。正常等待无需处理，超过上限时需关注。`,
     };
   }
   return {
@@ -891,29 +890,29 @@ function stepExplain(sc: { chain: Chain; index: number; step: ChainStep }): { ti
   const s = sc.step;
   if (s.state === 'failed') {
     return {
-      title: '这一步失败了，后面的步骤没有开始',
-      sub: s.why || '任务返回了失败。修好之后可以放行这一步，或整条链重跑。',
+      title: '该步骤执行失败，后续步骤未开始',
+      sub: s.why || '步骤执行失败。修复后可跳过该步骤继续，或重新执行整条任务链。',
     };
   }
   if (s.state === 'blocked') {
     return {
-      title: '它一步也没跑',
-      sub: `上游没有给出可用的结果，所以这一步停在原地。这不是失败，不用去查它的日志——要查的是第 ${sc.index} 步。`,
+      title: '该步骤未执行',
+      sub: `上游未返回可用结果，该步骤未执行。此状态并非失败，无需查看本步骤日志，请检查第 ${sc.index} 步。`,
     };
   }
   if (s.state === 'waiting') {
-    return { title: '在等上游', sub: `上游结束后才会开始。最多等 ${s.timeoutMin} 分钟，超过会通知你。` };
+    return { title: '等待上游', sub: `上游完成后开始执行。最长等待 ${s.timeoutMin} 分钟，超时将发送通知。` };
   }
   if (s.state === 'running') {
     return { title: '正在执行', sub: s.note || '已经开始，还没有返回结果。' };
   }
   if (s.state === 'skipped') {
-    return { title: '被跳过了', sub: s.note || '条件不满足，这一步没有执行——跳过不等于失败。' };
+    return { title: '已跳过', sub: s.note || '条件不满足，该步骤未执行。跳过不代表失败。' };
   }
   if (s.state === 'done') {
     return { title: '已经完成', sub: s.note || `用时 ${durationText(s.ms)}。` };
   }
-  return { title: '还没开始', sub: '这一轮还没走到这里。' };
+  return { title: '尚未开始', sub: '本轮尚未执行到该步骤。' };
 }
 
 const upstream = computed<ChainStep | null>(() => {
@@ -942,15 +941,15 @@ const releaseText = computed(() => {
   if (!releaseCtx.value) return '';
   const { chain, index } = releaseCtx.value;
   const rest = chain.steps.slice(index + 1);
-  if (!rest.length) return '这是最后一步，放行只会把它标记成完成，不会触发别的东西。';
-  return `后面的 ${rest.length} 个步骤会继续执行。它们拿不到上游的正常结果，可能会用旧数据——确认过影响再继续。`;
+  if (!rest.length) return '这是最后一步，继续后只会将其标记为完成，不会触发其他步骤。';
+  return `后续 ${rest.length} 个步骤将继续执行，但无法获取上游正常结果，可能使用旧数据。请确认影响后再继续。`;
 });
 
 function impactText(c: Chain) {
   const im = impactOf(c, chains.value);
   const tasks = c.steps.filter((s) => s.mode === 'task').length;
-  if (!c.enabled) return '这条链现在是停用的，本来就不会自己开始。';
-  return `停用后，这条链上的 ${tasks} 个任务会回到各自的调度单独跑，${im.chains.length ? `下游 ${im.chains.length} 条链也不再被触发。` : '没有下游链受影响。'}`;
+  if (!c.enabled) return '该任务链当前已停用，不会自动触发。';
+  return `停用后，该任务链上的 ${tasks} 个任务将恢复按各自调度独立执行，${im.chains.length ? `下游 ${im.chains.length} 条任务链也不再被触发。` : '没有下游任务链受影响。'}`;
 }
 
 function releasesFor(c: Chain) {
@@ -1216,7 +1215,7 @@ async function save() {
   if (saving.value) return;
   touched.value = true;
   if (hasError.value) {
-    toast('先把下面的问题改掉', 'warn');
+    toast('请先修正以下问题', 'warn');
     return;
   }
   saving.value = true;

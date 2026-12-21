@@ -3,11 +3,11 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Providers / Deploy Credentials</div>
+        <div class="eyebrow"><i />服务商 / 部署账户</div>
         <h1>部署账户</h1>
         <p>
           部署失败十次有八次不是证书的问题，是凭据过期了。宝塔面板、全栈云、S3 存储与 SSH 的部署凭据在这里统一管——
-          类型和字段取自后端部署商定义，保存、测试、轮换都真的去连一次，不是把「已验证」写在页面上。
+          类型与字段由系统部署商配置决定；保存、测试与轮换均会实际连接验证，而非仅展示「已验证」状态。
         </p>
       </div>
       <div class="page-actions">
@@ -110,7 +110,7 @@
     <div v-else-if="loadError && !loadedOnce" class="card da-empty da-loaderr">
       <AlertCircleOutline />
       <b>部署账户加载失败</b>
-      <span>请检查后端服务后重试；其它页面不受影响。</span>
+      <span>请检查服务状态后重试；其它页面不受影响。</span>
       <AButton variant="primary" :loading="loading" @click="load">重新加载</AButton>
     </div>
 
@@ -314,7 +314,7 @@
                 <em>{{ s.ok ? `${s.ms}ms` : '失败' }}</em>
               </div>
             </div>
-            <p v-else class="da-muted">还没有验证记录，点右上角「重新验证」跑一次。</p>
+            <p v-else class="da-muted">尚无验证记录，点击右上角「重新验证」执行一次。</p>
           </div>
 
           <div class="da-sec">
@@ -469,7 +469,7 @@
       @close="deleting = null"
     >
       <p class="da-del-text">
-        删除后这套凭据会立即失效，<b>无法恢复</b>。已推送出去的证书不受影响，但下一次部署不会再有这个目标。
+        删除后该凭据将立即失效且<b>无法恢复</b>。已部署的证书不受影响，但后续部署将不再使用该目标。
       </p>
       <template #foot>
         <span class="left" />
@@ -676,7 +676,7 @@ const todos = computed(() => {
         key: `nodate-${a.id}`,
         tone: 'neutral',
         title: `给「${a.name}」补上到期日`,
-        desc: '没有到期日就不会提前提醒，密钥哪天被平台停用都不知道',
+        desc: '未设置到期日时不会触发到期提醒，也无法在密钥被平台停用前收到通知',
         tag: '缺到期日',
         go: () => openEdit(a),
       });

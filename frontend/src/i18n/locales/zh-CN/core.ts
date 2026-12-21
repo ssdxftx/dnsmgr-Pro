@@ -7,8 +7,8 @@ export default {
   "auth": {
     "brandName": "聚合 DNS Pro",
     "brandSub": "多厂商 DNS · CDN · SSL 一体化管理",
-    "foot": "聚合 DNS 管理系统 · 安全 · 稳定 · 高效",
-    "heroEyebrow": "DNS · CDN · SSL · Control Tower",
+    "foot": "聚合 DNS 管理平台",
+    "heroEyebrow": "统一管理能力：DNS、CDN 与 SSL 证书",
     "heroTitle1": "域名基础设施",
     "heroTitle2": "控制塔",
     "heroDesc": "在一个平台完成「域名 → 解析 → 证书 → 加速 → 上线」全流程，统一纳管多云 DNS 与 CDN 边缘规则。",

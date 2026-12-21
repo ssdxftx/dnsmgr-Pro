@@ -139,10 +139,10 @@ export const ACTION_META: Record<ChangeAction, { label: string }> = {
 };
 
 export const RISK_META: Record<RiskLevel, { label: string; tone: string; say: string }> = {
-  low: { label: '低', tone: 'low', say: '一个人就能做，留痕即可' },
-  medium: { label: '中', tone: 'medium', say: '需要另一个同事看一眼' },
-  high: { label: '高', tone: 'high', say: '需要两个人，且不能是自己' },
-  critical: { label: '极高', tone: 'critical', say: '两个人 + 变更窗口 + 事后复盘' },
+  low: { label: '低', tone: 'low', say: '单人可执行，仅需记录操作留痕' },
+  medium: { label: '中', tone: 'medium', say: '需另一名审批人确认' },
+  high: { label: '高', tone: 'high', say: '需两名审批人，且不能为申请人本人' },
+  critical: { label: '极高', tone: 'critical', say: '需两名审批人，并指定变更窗口与事后复盘' },
 };
 
 export const STATE_META: Record<ApprovalState, { label: string; tone: string }> = {
@@ -196,26 +196,26 @@ export function scoreOf(change: ApprovalChange): Risk {
   factors.push({
     label: `${ACTION_META[change.action].label}${KIND_META[change.kind].label}`,
     points: base,
-    note: change.action === 'delete' ? '删除之后，恢复只能靠备份' : '本身可控，但会影响正在运行的流量',
+    note: change.action === 'delete' ? '删除后仅能通过备份恢复' : '操作本身可控，但会影响正在运行的流量',
   });
 
   const scale = scaleOf(change.scope);
   if (scale.points > 0) {
     factors.push({
-      label: `影响 ${scale.n} 个对象`,
+      label: `影响 ${scale.n} 项资源`,
       points: scale.points,
-      note: scale.n >= 10 ? '数量越多，逐个回滚越不现实' : '范围有限，可以逐条核对',
+      note: scale.n >= 10 ? '涉及资源越多，逐项回滚难度越高' : '范围有限，可逐项核对',
     });
   }
 
   if (change.scope.production) {
-    factors.push({ label: '作用于生产', points: 18, note: '有真实流量在跑，出错当场就能被用户看到' });
+    factors.push({ label: '作用于生产', points: 18, note: '生产环境有真实流量，变更错误会立即影响用户' });
   }
   if ((change.scope.sites || 0) > 0) {
-    factors.push({ label: `${change.scope.sites} 个站点依赖`, points: 10, note: '改了会连带影响站点，不只是解析本身' });
+    factors.push({ label: `${change.scope.sites} 个站点依赖`, points: 10, note: '变更将连带影响相关站点，不仅限于解析记录' });
   }
   if (change.scope.paid) {
-    factors.push({ label: '影响对外服务', points: 6, note: '有付费客户在用，故障需要对外解释' });
+    factors.push({ label: '影响对外服务', points: 6, note: '有付费客户使用，故障需对外说明' });
   }
 
   const score = factors.reduce((s, f) => s + f.points, 0);
@@ -387,16 +387,16 @@ export interface DraftApproval {
 
 export function validateDraft(d: DraftApproval): ApprovalIssue[] {
   const out: ApprovalIssue[] = [];
-  if (!d.title.trim()) out.push({ field: 'title', level: 'error', text: '写一句这次改什么，审批人先看这句' });
+  if (!d.title.trim()) out.push({ field: 'title', level: 'error', text: '请简要说明本次变更内容，审批人将优先查看此项' });
   if (d.reason.trim().length < 8) {
-    out.push({ field: 'reason', level: 'error', text: '为什么改，至少写 8 个字——这是事后唯一能回答「当时怎么想的」的东西' });
+    out.push({ field: 'reason', level: 'error', text: '请说明变更原因（至少 8 个字），供事后追溯' });
   }
-  if (!d.target.trim()) out.push({ field: 'target', level: 'error', text: '填上具体对象，比如 api.example.com 的 12 条 A 记录' });
+  if (!d.target.trim()) out.push({ field: 'target', level: 'error', text: '请填写具体资源，例如 api.example.com 的 12 条 A 记录' });
   if (d.action === 'delete' && d.reason.trim().length < 16) {
-    out.push({ field: 'reason', level: 'warn', text: '删除类变更建议写清恢复方案（从哪份备份、多久能恢复）' });
+    out.push({ field: 'reason', level: 'warn', text: '删除类变更请写明恢复方案，包括备份来源与预计恢复时间' });
   }
   if (d.kind === 'dns' && d.records <= 0) {
-    out.push({ field: 'records', level: 'warn', text: '没填影响条数，风险会按 1 条算——比实际偏低' });
+    out.push({ field: 'records', level: 'warn', text: '未填写影响条数时，风险将按 1 项资源估算，可能低于实际情况' });
   }
   return out;
 }

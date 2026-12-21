@@ -223,8 +223,8 @@ export function briefOf(tasks: OptTask[], settings: OptSettings | null): Brief {
     return {
       tone: 'danger',
       title: `${failed.length} 条优选任务最近一次执行失败`,
-      sub: `${t.fqdn}：${t.errmsg || '后端没有给出失败原因'}。失败时不会写入新 IP，记录里保持上一次的样子。`,
-      cta: '看失败原因',
+      sub: `${t.fqdn}：${t.errmsg || '未返回失败原因'}。执行失败时不会写入新 IP，解析记录保持上一次的值。`,
+      cta: '查看失败原因',
       focus: t.id,
     };
   }
@@ -234,7 +234,7 @@ export function briefOf(tasks: OptTask[], settings: OptSettings | null): Brief {
     return {
       tone: 'warn',
       title: `数据源 ${meta.label} 还没填密钥`,
-      sub: '启用中的任务会在下一轮执行时失败。先到「数据源设置」里把密钥填上。',
+      sub: '已启用的任务将在下一轮执行时失败，请先前往「数据源设置」填写密钥。',
       cta: '去设置',
       focus: 'settings',
     };
@@ -246,8 +246,8 @@ export function briefOf(tasks: OptTask[], settings: OptSettings | null): Brief {
     return {
       tone: 'warn',
       title: `${idle.length} 条任务启用后还没执行过`,
-      sub: `${t.fqdn} 还没有第一轮结果。调度器每 ${fmtCycle(settings?.min ?? 30)} 巡检一次，可以点任务里的「立即执行」先跑一轮。`,
-      cta: '看这条任务',
+      sub: `${t.fqdn} 尚无执行结果。系统每 ${fmtCycle(settings?.min ?? 30)} 执行一次巡检，可点击任务中的「立即执行」手动触发。`,
+      cta: '查看该任务',
       focus: t.id,
     };
   }
@@ -265,9 +265,9 @@ export function briefOf(tasks: OptTask[], settings: OptSettings | null): Brief {
   }
   return {
     tone: 'calm',
-    title: `${active.length} 条任务在跑，没有失败`,
+    title: `${active.length} 条任务运行中，无失败记录`,
     sub: paused.length ? `另有 ${paused.length} 条已暂停，不会参与自动更新。` : `全局每 ${fmtCycle(settings?.min ?? 30)} 执行一轮，最近一次失败会直接显示在列表里。`,
-    cta: paused.length ? '看暂停的任务' : '看最新任务',
+    cta: paused.length ? '查看已暂停任务' : '查看最新任务',
     focus: paused.length ? paused[0].id : null,
   };
 }

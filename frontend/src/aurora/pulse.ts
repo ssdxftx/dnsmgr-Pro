@@ -82,15 +82,15 @@ export function leadOf(p: Pulse): string {
   const parts: string[] = [];
   // 事故维度没接入时不能断言「没有未恢复的事故」——那是不知道，不是没有
   if (p.now.incidents.available && p.now.incidents.live) {
-    parts.push(`${p.now.incidents.live} 起事故没恢复`);
+    parts.push(`${p.now.incidents.live} 起事故尚未恢复`);
   }
-  if (p.now.alerts.open) parts.push(`${p.now.alerts.open} 条告警在响`);
+  if (p.now.alerts.open) parts.push(`${p.now.alerts.open} 条告警处于触发状态`);
   const todo = p.todos.length;
   if (!parts.length) {
-    const tail = p.now.alerts.available ? '例行巡检和到期提醒都在正常跑。' : '';
-    return `现在没有在响的告警。${tail}`;
+    const tail = p.now.alerts.available ? '例行巡检与到期提醒均正常运行。' : '';
+    return `当前没有触发中的告警。${tail}`;
   }
-  return `${parts.join('、')}；${todo ? `${todo} 件事等你决定。` : '目前都有人接手。'}`;
+  return `${parts.join('、')}；${todo ? `${todo} 项待办需处理。` : '当前告警均已有人认领。'}`;
 }
 
 export interface Brief {
@@ -107,10 +107,10 @@ export function briefOf(p: Pulse): Brief {
   if (inc.live && inc.top) {
     return {
       tone: 'danger',
-      title: `「${inc.top.title}」还没恢复`,
-      sub: `已经 ${fmtSpan(inc.top.minutes)}，${fmtNum(inc.top.users)} 用户受影响。先恢复，复盘可以晚点写。`,
+      title: `「${inc.top.title}」尚未恢复`,
+      sub: `已持续 ${fmtSpan(inc.top.minutes)}，影响 ${fmtNum(inc.top.users)} 位用户。请优先恢复服务。`,
       to: '/v2/incidents',
-      cta: '看进展',
+      cta: '查看进展',
     };
   }
   const a = p.now.alerts;
@@ -120,7 +120,7 @@ export function briefOf(p: Pulse): Brief {
     return {
       tone: 'warn',
       title: `${a.overdue} 条告警超过了认领时限`,
-      sub: worst ? `最久的是「${worst.title}」，已响 ${fmtSpan(worst.startMinAgo)}。` : '去看看谁该接。',
+      sub: worst ? `最久的是「${worst.title}」，已持续 ${fmtSpan(worst.startMinAgo)}。` : '请查看认领情况。',
       to: '/v2/alerts',
       cta: '去认领',
     };
@@ -139,9 +139,9 @@ export function briefOf(p: Pulse): Brief {
     return {
       tone: 'accent',
       title: `${p.now.actions.overdue} 条复盘行动项已经逾期`,
-      sub: '复盘写了不排期，等于没写。',
+      sub: '复盘中的行动项需明确负责人与截止时间。',
       to: '/v2/incidents',
-      cta: '去排期',
+      cta: '去处理',
     };
   }
   /* 走到这里只是「没有超时告警 / 快过期的审批 / 逾期行动项」，
@@ -157,16 +157,16 @@ export function briefOf(p: Pulse): Brief {
   if (!p.now.approvals.available) gaps.push('审批');
   if (!p.now.actions.available) gaps.push('行动项');
   const sub = a.open
-    ? `还有 ${a.open} 条告警在响，都没到认领时限${gaps.length ? `；${gaps.join('、')}还没有数据源` : ''}。`
+    ? `还有 ${a.open} 条告警处于触发状态，均未超过认领时限${gaps.length ? `；${gaps.join('、')}状态暂不可用` : ''}。`
     : gaps.length
-      ? `告警都有人接手。${gaps.join('、')}还没有数据源，这一句只覆盖告警与证书。`
-      : '告警都有人接手，审批没有积压，行动项都在期内。';
+      ? `当前告警均已有人认领。${gaps.join('、')}状态暂不可用，请稍后再查看。`
+      : '当前告警均已有人认领，审批无积压，行动项均在期限内。';
   return {
     tone: 'calm',
-    title: '今天没有等你决定的事',
+    title: '今天没有待处理事项',
     sub,
     to: '/v2/availability',
-    cta: '看看可用性',
+    cta: '查看可用性',
   };
 }
 

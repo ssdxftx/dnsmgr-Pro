@@ -39,7 +39,7 @@
             <ShieldCheckmarkOutline />
             <div>
               <div class="t">{{ rotation.text }}</div>
-              <div class="s">{{ rotation.remainText }}；出问题就回到旧钥匙，不用重新填一遍。</div>
+              <div class="s">{{ rotation.remainText }}；如出现问题可回滚至旧凭据，无需重新填写。</div>
             </div>
           </div>
           <AButton v-if="rotation.canRollback" size="sm" :disabled="busy" @click="rollbackOpen = true">回滚到旧凭据</AButton>
@@ -174,7 +174,7 @@
       @close="closeRotate"
     >
       <p class="aw-note">
-        轮换不会中断同步：新凭据验证通过后才切换，切换失败就仍然用旧的那把。
+        轮换不会中断同步：新凭据验证通过后才切换，切换失败时继续使用旧凭据。
       </p>
       <SchemaForm v-if="rotateSchema.length" :schema="rotateSchema" :model="rotateForm" :errors="rotateErrors" narrow />
       <div v-else class="aw-note warn">这个服务商没有可填写的凭据字段，无法在这里轮换。</div>
@@ -202,7 +202,7 @@
     <ConfirmDialog
       v-if="rollbackOpen"
       title="回滚到旧凭据"
-      :message="`把「${account.name}」换回轮换前的那把钥匙。旧凭据还在保留期内，回滚后立刻生效。`"
+      :message="`将「${account.name}」恢复为轮换前的凭据。旧凭据仍在保留期内，回滚后立即生效。`"
       hint="如果新凭据是被人为吊销的，回滚会再次失败"
       confirm-text="确认回滚"
       :busy="busy"

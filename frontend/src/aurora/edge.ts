@@ -99,10 +99,10 @@ export interface EdgeOverview {
 }
 
 export const KIND_META: Record<EdgeKind, { label: string; short: string; tone: string; dir: string }> = {
-  'purge-url': { label: 'URL 刷新', short: '刷新', tone: 'info', dir: '把旧内容从节点上赶走' },
-  'purge-dir': { label: '目录刷新', short: '目录', tone: 'info', dir: '把整个目录从节点上赶走' },
-  'purge-site': { label: '全站刷新', short: '全站', tone: 'warn', dir: '把整个站点的缓存清空' },
-  preheat: { label: '预热', short: '预热', tone: 'accent', dir: '提前把新内容拉到节点上' },
+  'purge-url': { label: 'URL 刷新', short: '刷新', tone: 'info', dir: '清除边缘节点上的旧缓存' },
+  'purge-dir': { label: '目录刷新', short: '目录', tone: 'info', dir: '清除指定目录下的缓存' },
+  'purge-site': { label: '全站刷新', short: '全站', tone: 'warn', dir: '清除整个站点的缓存' },
+  preheat: { label: '预热', short: '预热', tone: 'accent', dir: '提前将内容缓存至边缘节点' },
 };
 
 export const STATUS_META: Record<EdgeStatus, { label: string; tone: string; short: string }> = {
@@ -227,7 +227,7 @@ export function effectOf(t: EdgeTask): { label: string; value: string; sub: stri
     return {
       label: '提交耗时',
       value: t.durSec ? `${t.durSec} 秒` : '—',
-      sub: '后端只回传厂商任务受理结果，不记录回源耗时与命中率',
+      sub: '系统仅返回厂商任务受理结果，不记录回源耗时与命中率',
       tone: 'ok',
     };
   }
@@ -235,7 +235,7 @@ export function effectOf(t: EdgeTask): { label: string; value: string; sub: stri
     return {
       label: '命中率',
       value: '—',
-      sub: '刷新/预热接口只回传厂商任务号，不回填站点命中率',
+      sub: '刷新与预热接口仅返回厂商任务号，不回填站点命中率',
       tone: 'muted',
     };
   }

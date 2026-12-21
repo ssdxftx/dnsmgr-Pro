@@ -8,7 +8,7 @@ export default {
     "passwordPlaceholder": "请输入密码",
     "submit": "登录",
     "toRegister": "没有账号？注册一个",
-    "totpAlert": "该账户已开启两步验证，请输入动态口令；验证器丢了就填一个恢复码",
+    "totpAlert": "该账号已开启两步验证，请输入动态口令；如无法获取，请使用恢复码",
     "totp": "动态口令",
     "totpPlaceholder": "6 位动态口令，或一组恢复码",
     "verify": "验证",
@@ -17,12 +17,12 @@ export default {
     "networkError": "网络错误",
     "totpRequired": "请输入动态口令",
     "rememberDevice": "记住这台设备 30 天",
-    "rememberHint": "勾选后 30 天内输完密码就直接进来，不再问动态码。只在你自己独占的电脑上勾。",
+    "rememberHint": "勾选后，30 天内登录只需密码，不再要求动态口令。请仅在本人专用设备上使用。",
     "success": "登录成功，正在进入控制台"
   },
   "register": {
     "title": "注册账号",
-    "subtitle": "创建你的聚合 DNS 管理账号",
+    "subtitle": "创建用于登录管理平台的账号",
     "disabled": "注册功能暂未开放，请联系管理员获取账号。",
     "username": "用户名",
     "usernamePlaceholder": "3-32 位字母、数字、下划线、点或横线",

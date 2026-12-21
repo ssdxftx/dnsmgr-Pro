@@ -4,10 +4,10 @@
     <div class="mc-page">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Integration / Model Context Protocol</div>
+          <div class="eyebrow"><i />集成 / MCP 接入</div>
           <h1>MCP 接入</h1>
           <p>
-            接上 MCP，模型就能用一句「把 shop 的 A 记录换成新 IP」直接改线上解析——没有第二次确认，也没有弹窗问它确不确定。所以这一页先列清楚<strong>它能做什么</strong>，再说谁在用、怎么接。
+            接入 MCP 后，模型可直接修改线上解析记录，且没有二次确认。本页说明<strong>可用能力</strong>、客户端接入方式与调用情况。
           </p>
         </div>
         <div class="page-actions">
@@ -105,7 +105,7 @@
 
           <div v-if="readonly" class="mc-ro-note">
             <LockClosedOutline />
-            <span>只读模式已打开：{{ writeCount + dangerCount }} 个写操作不会出现在 <code>tools/list</code> 里，模型连它们的存在都看不到。</span>
+            <span>只读模式已开启：{{ writeCount + dangerCount }} 个写入操作不会出现在 <code>tools/list</code> 中，客户端无法发现或调用这些工具。</span>
             <button
               :class="{ 'is-busy': roBusy }"
               :disabled="roBusy"

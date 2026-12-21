@@ -3,11 +3,11 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / Directory Sync</div>
+        <div class="eyebrow"><i />系统 / 目录同步</div>
         <h1>目录同步</h1>
         <p>
           成员和组来自 IdP，但「同步」不等于「照抄」：新增要建号、离职要停用、组改名要改规则。
-          这一页先把差异摊开，你勾完再落库——停用一个人，等于拿走他名下所有权限。
+          本页展示目录差异，确认后再应用变更。停用用户会同时收回其名下全部权限。
         </p>
       </div>
       <div class="page-actions">
@@ -20,7 +20,7 @@
           :disabled="pulling || firstLoading || loadFailed"
           @click="pull"
         >
-          <RefreshOutline />重新拉取
+          <RefreshOutline />重新同步
         </AButton>
       </div>
     </div>
@@ -224,7 +224,7 @@
           <div v-else class="dt-empty">
             <CheckmarkCircleOutline />
             <b>这一类没有待确认项</b>
-            <p>换一个分类看看，或者直接点右上角「重新拉取」。</p>
+            <p>换一个分类看看，或者直接点右上角「重新同步」。</p>
           </div>
 
           <div class="dt-foot">
@@ -265,12 +265,12 @@
         <div v-else class="card dt-plan">
           <div class="card-head">
             <h3>同步方式</h3>
-            <span class="sub">首期只手动：拉取只发现差异，应用才写用户表</span>
+            <span class="sub">手动同步分为两步：先同步并预览差异，确认后再应用变更</span>
           </div>
           <div class="dt-prow">
             <div class="dt-pl">
-              <b>SCIM 2.0（只读拉取）</b>
-              <p>点右上角「重新拉取」读取目录并计算差异，不在后台自动改账号；确认后逐项应用并写审计。</p>
+              <b>SCIM 2.0（只读同步）</b>
+              <p>点右上角「重新同步」读取目录并计算差异，不在后台自动改账号；确认后逐项应用并写审计。</p>
             </div>
             <div class="right">
               <span class="chip" :class="plan.enabled ? 'ok' : 'neutral'">{{ plan.enabled ? '已启用' : '未启用' }}</span>
@@ -396,7 +396,7 @@
     <AppModal
       v-if="cfgOpen"
       title="配置 SCIM 同步源"
-      subtitle="读取企业目录（只读拉取），令牌只写不读"
+      subtitle="读取企业目录（只读同步），令牌仅支持写入"
       :icon="SettingsOutline"
       size="md"
       :busy="cfgBusy"
@@ -417,7 +417,7 @@
         </select>
         <label>组 → 角色映射（每行一条：组名=角色，角色取 owner/ops/viewer）</label>
         <textarea v-model="cfg.mapText" rows="3" placeholder="dnsmgr-ops=ops&#10;dnsmgr-viewers=viewer" />
-        <label class="dt-cfg-check"><input v-model="cfg.enabled" type="checkbox" /> 启用该同步源（启用后 overview 才会实际拉取目录）</label>
+        <label class="dt-cfg-check"><input v-model="cfg.enabled" type="checkbox" /> 启用该同步源（启用后才会实际同步企业目录）</label>
         <p class="dt-cfg-hint">保存后只更新连接配置，不会修改任何成员；成员变更仍需回到清单勾选并应用。</p>
       </div>
       <template #foot>
@@ -595,8 +595,8 @@ async function pull() {
     if (!ok) return;
     const src = ov.sources[0];
     if (!src) appToast.warn('尚未配置同步源，点「连接与规则」填写 SCIM 地址与令牌');
-    else if (src.status === 'error') appToast.error(`拉取目录失败：${src.note || '同步源返回错误'}`);
-    else appToast.ok(src.note || `已重新拉取，${ov.changes.length} 项待确认`);
+    else if (src.status === 'error') appToast.error(`同步目录失败：${src.note || '同步源返回错误'}`);
+    else appToast.ok(src.note || `已重新同步，${ov.changes.length} 项待确认`);
   } finally {
     pulling.value = false;
   }

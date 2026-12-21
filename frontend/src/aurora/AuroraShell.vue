@@ -52,7 +52,7 @@
               <span v-else-if="countFor(item)" class="count">{{ countFor(item) }}</span>
               <!-- 未接后端的页面先标出来：点进去看到空表格再猜「是不是没数据」，
                    比提前知道「这一页还没接」难受得多。有未接入标就不再显示 NEW -->
-              <span v-if="unbackedOf(item.path)" class="tag-off" title="这一页调用的接口后端还没有">未接入</span>
+              <span v-if="unbackedOf(item.path)" class="tag-off" title="该页面功能暂未开放">即将开放</span>
               <span v-else-if="item.tag" class="tag-new">{{ item.tag }}</span>
             </button>
           </div>
@@ -143,8 +143,8 @@
                  不写的话，用户看到的是「暂无数据」——那是在把「没做」说成「没有」。 -->
             <div v-if="unbackedHere" class="unbacked-bar">
               <span class="ub-dot" />
-              <b>这一页还没接后端</b>
-              <span class="ub-warn">下面的操作暂时不会生效</span>
+              <b>该页面功能暂未开放</b>
+              <span class="ub-warn">页面中的操作暂不会生效</span>
               <span class="ub-note">{{ unbackedHere.note }}</span>
             </div>
             <router-view />

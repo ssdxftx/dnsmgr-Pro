@@ -4,11 +4,11 @@
     <div class="ap-page">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Change / Approvals</div>
+          <div class="eyebrow"><i />系统 / 变更审批</div>
           <h1>变更审批</h1>
           <p>
             危险操作的最后一道防线不是弹窗里那个「确认」，是另一个人。一个人点确认，点一百次也不会变慢；
-            但一个人看不见自己漏掉的东西。这一页把「谁能单干、要几个人、多久内有效」写下来。
+            审批规则明确每类变更的执行人数与有效期，降低个人判断遗漏的风险。
           </p>
         </div>
         <div class="page-actions">
@@ -385,7 +385,7 @@
       <div class="ap-history">
         <div class="ap-sec-head">
           <h3>已结束</h3>
-          <span class="ap-sec-sub">驳回、过期、作废都留着——它们说明规则在哪一步起了作用</span>
+          <span class="ap-sec-sub">已驳回、已过期与已作废的申请会保留，便于追溯审批规则执行情况</span>
         </div>
         <div v-if="firstLoading" class="ap-hist-list" aria-busy="true" aria-label="正在加载已结束的审批">
           <div v-for="n in 3" :key="n" class="ap-hist ap-hist--mirror">
@@ -595,7 +595,7 @@
         @close="modal = null"
       >
         <div class="ap-m-main">{{ target.title }}</div>
-        <p class="ap-m-ask">驳回必须写理由——申请人需要知道该改哪里，而不是只知道「被拒了」。</p>
+        <p class="ap-m-ask">驳回时必须填写理由，便于申请人了解需修改的内容。</p>
         <div class="ap-field">
           <label>驳回理由</label>
           <div class="control ap-tacontrol"><textarea v-model="note" rows="3" placeholder="例如：这个域名还挂着测试站点，上周还有 200 多次解析请求。先确认测试环境迁走。" /></div>
@@ -654,7 +654,7 @@
 
           <div class="ap-frow">
             <div class="ap-field">
-              <label>具体对象</label>
+              <label>具体资源</label>
               <div class="control"><input v-model="draft.target" placeholder="例如：api.example.com 的 12 条 A 记录" /></div>
             </div>
           </div>
@@ -662,14 +662,14 @@
           <div class="ap-frow">
             <div class="ap-field">
               <label>为什么改</label>
-              <div class="control ap-tacontrol"><textarea v-model="draft.reason" rows="3" placeholder="这是事后唯一能回答「当时怎么想的」的东西，写具体一点" /></div>
+              <div class="control ap-tacontrol"><textarea v-model="draft.reason" rows="3" placeholder="请填写变更原因，供事后追溯" /></div>
             </div>
           </div>
 
           <div class="ap-frow">
             <div class="ap-field">
               <label>执行参数（可选，JSON）</label>
-              <div class="control ap-tacontrol"><textarea v-model="draft.payload" rows="2" placeholder='例如删除域名：{"ids":[12]}；首期自动执行仅接入「删除域名」，其他类型请回原页面执行' /></div>
+              <div class="control ap-tacontrol"><textarea v-model="draft.payload" rows="2" placeholder='例如删除域名：{"ids":[12]}；当前仅支持自动执行「删除域名」，其他类型请到对应页面执行' /></div>
             </div>
           </div>
 
@@ -723,7 +723,7 @@
           <span>
             {{ target.change.kind === 'domain' && target.change.action === 'delete'
               ? '会以你的身份调用现有删除域名接口，权限与引用校验照常执行；审批单里的执行参数需要包含目标 id。'
-              : '首期自动执行只接入了「删除域名」；其他类型会明确提示回原页面执行，不会假装成功。' }}
+              : '当前仅支持自动执行「删除域名」；其他类型将提示前往对应页面执行。' }}
           </span>
         </div>
         <div class="ap-field">
@@ -943,7 +943,7 @@ const queueHint = computed(() => {
 const emptyTitle = computed(() => {
   if (tab.value === 'mine') return '没有需要你处理的变更';
   if (tab.value === 'asking') return '你没有进行中的申请';
-  return '队列是空的';
+  return '当前没有待审批的申请';
 });
 
 const emptySub = computed(() => {
@@ -968,7 +968,7 @@ const brief = computed(() => {
       tone: 'calm',
       title: '现在没有等你批的变更',
       sub: openAll.value.length
-        ? `队列里还有 ${openAll.value.length} 张单在走流程，都不需要你这一票。`
+        ? `另有 ${openAll.value.length} 项申请正在审批流程中，无需您处理。`
         : '所有变更都处理完了。低风险改动会直接执行，但每一笔都在审计里。',
     };
   }

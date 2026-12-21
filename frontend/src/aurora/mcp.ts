@@ -104,22 +104,22 @@ export const CLIENT_META: Record<ClientKind, { label: string; where: string; pat
 };
 
 export const SCOPE_LABEL: Record<string, string> = {
-  'dns:read': '读域名与解析',
-  'dns:write': '改域名与解析',
-  'cdn:read': '读 CDN 与站点',
-  'cdn:write': '改 CDN 与刷新缓存',
-  'cert:read': '读证书',
+  'dns:read': '查询域名与解析记录',
+  'dns:write': '修改域名与解析记录',
+  'cdn:read': '查询 CDN 与站点',
+  'cdn:write': '修改 CDN 与刷新缓存',
+  'cert:read': '查询证书',
   'cert:write': '申请与部署证书',
-  'deploy:read': '读部署任务',
+  'deploy:read': '查询部署任务',
   'deploy:write': '执行部署',
-  'monitor:read': '读监控拨测',
-  'monitor:write': '改监控策略',
-  'schedule:read': '读定时任务',
-  'schedule:write': '改定时任务',
-  'users:read': '读操作日志',
-  'jobs:read': '读任务队列',
-  'audit:read': '读审计日志',
-  'general:read': '读总览',
+  'monitor:read': '查询监控拨测',
+  'monitor:write': '修改监控策略',
+  'schedule:read': '查询定时任务',
+  'schedule:write': '修改定时任务',
+  'users:read': '查询操作日志',
+  'jobs:read': '查询任务队列',
+  'audit:read': '查询审计日志',
+  'general:read': '查询总览',
   '*': '全部权限',
   write: '全部写权限',
   read: '全部只读',
@@ -179,7 +179,7 @@ export function riskOf(c: McpClient, tools: McpTool[]): ClientRisk[] {
       key: 'denied',
       tone: 'danger',
       label: `调 ${c.deniedTool} 被拒`,
-      detail: `这个令牌只有 ${c.scopes.map((s) => SCOPE_LABEL[s] || s).join('、')}，而 ${tool?.name || c.deniedTool} 需要 ${tool?.scope || '更高权限'}。要么换令牌，要么让它别调这个工具。`,
+      detail: `该令牌仅具备 ${c.scopes.map((s) => SCOPE_LABEL[s] || s).join('、')}，而 ${tool?.name || c.deniedTool} 需要 ${tool?.scope || '更高权限'}。请更换令牌，或禁止客户端调用该工具。`,
     });
   }
   const writes = c.scopes.filter((s) => s === '*' || s === 'write' || s.endsWith(':write'));
@@ -188,15 +188,15 @@ export function riskOf(c: McpClient, tools: McpTool[]): ClientRisk[] {
       key: 'write',
       tone: 'warn',
       label: `带 ${writes.length} 项写权限`,
-      detail: `模型可以${writes.map((s) => SCOPE_LABEL[s] || s).join('、')}。如果你只让它查东西，换成只读令牌——写权限等真要改的时候再临时开。`,
+      detail: `当前令牌允许模型执行：${writes.map((s) => SCOPE_LABEL[s] || s).join('、')}。如仅需查询，请改用只读令牌，并在需要变更时临时开启写入权限。`,
     });
   }
   if (c.status === 'never') {
     out.push({
       key: 'never',
       tone: 'muted',
-      label: '还没握手',
-      detail: '配置粘好了但客户端一直没连上来。检查配置里的地址能不能从这台机器访问，以及令牌有没有被吊销。',
+      label: '尚未连接',
+      detail: '配置已复制但客户端尚未连接。请检查配置中的地址能否从当前设备访问，以及令牌是否已被吊销。',
     });
   }
   return out;
@@ -217,9 +217,9 @@ export function briefOf(clients: McpClient[], tools: McpTool[], readonly: boolea
     const tool = tools.find((t) => t.name === denied.deniedTool);
     return {
       tone: 'warn',
-      title: `${denied.name} 连续 ${denied.fails24h} 次被拒`,
-      sub: `它在调 ${tool?.name || denied.deniedTool}，但令牌里没有 ${tool?.scope || '对应权限'}。不是网络问题，补权限或者让它别调这个。`,
-      cta: '看这个客户端',
+      title: `${denied.name} 连续 ${denied.fails24h} 次调用被拒`,
+      sub: `客户端正在调用 ${tool?.name || denied.deniedTool}，但令牌缺少 ${tool?.scope || '对应权限'}。请补充权限，或禁止客户端调用该工具。`,
+      cta: '查看该客户端',
       focus: denied.id,
     };
   }
@@ -229,9 +229,9 @@ export function briefOf(clients: McpClient[], tools: McpTool[], readonly: boolea
     const c = writers[0];
     return {
       tone: 'warn',
-      title: `${c.name} 的令牌能直接改记录`,
-      sub: `${c.scopes.map((s) => SCOPE_LABEL[s] || s).join('、')} 都开着了。模型照着人一句话删掉一条记录，不会有第二次确认。`,
-      cta: '看权限',
+      title: `${c.name} 的令牌可直接修改解析记录`,
+      sub: `已开启权限：${c.scopes.map((s) => SCOPE_LABEL[s] || s).join('、')}。模型可在无二次确认的情况下删除解析记录。`,
+      cta: '查看权限',
       focus: c.id,
     };
   }
@@ -239,9 +239,9 @@ export function briefOf(clients: McpClient[], tools: McpTool[], readonly: boolea
   if (!clients.length) {
     return {
       tone: 'calm',
-      title: '还没有客户端接进来',
+      title: '尚未接入客户端',
       sub: '选一个客户端、复制配置、粘进去重启，三步就能让模型读域名。写权限建议单独开。',
-      cta: '接入第一个',
+      cta: '接入客户端',
       focus: null,
     };
   }
@@ -251,9 +251,9 @@ export function briefOf(clients: McpClient[], tools: McpTool[], readonly: boolea
     tone: 'calm',
     title: readonly ? `只读模式，${toolCount(tools, 'read')} 个查询工具` : `全部正常，24 小时 ${total} 次调用`,
     sub: readonly
-      ? `写和删的 ${toolCount(tools, 'write') + toolCount(tools, 'danger')} 个工具不会暴露给客户端。要改东西时再关掉只读。`
-      : '没有权限被拒的调用。写操作会记进审计，按令牌可以查到是谁。',
-    cta: '看工具清单',
+      ? `${toolCount(tools, 'write') + toolCount(tools, 'danger')} 个写入与删除工具不会暴露给客户端，需要变更时请关闭只读模式。`
+      : '没有权限被拒的调用。写操作会记入审计日志，可按令牌追溯。',
+    cta: '查看工具清单',
     focus: null,
   };
 }

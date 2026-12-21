@@ -98,9 +98,9 @@ export interface Alarm {
 }
 
 export const ROLE_META: Record<ShiftRole, { label: string; short: string; duty: string }> = {
-  primary: { label: '一线', short: '一线', duty: '第一个收到告警的人，负责先判断' },
-  secondary: { label: '二线', short: '二线', duty: '一线 15 分钟没响应时接手' },
-  lead: { label: '负责人', short: '负责人', duty: '需要停机、回滚或对外解释时拍板' },
+  primary: { label: '一线', short: '一线', duty: '一线：首先接收并判断告警' },
+  secondary: { label: '二线', short: '二线', duty: '二线：一线 15 分钟未响应时接手' },
+  lead: { label: '负责人', short: '负责人', duty: '负责人：负责停机、回滚及对外沟通的决策' },
 };
 
 export const KIND_META: Record<HandoffKind, { label: string; tone: string }> = {
@@ -294,22 +294,22 @@ export interface SwapDraft {
 
 export function validateSwap(d: SwapDraft, days: ShiftDay[], me: string): OncallIssue[] {
   const out: OncallIssue[] = [];
-  if (!d.withWho) out.push({ field: 'withWho', level: 'error', text: '选一个换班的人' });
+  if (!d.withWho) out.push({ field: 'withWho', level: 'error', text: '请选择换班人员' });
   if (!d.reason.trim() || d.reason.trim().length < 6) {
-    out.push({ field: 'reason', level: 'error', text: '写一句原因，对方才好判断要不要接' });
+    out.push({ field: 'reason', level: 'error', text: '请填写换班原因（至少 6 个字），便于对方判断是否接受' });
   }
   const mySlot = days.find((x) => x.offset === d.offset)?.slots.find((s) => s.person.name === me);
-  if (!mySlot) out.push({ field: 'offset', level: 'error', text: '这一天不是你值班' });
-  if (d.withWho === me) out.push({ field: 'withWho', level: 'error', text: '不能和自己换班' });
+  if (!mySlot) out.push({ field: 'offset', level: 'error', text: '该日期并非你的排班' });
+  if (d.withWho === me) out.push({ field: 'withWho', level: 'error', text: '不能与自己换班' });
   return out;
 }
 
 export function validateSilence(minutes: number, reason: string): OncallIssue[] {
   const out: OncallIssue[] = [];
-  if (minutes <= 0) out.push({ field: 'minutes', level: 'error', text: '静默时长要大于 0' });
+  if (minutes <= 0) out.push({ field: 'minutes', level: 'error', text: '静默时长必须大于 0' });
   if (minutes > 120) {
-    out.push({ field: 'minutes', level: 'warn', text: '超过 2 小时的静默需要负责人确认——长时间不看告警，等于没有监控' });
+    out.push({ field: 'minutes', level: 'warn', text: '静默超过 2 小时需负责人确认；长时间静默可能导致告警无法及时发现' });
   }
-  if (!reason.trim()) out.push({ field: 'reason', level: 'error', text: '写清为什么静默，事后要能对上' });
+  if (!reason.trim()) out.push({ field: 'reason', level: 'error', text: '请填写静默原因，便于后续追溯' });
   return out;
 }

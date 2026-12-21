@@ -244,7 +244,7 @@ function switchSchema(m: Record<string, any>, ctx: FormCtx): SchemaField[] {
       required: true,
       options: domainOptions(ctx),
       placeholder: '选择域名',
-      hint: '切换目标一旦改变，等同于另一个任务',
+      hint: '更改目标域名后，将被视为另一个任务',
     },
     { key: 'rr', label: '主机记录', type: 'text', required: true, placeholder: '例如 www，根域名填 @' },
     {

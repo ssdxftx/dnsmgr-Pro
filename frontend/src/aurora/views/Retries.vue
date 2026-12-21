@@ -4,11 +4,11 @@
     <div class="rt-page">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Automation / Retries</div>
+          <div class="eyebrow"><i />自动化 / 失败重试</div>
           <h1>失败重试</h1>
           <p>
-            失败之后第一件事不是重跑，是判断值不值得再试。认证错了重试三次，等于连续三次失败登录；
-            限流了重试三次，等于继续打人家。这一页先把失败分成六类，再让每一类有自己的退避和上限。
+            失败后需先判断是否值得重试。认证失败重试三次等同于连续三次失败登录；
+            限流后重试三次会延长封禁时间。本页将失败分为六类，并为每类配置独立的退避策略与重试上限。
           </p>
         </div>
         <div class="page-actions">
@@ -410,14 +410,14 @@
             <span><i class="worse" />更糟</span>
           </div>
           <p class="rt-note">
-            统计来自近 7 天真实登记的失败作业与重试记录，按错误特征归到对应类别；认证与配置类的重试不会成功，默认策略把它们排除在外。
+            统计基于近 7 天登记的失败作业与重试记录，按错误特征归类；认证与配置类失败重试无效，默认策略已将其排除。
           </p>
         </div>
 
         <div class="card rt-cases">
           <div class="rt-sec-head">
             <h3>值得看的几次重试</h3>
-            <span>好坏都有</span>
+            <span>包含成功与失败案例</span>
           </div>
           <template v-if="firstLoading">
             <div v-for="n in 3" :key="n" class="rt-case rt-case--mirror" aria-busy="true">

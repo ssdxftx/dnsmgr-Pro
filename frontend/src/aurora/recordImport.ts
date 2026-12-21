@@ -265,7 +265,7 @@ function parseText(text: string, fixed: string): RawRow[] {
     // 只按第一个空白切分：TXT / MX / SRV 的值本身可能含空格
     const m = /^(\S+)\s+(.+)$/.exec(line);
     if (!m) {
-      out.push({ src: i + 1, raw: line, name: line, value: '', type: fixed || '—', ttl: null, line: '', mx: null, fatal: '缺少记录值，格式应为「主机记录 值」' });
+      out.push({ src: i + 1, raw: line, name: line, value: '', type: fixed || '—', ttl: null, line: '', mx: null, fatal: '缺少记录值，请按「主机记录 记录值」格式填写' });
       return;
     }
     out.push({ src: i + 1, raw: line, name: m[1], value: m[2].trim(), type: fixed, ttl: null, line: '', mx: null });
@@ -556,8 +556,8 @@ function finalize(raws: RawRow[], opts: ParseOptions): ImportRow[] {
     if (!row.type) row.type = detectType(row.value);
     if (!row.type || row.type === '—') return fail('无法识别记录类型');
     if (!TYPE_SET.has(row.type)) return fail(`${row.type} 类型暂不支持导入`);
-    if (row.type === 'A' && !isIPv4(row.value)) return fail('A 记录的值应为 IPv4 地址');
-    if (row.type === 'AAAA' && !isIPv6(row.value)) return fail('AAAA 记录的值应为 IPv6 地址');
+    if (row.type === 'A' && !isIPv4(row.value)) return fail('A 解析记录值应为 IPv4 地址');
+    if (row.type === 'AAAA' && !isIPv6(row.value)) return fail('AAAA 解析记录值应为 IPv6 地址');
     if (row.type === 'CNAME' && /\s/.test(row.value)) return fail('CNAME 的值不能包含空格');
     if (row.type === 'CNAME' && row.value === row.name) return fail('CNAME 不能指向自己');
 
@@ -565,7 +565,7 @@ function finalize(raws: RawRow[], opts: ParseOptions): ImportRow[] {
     const twin = seen.get(key);
     if (twin) {
       row.state = 'dup';
-      row.note = `与第 ${twin} 行重复，只保留第一条`;
+      row.note = `与第 ${twin} 行重复，导入时将保留首条`;
       out.push(row);
       return;
     }
@@ -582,12 +582,12 @@ function finalize(raws: RawRow[], opts: ParseOptions): ImportRow[] {
     if (mode === 'replace' && samePair.length) {
       row.state = 'conflict';
       row.targets = samePair;
-      row.note = `将替换 ${samePair.length} 条同名 ${row.type} 记录`;
+      row.note = `将替换 ${samePair.length} 条同主机记录、同类型的解析记录`;
       out.push(row);
       return;
     }
 
-    row.note = samePair.length ? `同名 ${row.type} 已有 ${samePair.length} 条，将并存` : '';
+    row.note = samePair.length ? `同主机记录、同类型已有 ${samePair.length} 条，导入后将并存` : '';
     out.push(row);
   });
 

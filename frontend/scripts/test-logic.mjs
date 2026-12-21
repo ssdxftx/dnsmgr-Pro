@@ -244,14 +244,14 @@ const dup = P.impactOf([{ source: 'cdn', id: 1 }, { source: 'cdn', id: 1 }], { d
 eq('重复成员不会重复计数', dup.sites.length, 1);
 eq('无依赖可以删', P.canRemove({ domains: [], sites: [], certs: [], total: 0 }), true);
 eq('有依赖不能删', P.canRemove(imp), false);
-ok('有依赖时的提示带数字', /4 个资源/.test(P.removeHint(imp)), P.removeHint(imp));
+ok('有依赖时的提示带数字', /4 项资源/.test(P.removeHint(imp)), P.removeHint(imp));
 
 const detail = (over) => ({ health: { lastProbeMinAgo: 5, ok: true, fails: 0, ms: 120, error: null }, probes: [], rotation: null, vault: 'shared', ...over });
 const empty = { domains: [], sites: [], certs: [], total: 0 };
 
-eq('保险库锁定时，判断先于一切', P.verdictOf(detail({ vault: 'locked' }), imp).title, '保险库已锁定，读不出凭据');
+eq('保险库锁定时，判断先于一切', P.verdictOf(detail({ vault: 'locked' }), imp).title, '保险库已锁定，无法读取凭据');
 ok('凭据失效要说清影响面', /4 个资源|2 个域名/.test(P.verdictOf(detail({ health: { lastProbeMinAgo: 3, ok: false, fails: 3, error: { type: 'auth', code: '401', text: 'x' } } }), imp).sub));
-eq('权限不足的结论不是「换钥匙」', P.verdictOf(detail({ health: { lastProbeMinAgo: 3, ok: false, fails: 2, error: { type: 'perm', text: '缺少只读权限' } } }), imp).title, '能连上，但权限不够');
+eq('权限不足的结论不是「换钥匙」', P.verdictOf(detail({ health: { lastProbeMinAgo: 3, ok: false, fails: 2, error: { type: 'perm', text: '缺少只读权限' } } }), imp).title, '连接正常，但权限不足');
 eq('网络问题只提醒重试', P.verdictOf(detail({ health: { lastProbeMinAgo: 3, ok: false, fails: 2, error: { type: 'net', text: '超时' } } }), imp).tone, 'warn');
 eq('没有资源时不该说「在用」', P.verdictOf(detail({}), empty).tone, 'muted');
 eq('正常态带上探测时间', P.verdictOf(detail({ health: { lastProbeMinAgo: 25, ok: true, fails: 0, ms: 88 } }), imp).title, '凭据正常 · 25 分钟前探测');
@@ -393,7 +393,7 @@ eq('401 是「凭据已失效」', CA.draftOf(ckA({ failing: true, errorType: 'a
 eq('401 定级 P1', CA.draftOf(ckA({ failing: true, errorType: 'auth' }), T8, noLeak).sev, 'critical');
 eq('403 不能也叫「凭据失效」', CA.draftOf(ckA({ failing: true, errorType: 'perm' }), T8, noLeak).kind, 'perm');
 eq('403 只定 P2：换钥匙解决不了', CA.draftOf(ckA({ failing: true, errorType: 'perm' }), T8, noLeak).sev, 'major');
-ok('403 的摘要点明「换钥匙没用」', CA.draftOf(ckA({ failing: true, errorType: 'perm' }), T8, noLeak).summary.includes('换钥匙没用'));
+ok('403 的摘要点明轮换凭据无效', CA.draftOf(ckA({ failing: true, errorType: 'perm' }), T8, noLeak).summary.includes('轮换凭据无效'));
 
 eq('停用的账户不报', CA.draftOf(ckA({ disabled: true, failing: true }), T8, noLeak), null);
 eq('处置中优先于失效', CA.draftOf(ckA({ failing: true }), T8, { 'dns:1': { startMinAgo: 30 } }).kind, 'leaked');
@@ -402,7 +402,7 @@ eq('处置中定 P1', CA.draftOf(ckA(), T8, { 'dns:1': { startMinAgo: 30 } }).se
 eq('超期 29 天不报', CA.draftOf(ckA({ rotatedAt: '2025-11-09', cycleDays: 365 }), T8, noLeak), null);
 eq('超期 30 天报出来', CA.draftOf(ckA({ rotatedAt: '2025-11-08', cycleDays: 365 }), T8, noLeak).kind, 'overdue');
 eq('超期只是 P3', CA.draftOf(ckA({ rotatedAt: '2025-11-08', cycleDays: 365 }), T8, noLeak).sev, 'minor');
-ok('超期摘要要说「还能用」', CA.draftOf(ckA({ rotatedAt: '2025-11-08', cycleDays: 365 }), T8, noLeak).summary.includes('还能用'));
+ok('超期摘要要说「还能用」', CA.draftOf(ckA({ rotatedAt: '2025-11-08', cycleDays: 365 }), T8, noLeak).summary.includes('仍可正常使用'));
 
 eq('影响面只写非零项', CA.partsOf({ impact: { domains: 2, sites: 0, certs: 1 } }), '2 个域名 / 1 张证书');
 eq('没资源时说清楚', CA.partsOf({ impact: { domains: 0, sites: 0, certs: 0 } }), '没有资源在用');
@@ -503,7 +503,7 @@ eq('scopeTone 全权限为危险', IK.scopeTone('*'), 'danger');
 eq('scopeTone 写入为警告', IK.scopeTone('dns:write'), 'warn');
 eq('scopeTone 只读为信息', IK.scopeTone('dns:read'), 'info');
 eq('scopeHint 空作用域无提示', IK.scopeHint(['dns:read']), '');
-ok('scopeHint 全权限提示', IK.scopeHint(['*']).includes('全权限'));
+ok('scopeHint 全权限提示', IK.scopeHint(['*']).includes('全部权限'));
 ok('scopeHint 全局写提示', IK.scopeHint(['write']).includes('全部读写'));
 
 const INOW = new Date(2026, 11, 15, 12, 0, 0).getTime();
@@ -638,7 +638,7 @@ eq('状态：已过期', CT.statusMeta(co({ end_day: -1 })).key, 'expired');
 eq('状态：已吊销（status=4 不当成失败或未知）', [CT.statusMeta(co({ status: 4 })).key, CT.statusMeta(co({ status: 4 })).label], ['revoked', '已吊销']);
 eq('状态：负数统称签发失败', CT.statusMeta(co({ status: -4 })).key, 'failed');
 eq('状态：0 待提交 / 1 待验证 / 2 申请中', [CT.statusMeta(co({ status: 0 })).label, CT.statusMeta(co({ status: 1 })).label, CT.statusMeta(co({ status: 2 })).label], ['待提交', '待验证', '申请中']);
-eq('状态文案与后端对齐', [CT.statusTextOf({ status: -4 }), CT.statusTextOf({ status: 4 }), CT.statusTextOf({ status: 1 })], ['验证 DNS 失败', '已吊销', '待验证']);
+eq('状态文案与后端对齐', [CT.statusTextOf({ status: -4 }), CT.statusTextOf({ status: 4 }), CT.statusTextOf({ status: 1 })], ['DNS 验证失败', '已吊销', '待验证']);
 eq('续签：剩余 60 天归 later', CT.renewPlan(co({ end_day: 60 })).group, 'later');
 eq('续签：剩余 25 天归 now', CT.renewPlan(co({ end_day: 25 })).group, 'now');
 eq('续签：已过期归 now', CT.renewPlan(co({ end_day: -3 })).group, 'now');
@@ -675,7 +675,7 @@ eq('运行时长：1 天 1 小时', AB.formatUptime(90061), '1 天 1 小时');
 eq('运行时长：不足 1 小时', AB.formatUptime(3661), '1 小时 1 分钟');
 eq('运行时长：0 秒', AB.formatUptime(0), '0 秒');
 eq('运行时长：缺省按 0 秒', AB.formatUptime(undefined), '0 秒');
-eq('前后端版本一致', [AB.versionState('1.37.8', '1.37.8').same, AB.versionState('1.37.8', '1.37.8').label], [true, '前后端一致']);
+eq('前后端版本一致', [AB.versionState('1.37.8', '1.37.8').same, AB.versionState('1.37.8', '1.37.8').label], [true, '界面与服务版本一致']);
 eq('前后端版本不一致给 warn', [AB.versionState('1.37.8', '1.37.7').same, AB.versionState('1.37.8', '1.37.7').tone], [false, 'warn']);
 eq('更新状态：未检查', AB.updateLabel(null).text, '尚未检查');
 eq('更新状态：检查失败', AB.updateLabel({ error: 'timeout' }).text, '检查失败');
@@ -707,7 +707,7 @@ eq('未知渠道回落到邮件元数据', NT.channelMeta('nope').label, '邮件
 eq('事件覆盖：只数开启的格子', NT.coverage([{ event: 'a', channel: 'email', on: true }, { event: 'a', channel: 'wechat', on: false }], 'a'), 1);
 eq('24 小时柱高最小 2px', NT.barHeight(0, 10), 2);
 eq('时间戳取 HH:mm', NT.hhmm('2026-12-16 09:07:33'), '09:07');
-eq('渠道状态文案不含熔断', NT.CH_STATUS.error.label, '最近失败');
+eq('渠道状态文案不含熔断', NT.CH_STATUS.error.label, '近期发送失败');
 
 const MC = load('src/aurora/mcp.ts');
 ok('作用域匹配：* 全放行', MC.scopeAllows(['*'], 'dns:write'));
@@ -754,7 +754,7 @@ const mkInc = (over = {}) => ({
 });
 eq('复盘完成度不再依赖不存在的 5 Why：根因 50 分', IN.reviewScore(mkInc({ rootCause: 'DNS 写入延迟超过校验等待时间' })), 50);
 eq('复盘完成度：根因 + 做对做错 + 行动项满分', IN.reviewScore(mkInc({ rootCause: 'DNS 写入延迟超过校验等待时间', good: ['a'], bad: ['b'], actions: [{ id: 1, text: 'x', owner: 'o', dueDay: 1, state: 'todo' }] })), 100);
-ok('进行中事故结论用涉及对象数而不是编造的用户数', IN.briefOf([mkInc()], 0).sub.includes('涉及 1 个对象') && !IN.briefOf([mkInc()], 0).sub.includes('用户受影响'));
+ok('进行中事故结论用涉及对象数而不是编造的用户数', IN.briefOf([mkInc()], 0).sub.includes('涉及 1 项资源') && !IN.briefOf([mkInc()], 0).sub.includes('用户受影响'));
 eq('进行中事故排序：级别高的更靠前', IN.briefOf([mkInc({ sev: 'sev3' }), mkInc({ id: 2, sev: 'sev1', title: 'big' })], 0).title.includes('big'), true);
 eq('行动项逾期统计只算未完成', IN.actionStats(mkInc({ actions: [
   { id: 1, text: 'a', owner: 'o', dueDay: -2, state: 'todo' },

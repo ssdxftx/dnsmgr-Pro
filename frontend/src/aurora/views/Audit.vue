@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Observability / Audit</div>
+        <div class="eyebrow"><i />观测 / 审计日志</div>
         <h1>审计日志</h1>
         <p>
           每一次改动都留痕：<b style="color: var(--text)">谁、从哪个 IP、改了什么字段</b>。
@@ -77,7 +77,7 @@
 
       <div class="input grow au-search">
         <SearchOutline />
-        <input v-model="kw" placeholder="搜对象、用户、IP 或失败原因" @input="onKw" />
+        <input v-model="kw" placeholder="搜索关联资源、用户、IP 或失败原因" @input="onKw" />
       </div>
     </div>
 
@@ -362,7 +362,7 @@
 
       <div class="ad-trace">
         <span>事件 #{{ sel.id }}</span>
-        <span v-if="sel.target_name">对象 <code>{{ sel.target_name }}</code></span>
+        <span v-if="sel.target_name">关联资源 <code>{{ sel.target_name }}</code></span>
         <span class="grow" />
         <span>UTC+8</span>
       </div>
@@ -620,7 +620,7 @@ function resetFilter() {
 }
 
 function exportCsv() {
-  const head = ['时间', '用户', '角色', '模块', '动作', '对象', '结果', 'IP', '耗时(ms)', '摘要', '失败原因'];
+  const head = ['时间', '用户', '角色', '模块', '动作', '关联资源', '结果', 'IP', '耗时(ms)', '摘要', '失败原因'];
   const rows = filtered.value.map((e) =>
     [
       e.addtime,

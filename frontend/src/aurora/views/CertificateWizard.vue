@@ -35,7 +35,7 @@
     <template v-else>
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Assets / Certificates / New</div>
+          <div class="eyebrow"><i />资产 / 证书 / New</div>
           <h1>申请证书</h1>
           <p>选签发渠道、绑定已接入的域名，提交后由后台完成 DNS 验证与签发，不需要再填一堆表单。</p>
         </div>

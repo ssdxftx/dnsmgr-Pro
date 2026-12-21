@@ -3,11 +3,11 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / Single Sign-on</div>
+        <div class="eyebrow"><i />系统 / 单点登录</div>
         <h1>单点登录</h1>
         <p>
-          接上之后，成员用企业身份登录，离职停用一次就够；接不上时，密码登录还能兜底。
-          这一页只配「怎么连、怎么对上人、要不要兜底」三件事，右侧清单实时告诉你还差什么。
+          接入后，成员使用企业身份登录，离职停用一次即可；未接入或 IdP 故障时，仍可使用密码登录。
+          本页仅配置连接方式、人员映射与备用登录策略，右侧清单实时显示待完成项。
         </p>
       </div>
       <div class="page-actions">
@@ -49,9 +49,9 @@
         <div class="d">{{ cfg.enabled ? (status.failed24h ? `${status.failed24h} 次失败` : '无失败') : '未启用，走密码' }}</div>
       </div>
       <div class="kpi" :class="{ 'kpi-danger': cfg.policy.forceSso }">
-        <div class="l"><LockClosedOutline />密码兜底</div>
+        <div class="l"><LockClosedOutline />密码登录</div>
         <div class="v">{{ cfg.policy.forceSso ? '强制 SSO' : cfg.policy.passwordFallback ? '开启' : '关闭' }}</div>
-        <div class="d">{{ cfg.policy.forceSso ? 'IdP 故障时无人能登录' : 'IdP 故障时可兜底登录' }}</div>
+        <div class="d">{{ cfg.policy.forceSso ? 'IdP 故障时无法登录' : 'IdP 故障时可使用密码登录' }}</div>
       </div>
     </div>
 
@@ -138,13 +138,13 @@
               class="proto"
               :class="{ on: cfg.protocol === p.key, off: p.disabled }"
               :disabled="p.disabled"
-              :title="p.disabled ? '首期只支持 OIDC，SAML / LDAP 二期支持' : ''"
+              :title="p.disabled ? '当前支持 OIDC，SAML 与 LDAP 暂未开放' : ''"
               @click="!p.disabled && (cfg.protocol = p.key)"
             >
               <div class="proto-top">
                 <b>{{ p.short }}</b>
                 <span v-if="p.recommend" class="chip ok">{{ p.recommend }}</span>
-                <span v-if="p.disabled" class="chip neutral">二期</span>
+                <span v-if="p.disabled" class="chip neutral">暂未开放</span>
                 <CheckmarkCircleOutline v-if="cfg.protocol === p.key" class="proto-check" />
               </div>
               <div class="proto-name">{{ p.name }}</div>
@@ -153,7 +153,7 @@
           </div>
           <div class="proto-tip">
             <InformationCircleOutline />
-            首期只实现 OIDC 授权码 + PKCE（真实发现文档、令牌交换、id_token 验签）；SAML / LDAP 二期支持，当前选项已置灰。
+            当前支持 OIDC 授权码模式 + PKCE（包括发现文档、令牌交换与 id_token 验签）；SAML 与 LDAP 暂未开放，对应选项已置灰。
           </div>
         </div>
 
@@ -283,7 +283,7 @@
           <div class="pol-row">
             <div class="pol-info">
               <b>允许密码登录</b>
-              <p>作为兜底：IdP 不可用时，管理员仍能用本地密码进入。开启强制 SSO 后此项自动关闭。</p>
+              <p>作为备用登录方式：IdP 不可用时，管理员仍可使用本地密码登录。开启强制 SSO 后此项自动关闭。</p>
             </div>
             <button
               class="pol-sw"
@@ -385,7 +385,7 @@
           <div class="cb-body">
             <code>{{ cfg.values.redirectUri || CALLBACK }}</code>
             <button class="btn btn-sm" @click="copyText(cfg.values.redirectUri || CALLBACK, '回调地址已复制')"><CopyOutline />复制</button>
-            <p>登记到 IdP 的「允许回调 / Redirect URI」列表里，协议与域名都要完全一致；地址由后端按当前请求域名生成。</p>
+            <p>登记到 IdP 的「允许回调 / Redirect URI」列表里，协议与域名都要完全一致；地址由系统按当前访问域名生成。</p>
           </div>
         </div>
 

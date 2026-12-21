@@ -3,10 +3,10 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Account / Security</div>
+        <div class="eyebrow"><i />账号 / 安全</div>
         <h1>安全设置</h1>
         <p>
-          这一页只管你自己这个账号：密码、二次验证、哪些设备还登着。
+          本页管理当前账号的密码、二次验证与登录设备。
           别人的权限在「用户与权限」里，改不到这里；这里改完也不会影响别人的登录。
         </p>
       </div>
@@ -177,7 +177,7 @@
         <div class="d">
           {{ totp.enabled
             ? (recovery && recovery.remaining ? '登录要动态码，丢了可用恢复码' : '登录要动态码；没有恢复码，丢了就进不来')
-            : '只有密码一道门，建议现在绑定' }}
+            : '仅启用密码登录，建议绑定动态口令' }}
         </div>
       </div>
       <div class="kpi" :class="{ 'kpi-warn': expiringDevice }">
@@ -193,7 +193,7 @@
         <div class="l"><KeyOutline />活跃会话</div>
         <div class="v tnum">{{ sessions.length ? sessions.length : '—' }}</div>
         <div class="d">
-          <template v-if="!sessions.length">没有会话记录，原因见下面</template>
+          <template v-if="!sessions.length">暂无会话记录，原因见下方</template>
           <template v-else-if="suspectSession">{{ suspectText(suspectSession) }}</template>
           <template v-else-if="sessions.length > 1">除本机外还有 {{ sessions.length - 1 }} 台登着</template>
           <template v-else>只有当前这一台</template>
@@ -297,7 +297,7 @@
             <KeyOutline />
             <div>还没有恢复码</div>
             <span>
-              开着二次验证却没有恢复码，等于把唯一的钥匙拴在手机上：手机丢了、验证器被删了，这个账号就进不来了。
+              开启二次验证但未保存恢复码时，一旦手机丢失或验证器被删除，将无法登录该账号。
               生成 10 个存在密码管理器里，不要和验证器放在同一台设备上。
             </span>
           </div>
@@ -394,7 +394,7 @@
             <div>没有会话记录</div>
             <span>
               会话表从这一版开始记录。你现在是登录状态却看不到自己，说明手上这张令牌是在会话表之前签发的——
-              退出重登一次就会出现。下面的登录历史是另一回事：它记「发生过什么」，不记「现在谁还登着」。
+              退出并重新登录后即可显示当前会话；下方登录历史仅记录历史登录事件，不代表当前在线会话。
             </span>
           </div>
 
@@ -618,7 +618,7 @@
       </div>
 
       <div v-else class="ac-bind3">
-        <p class="ac-bind-lead">已绑定。下面 10 个恢复码只显示这一次，关掉之后需要重新生成——现在存好。</p>
+        <p class="ac-bind-lead">已绑定。以下 10 个恢复码仅显示一次，关闭后需重新生成，请立即保存。</p>
         <div class="ac-code-grid tight">
           <div v-for="c in newCodes" :key="c" class="ac-code"><span class="mono">{{ c }}</span></div>
         </div>
@@ -726,7 +726,7 @@
     >
       <div class="ac-gen-warn">
         <WarningOutline />
-        <span>这 10 个码是唯一副本。服务端只存哈希，没有「再显示一次」这个功能——忘了就只能重新生成一批。</span>
+        <span>这 10 个恢复码是唯一副本，服务端仅保存哈希值，无法再次查看；如遗失只能重新生成。</span>
       </div>
 
       <div class="ac-code-grid gen">
@@ -802,7 +802,7 @@ import { groupSecret, qrDataUrl } from '../qr';
 
 const router = useRouter();
 
-const METHOD: Record<string, string> = { password: '密码', totp: '动态码', sso: '单点登录' };
+const METHOD: Record<string, string> = { password: '密码', totp: '动态口令', sso: '单点登录' };
 
 /** 首屏未返回前的空结构：不展示内置示例账号，避免把假的二次验证状态当成自己的 */
 function emptyAccount(): AccountSecurity {
@@ -891,7 +891,7 @@ const checks = computed<SecurityCheck[]>(() => {
       key: 'totp',
       label: '二次验证',
       status: totp.value.enabled ? ('ok' as const) : ('warn' as const),
-      detail: totp.value.enabled ? 'TOTP 已绑定，登录需动态码' : '未绑定，只有密码一道门',
+      detail: totp.value.enabled ? 'TOTP 已绑定，登录需动态码' : '未绑定动态口令，仅启用密码登录',
       points: totp.value.enabled ? 30 : 0,
       max: 30,
     },
@@ -928,7 +928,7 @@ const checks = computed<SecurityCheck[]>(() => {
       key: 'sso',
       label: '单点登录',
       status: 'off' as const,
-      detail: '未接入，可选；接入后这一项才参与评分',
+      detail: '未启用（可选），启用后计入评分',
       points: 0,
       max: 15,
       scored: false,
@@ -1216,7 +1216,7 @@ function askRegenCodes() {
     title: left ? '重新生成恢复码？' : '生成恢复码？',
     message: left
       ? `现有 ${left} 个未使用的恢复码会立即作废，包括你已经打印或存起来的那份。新的一组只在下一步显示一次。`
-      : '会生成 10 个一次性码，每一条都能在登录时替代动态码。它们只显示这一次，请存在密码管理器里。',
+      : '将生成 10 个恢复码，每个均可在登录时替代动态口令。恢复码仅显示一次，请保存至密码管理器。',
     confirmText: left ? '重新生成' : '生成',
     danger: !!left,
     run: async () => {
@@ -1235,7 +1235,7 @@ function askRegenCodes() {
 function askRevokeCodes() {
   confirm.value = {
     title: '作废全部恢复码？',
-    message: '作废之后，验证器丢了就再也进不来了，除非你手上还有管理员可以重置。建议改成「重新生成」——那会同时给你一组新的。',
+    message: '作废全部恢复码后，若验证器遗失且无管理员重置，将无法登录。建议使用「重新生成」，同时获取一组新的恢复码。',
     confirmText: '全部作废',
     danger: true,
     run: async () => {
@@ -1253,7 +1253,7 @@ function copyGenerated() {
 function downloadGenerated() {
   const lines = [
     'dnsmgr Pro 恢复码 · ' + profile.value.username,
-    '每一条只能用一次，用后作废。服务端只留哈希，这份文件是唯一副本。',
+    '每个恢复码仅可使用一次，用后即作废。服务端仅保存哈希值，本文件为唯一副本。',
     '',
     ...genCodes.value.map((c, i) => `${i + 1}. ${c}`),
     '',
@@ -1273,8 +1273,8 @@ function askRevokeDevice(d: TrustedDevice) {
     // 撤销的是「免动态码」的票，不是登录态：已经登录的会话不受影响，
     // 原来那句「正在进行的操作会立即中断」是错的，会让用户以为会被踢下线
     message: d.current
-      ? '撤销后，这台设备下次登录要重新输动态码。当前已登录的会话不受影响，不会掉线。'
-      : `撤销后，${d.name} 下次登录要重新输动态码。如果这台设备不是你的，撤销之后建议顺手改一次密码——那会清掉全部可信设备与登录会话。`,
+      ? '撤销后，该设备下次登录需重新输入动态口令；当前已登录会话不受影响。'
+      : `撤销后，${d.name} 下次登录需重新输入动态口令。如该设备并非本人使用，撤销后建议同时修改密码，这将清除全部可信设备与登录会话。`,
     confirmText: '撤销',
     danger: false,
     run: async () => {
@@ -1306,7 +1306,7 @@ function askRevokeAllDevices() {
 function askRevokeSession(s: Session) {
   confirm.value = {
     title: '退出这个会话？',
-    message: `${s.city} · ${s.ip} 上的 ${s.device} 会立即掉线，需要重新登录${s.suspect ? '。这个会话来自新 IP，如果不是你本人登录的，退出后建议顺手改一次密码。' : '。'}`,
+    message: `${s.city} · ${s.ip} 上的 ${s.device} 会立即掉线，需要重新登录${s.suspect ? '。该会话来自新 IP，如非本人登录，退出后建议同时修改密码。' : '。'}`,
     confirmText: '退出会话',
     danger: false,
     run: async () => {

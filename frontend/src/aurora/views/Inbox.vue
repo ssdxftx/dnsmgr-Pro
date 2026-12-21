@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loaded" label="正在重新扫描风险与待办" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Overview / Inbox</div>
+        <div class="eyebrow"><i />概览 / 风险与待办</div>
         <h1>风险与待办</h1>
         <p>证书、域名、部署、凭据各自报问题，但没人回答「今天先做哪一件」。这里按当前账号可见的真实数据实时聚合，按后果排序。</p>
       </div>
@@ -385,7 +385,7 @@ async function load() {
   } catch {
     // 首次失败给出可重试的错误态；刷新失败保留旧列表并提示
     if (loaded.value) toast('扫描失败，显示的是上一次的结果', 'danger');
-    else loadError.value = '扫描失败，请检查后端服务后重试';
+    else loadError.value = '扫描失败，请检查服务状态后重试';
   } finally {
     inflight = false;
     loading.value = false;

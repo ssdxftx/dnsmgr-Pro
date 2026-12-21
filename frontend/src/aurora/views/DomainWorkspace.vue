@@ -188,14 +188,14 @@
             <div v-else-if="loadError && !records.length" class="empty-state">
               <WarningOutline />
               <div>解析记录加载失败</div>
-              <span>请检查网络或后端服务后重试；其它页面不受影响。</span>
+              <span>请检查网络或服务状态后重试；其它页面不受影响。</span>
               <AButton size="sm" :loading="loading" @click="reloadAll">重新加载</AButton>
             </div>
 
             <div v-else-if="!records.length" class="empty-state">
               <SearchOutline />
               <div>{{ !domain && domainLoaded ? (domainError ? '域名信息加载失败' : '域名不存在或无权访问') : hasFilter ? '没有匹配的解析记录' : '这个域名还没有解析记录' }}</div>
-              <span>{{ !domain && domainLoaded ? (domainError ? '请检查网络或后端服务后重试' : '确认域名 ID，或回到域名列表重新进入') : hasFilter ? '换个关键词或清空筛选条件' : '添加第一条解析记录，或从其他域名批量导入' }}</span>
+              <span>{{ !domain && domainLoaded ? (domainError ? '请检查网络或服务状态后重试' : '确认域名 ID，或回到域名列表重新进入') : hasFilter ? '换个关键词或清空筛选条件' : '添加第一条解析记录，或从其他域名批量导入' }}</span>
               <AButton v-if="!domain && domainLoaded && domainError" size="sm" :loading="loading" :disabled="loading" @click="reloadAll">重新加载</AButton>
               <button v-else-if="!domain && domainLoaded" class="btn btn-sm" @click="router.push('/v2/domains')">返回域名列表</button>
               <button v-else-if="hasFilter" class="btn btn-sm" @click="clearFilter">清空筛选条件</button>
@@ -1028,7 +1028,7 @@ async function loadWeight() {
   } catch (e: any) {
     if (loadedTabs.weight) toast.error('刷新失败，当前显示的是上一次的解析权重分组');
     else {
-      weightError.value = e?.message || '请检查网络或后端服务后重试';
+      weightError.value = e?.message || '请检查网络或服务状态后重试';
       toast.error(e?.message || '解析权重分组加载失败');
     }
   } finally {
@@ -1119,7 +1119,7 @@ async function loadAlias() {
   } catch (e: any) {
     if (loadedTabs.alias) toast.error('刷新失败，当前显示的是上一次的域名别名');
     else {
-      aliasError.value = e?.message || '请检查网络或后端服务后重试';
+      aliasError.value = e?.message || '请检查网络或服务状态后重试';
       toast.error(e?.message || '域名别名加载失败');
     }
   } finally {
@@ -1187,7 +1187,7 @@ async function loadLog(reset: boolean) {
     if (reset && logRows.value.length) {
       toast.error('刷新失败，当前显示的是上一次的变更日志');
     } else {
-      if (!loadedTabs.log) logError.value = e?.message || '请检查网络或后端服务后重试';
+      if (!loadedTabs.log) logError.value = e?.message || '请检查网络或服务状态后重试';
       toast.error(e?.message || '变更日志加载失败');
     }
   } finally {
@@ -1299,7 +1299,7 @@ async function loadRecords() {
     if (loadedOnce.value) {
       toast.error('刷新失败，当前显示的是上一次的解析记录');
     } else {
-      loadError.value = e?.message || '请检查网络或后端服务后重试';
+      loadError.value = e?.message || '请检查网络或服务状态后重试';
       toast.error(e?.message || '解析记录加载失败');
     }
   } finally {

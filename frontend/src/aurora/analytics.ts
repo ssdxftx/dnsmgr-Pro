@@ -11,9 +11,9 @@ export interface RangeMeta {
 }
 
 export const RANGES: RangeMeta[] = [
-  { key: '24h', label: '近 24 小时', short: '24 小时', hint: '按小时聚合' },
-  { key: '7d', label: '近 7 天', short: '7 天', hint: '按天聚合' },
-  { key: '30d', label: '近 30 天', short: '30 天', hint: '按天聚合' },
+  { key: '24h', label: '近 24 小时', short: '24 小时', hint: '按小时统计' },
+  { key: '7d', label: '近 7 天', short: '7 天', hint: '按天统计' },
+  { key: '30d', label: '近 30 天', short: '30 天', hint: '按天统计' },
 ];
 
 export type MetricKey = 'flux' | 'bw' | 'req' | 'hitRate';
@@ -91,7 +91,7 @@ export function fmtByUnit(n: number, unit: 'bytes' | 'bps' | 'count' | 'percent'
 
 /** 环比：返回带符号的百分比，0 显示持平 */
 export function fmtDelta(n: number, digits = 1): string {
-  if (!Number.isFinite(n) || Math.abs(n) < 0.05) return '持平';
+  if (!Number.isFinite(n) || Math.abs(n) < 0.05) return '与上一周期持平';
   return `${n > 0 ? '+' : ''}${n.toFixed(digits)}%`;
 }
 

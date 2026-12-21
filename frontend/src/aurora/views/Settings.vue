@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / Settings</div>
+        <div class="eyebrow"><i />系统 / 系统参数</div>
         <h1>系统参数</h1>
         <p>
           这里决定系统<b style="color: var(--text)">怎么发通知、怎么连厂商、旧接口开不开</b>。
@@ -57,7 +57,7 @@
     <div v-else-if="loadFailed" class="card empty-state st-loaderr">
       <WarningOutline />
       <b>系统参数加载失败</b>
-      <span>没有取到后端白名单里的参数分组与当前值；此时不显示可编辑的空表单，请检查服务后重试。</span>
+      <span>未获取到系统参数分组与当前值；为避免误导，当前不显示可编辑表单，请检查服务后重试。</span>
       <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load(true)">
         <RefreshOutline />重新加载
       </AButton>
@@ -68,7 +68,7 @@
       <div class="kpi accent">
         <div class="l"><SettingsOutline />参数</div>
         <div class="v tnum">{{ total }}<small> 项</small></div>
-        <div class="d">{{ groups.length }} 组 · 全部来自后端白名单</div>
+        <div class="d">{{ groups.length }} 组 · 全部来自系统参数白名单</div>
       </div>
       <div class="kpi">
         <div class="l"><CheckmarkCircleOutline />已配置</div>
@@ -240,7 +240,7 @@
         <div class="st-footnote">
           <InformationCircleOutline />
           <span>
-            这一页只列后端真正会读的参数（<code>config</code> 表的白名单键）。改动保存后立即生效；
+            本页仅列出系统实际读取的参数（<code>config</code> 表白名单键）。修改保存后立即生效；
             密钥类字段服务端只回掩码，留空表示保持原值。
           </span>
         </div>
@@ -298,7 +298,7 @@
           type="password"
           class="st-input"
           autocomplete="current-password"
-          placeholder="本次改动包含密钥或访问控制，后端要求重新验证"
+          placeholder="本次修改涉及密钥或访问控制，需重新验证身份"
           @keydown.enter="doSave"
         />
         <span class="cf-pwd-tip">密码只用于这一次确认，不会保存。</span>

@@ -3,11 +3,11 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / Preferences</div>
+        <div class="eyebrow"><i />系统 / 个人偏好</div>
         <h1>个人偏好</h1>
         <p>
           偏好只影响你自己，不动别人的界面，也不改任何解析与证书的设置。
-          改完立刻在本机生效，点保存才会同步到其他设备——所以先看右栏的预览，再决定要不要留。
+          修改会立即在本机生效，点击保存后才会同步到其他设备。请先查看右侧预览再保存。
         </p>
       </div>
       <div class="page-actions">
@@ -28,7 +28,7 @@
     <transition name="pf-fade">
       <div v-if="savedTip" class="pf-banner">
         <CheckmarkCircleOutline />
-        <span>偏好已保存并同步到其他设备，审计 <button type="button" class="pf-audit" @click="goAudit">{{ '#' + savedTip.auditId }}</button>。</span>
+        <span>偏好已保存并同步到其他设备。审计记录 <button type="button" class="pf-audit" @click="goAudit">{{ '#' + savedTip.auditId }}</button>。</span>
         <button class="icon-btn" @click="savedTip = null"><CloseOutline /></button>
       </div>
     </transition>
@@ -330,7 +330,7 @@
             <button type="button" class="pf-row" :class="{ dim: !prefs.browserNotify }" role="switch" :aria-checked="prefs.sound" @click="prefs.browserNotify && (prefs.sound = !prefs.sound)">
               <div class="pf-row-l">
                 <b>提示音</b>
-                <p>只在「失败」与「到期」时响，成功不响</p>
+                <p>仅在「失败」与「到期」时发送通知，成功时不通知</p>
               </div>
               <span class="switch" :class="{ on: prefs.sound && prefs.browserNotify }" />
             </button>

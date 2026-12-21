@@ -3,16 +3,16 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Providers / Key Rotation</div>
+        <div class="eyebrow"><i />服务商 / 凭据轮换</div>
         <h1>凭据轮换</h1>
         <p>
-          AccessKey 没有到期日。它不会自己失效，只会一直有效——所以这里管的不是「什么时候过期」，
-          而是「你答应过什么时候换」。一把钥匙用满一年没动过，是这份清单里最常见的风险。
+          AccessKey 通常不设到期日，不会自动失效。因此本页管理的不是「何时过期」，
+          而是「计划何时轮换」。凭据长期未轮换是这份清单中最常见的风险。
         </p>
       </div>
       <div class="page-actions">
         <AButton :loading="loading" @click="load">
-          <RefreshOutline />重新体检
+          <RefreshOutline />重新检测
         </AButton>
         <AButton @click="router.push('/v2/credentials/revoke')">
           <AlertCircleOutline />应急吊销
@@ -42,7 +42,7 @@
 
     <div class="kpi-row">
       <div class="kpi accent">
-        <div class="l"><KeyOutline />在管钥匙</div>
+        <div class="l"><KeyOutline />在管凭据</div>
         <div class="v tnum"><span v-if="firstLoad" class="sk-b ck-m-num" /><template v-else>{{ liveCount }}</template></div>
         <div class="d"><span v-if="firstLoad" class="sk-b ck-m-desc" /><template v-else>{{ exCount }} 把不轮换 · {{ totalImpact }} 个资源</template></div>
       </div>
@@ -113,7 +113,7 @@
     <div v-else-if="loadError && !loadedOnce" class="card ck-error">
       <AlertCircleOutline />
       <b>凭据轮换数据加载失败</b>
-      <span>请检查后端服务后重试；其它页面不受影响。</span>
+      <span>请检查服务状态后重试；其它页面不受影响。</span>
       <AButton variant="primary" :loading="loading" @click="load">重新体检</AButton>
     </div>
 
@@ -124,7 +124,7 @@
 
         <div v-if="!queue.length" class="card ck-none">
           <CheckmarkCircleOutline />
-          <b>没有需要处理的钥匙</b>
+          <b>暂无待处理的凭据</b>
           <span>全部在轮换周期内。下一次计划轮换在 {{ nextDueText }}。</span>
         </div>
 
@@ -182,7 +182,7 @@
         <div v-if="rest.length" class="ck-rest">
           <button class="ck-rest-h" @click="showRest = !showRest">
             <ChevronForwardOutline :class="{ open: showRest }" />
-            {{ showRest ? '收起' : `还有 ${rest.length} 把在轮换周期内（展开看一眼）` }}
+            {{ showRest ? '收起' : `另有 ${rest.length} 个凭据在轮换周期内（展开查看）` }}
           </button>
           <div v-if="showRest" class="ck-list">
             <div
@@ -243,7 +243,7 @@
         </div>
 
         <div v-if="broad.length" class="card ck-card">
-          <div class="ck-card-h"><ShieldCheckmarkOutline /><b>权限过大的钥匙</b></div>
+          <div class="ck-card-h"><ShieldCheckmarkOutline /><b>权限过高的凭据</b></div>
           <p class="ck-card-s">全量权限，且至少 3 个资源靠它活着。泄露一次，等于把整个账号交出去。</p>
           <button v-for="k in broad" :key="k.key" class="ck-broad" @click="selected = k">
             <span class="ck-broad-n">{{ k.name }}</span>
@@ -294,7 +294,7 @@
 
           <div class="ck-facts">
             <div>
-              <div class="l">这把钥匙用了</div>
+              <div class="l">凭据使用情况</div>
               <div class="v">{{ ageTextOf(ageDaysOf(selected, today)) }}</div>
             </div>
             <div>
@@ -312,11 +312,11 @@
           </div>
 
           <p class="hint" style="margin: 10px 0 0">
-            {{ selected.cycleDays ? `计划轮换日 ${dueDayOf(selected)}，${leftTextOf(selected, today)}。` : '未设轮换周期：这把钥匙从接入那天起就不会再变，直到有人手动处理。' }}
+            {{ selected.cycleDays ? `计划轮换日 ${dueDayOf(selected)}，${leftTextOf(selected, today)}。` : '未设置轮换周期：凭据自接入以来一直未更新，需手动处理。' }}
             {{ SCOPE_META[selected.scope].hint }}
           </p>
 
-          <div class="section-title" style="margin-top: 22px">如果这把钥匙今天失效</div>
+          <div class="section-title" style="margin-top: 22px">如果该凭据今日失效</div>
           <div class="ck-imp-grid">
             <button class="ck-imp-cell" @click="go('/v2/domains')">
               <b class="tnum">{{ selected.impact.domains }}</b><span>解析域名</span>
@@ -378,8 +378,8 @@
           <div v-if="selected.scope === 'full' || stateOf(selected, today) === 'fail'" class="ck-tips">
             <div class="ck-tips-h"><InformationCircleOutline />换之前先确认三件事</div>
             <ul>
-              <li>这把钥匙有没有被写进 CI、脚本或本地配置。换了那边会一起断，而且不会报错，只会失败。</li>
-              <li>换的窗口里有没有发布或定时任务指着这个账户。有就换到窗口外，别赌它这一轮没在跑。</li>
+              <li>检查该凭据是否被写入 CI、脚本或本地配置；轮换后这些位置的凭据会失效，且不会报错，只会调用失败。</li>
+              <li>轮换窗口内如有发布或定时任务依赖该账户，请调整窗口后再轮换。</li>
               <li>换完盯 24 小时的同步记录。凭据问题不立刻报错，会等到下一次同步才浮出来。</li>
             </ul>
           </div>
@@ -452,8 +452,8 @@
         <div class="ck-note" :class="{ warn: impactTotal(scheduling.impact) > 0 }">
           <WarningOutline />
           <span v-if="impactTotal(scheduling.impact)">
-            {{ impactTotal(scheduling.impact) }} 个资源依赖这把钥匙。默认走「双钥并存」，新钥匙验证通过才切换，
-            旧钥匙保留 7 天——但这 7 天里两把都能用，别忘了解除旧的。
+            {{ impactTotal(scheduling.impact) }} 项资源依赖该凭据。默认采用「双钥并存」，新凭据验证通过后切换，
+            旧凭据保留 7 天。期间新旧凭据均有效，请及时停用旧凭据。
           </span>
           <span v-else>名下没有资源，随时可以换；换完建议直接把它删掉。</span>
         </div>
@@ -623,7 +623,7 @@ function verdictLine(k: CredKey) {
   if (s === 'fail') {
     return `最近一次验证失败。${impactTotal(k.impact) ? `名下有 ${impactTotal(k.impact)} 个资源，下一次同步就会失败。` : '名下没有资源，直接换掉即可。'}`;
   }
-  if (s === 'none') return '从没设过轮换周期。等于从接入那天起，这把钥匙就不会再变。';
+  if (s === 'none') return '从未设置轮换周期，凭据自接入以来一直未更新。';
   return base;
 }
 

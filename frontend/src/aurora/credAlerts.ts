@@ -34,8 +34,8 @@ export const CRED_POLICY: Record<CredAlertKind, CredPolicy> = {
     sev: 'critical',
     maxSilence: 240,
     selfHeal: false,
-    action: '去轮换这把钥匙',
-    hint: '解析、回源、续签都在等这把钥匙。自动复核只会一直返回失败——它等的是「下游恢复」，而这里要换的是钥匙本身。',
+    action: '轮换凭据',
+    hint: '解析、回源与证书续签均依赖该凭据。自动复核会持续失败，需先轮换凭据。',
   },
   perm: {
     label: '权限不足',
@@ -43,7 +43,7 @@ export const CRED_POLICY: Record<CredAlertKind, CredPolicy> = {
     maxSilence: 1440,
     selfHeal: false,
     action: '去补权限',
-    hint: '能连上服务商，说明钥匙本身没问题。403 换一把钥匙也一样——要补的是这个子账号的授权策略。',
+    hint: '连接服务商正常，说明凭据本身有效。403 错误需补充该子账号的授权策略，轮换凭据无法解决。',
   },
   leaked: {
     label: '泄露处置中',
@@ -51,7 +51,7 @@ export const CRED_POLICY: Record<CredAlertKind, CredPolicy> = {
     maxSilence: 0,
     selfHeal: false,
     action: '继续应急吊销',
-    hint: '泄露处置中不允许静默。静默是给噪声用的，而这恰恰是唯一一件不该被静音的事。',
+    hint: '泄露处置期间不允许静默，需立即处置。',
   },
   overdue: {
     label: '超期未换',
@@ -59,13 +59,13 @@ export const CRED_POLICY: Record<CredAlertKind, CredPolicy> = {
     maxSilence: 1440,
     selfHeal: false,
     action: '排进轮换日程',
-    hint: '它现在还能用，所以没有报错；报出来是因为它不该再用了。',
+    hint: '该凭据仍可正常使用，因此未触发故障；但已超过计划轮换周期，需尽快安排轮换。',
   },
 };
 
 /** 底栏按钮用短版：手机上一行放不下「去轮换这把钥匙」 */
 export function shortActionOf(kind: CredAlertKind): string {
-  return { failed: '去轮换', perm: '去补权限', leaked: '去处置', overdue: '去排期' }[kind];
+  return { failed: '去轮换', perm: '去补权限', leaked: '去处置', overdue: '去安排' }[kind];
 }
 
 export function canSilenceCred(kind: CredAlertKind, minutes: number): boolean {
@@ -75,7 +75,7 @@ export function canSilenceCred(kind: CredAlertKind, minutes: number): boolean {
 
 export function silenceCapText(kind: CredAlertKind): string {
   const p = CRED_POLICY[kind];
-  if (!p.maxSilence) return '这类告警不允许静默';
+  if (!p.maxSilence) return '此类告警不允许静默';
   if (p.maxSilence >= 1440) return '最长静默到今天结束';
   return `最长静默 ${Math.round(p.maxSilence / 60)} 小时（一个班次）`;
 }
@@ -123,12 +123,12 @@ export function draftOf(k: CredKey, today: string, leaks: CredLeaks): CredDraft 
       kind: 'leaked',
       sev: 'critical',
       title: `${k.name} 的密钥被判定泄露`,
-      summary: `处置中：旧钥已禁用，新钥待验证。${partsOf(k)} 会在这段时间内短暂中断——断开多久取决于签发与广播，不取决于操作速度。`,
+      summary: `处置中：旧凭据已禁用，新凭据待验证。${partsOf(k)} 可能在此期间短暂中断，恢复时间取决于新凭据签发与生效速度。`,
       runbook: 'cred-leak-response',
       startMinAgo: leak.startMinAgo,
       auto: [
-        '旧凭据已调厂商接口禁用，旧钥的调用会立刻 401',
-        leak.step ? `当前步骤：${leak.step}` : '已进入五步流程，等人工推进',
+        '已调用厂商接口禁用旧凭据，旧凭据调用将立即返回 401',
+        leak.step ? `当前步骤：${leak.step}` : '已进入五步处置流程，等待人工推进',
         '执行期间不允许静默，也不允许关单',
       ],
       events: [
@@ -150,13 +150,13 @@ export function draftOf(k: CredKey, today: string, leaks: CredLeaks): CredDraft 
       sev: perm ? 'major' : 'critical',
       title: perm ? `${k.name} 缺少必要权限` : `${k.name} 的凭据已失效`,
       summary: perm
-        ? `能连上服务商，但 ${partsOf(k)} 用到的只读接口被拒（403）。换钥匙没用，要补的是子账号的授权策略。`
-        : `${partsOf(k)} 正在用这把钥匙，下一次同步就会失败。签名不匹配通常是控制台轮换过密钥，或者权限被收回。`,
+        ? `可连接服务商，但 ${partsOf(k)} 使用的只读接口返回 403。轮换凭据无效，需补充子账号的授权策略。`
+        : `${partsOf(k)} 正在使用该凭据，下一次同步将失败。签名不匹配通常由控制台轮换密钥或权限被收回导致。`,
       runbook: perm ? 'cred-perm-grant' : 'cred-failed-rotate',
       startMinAgo: 12,
       auto: [
         '连续 4 次探测失败，最近一次在 12 分钟前',
-        '已确认不是网络问题：同厂商的其它账户探测正常',
+        '已确认非网络问题：同厂商其他账户检测正常',
         perm ? '已列出被拒的具体接口，可直接贴给管理员' : '已按账户负责人路由通知，未升级到值班',
       ],
       events: [
@@ -182,7 +182,7 @@ export function draftOf(k: CredKey, today: string, leaks: CredLeaks): CredDraft 
       kind: 'overdue',
       sev: 'minor',
       title: `${k.name} 的凭据超期 ${over} 天未换`,
-      summary: `承诺 ${k.cycleDays} 天换一次，上次轮换是 ${k.rotatedAt || '从未'}。它现在还能用——所以没人发现，也不会自己失效。`,
+      summary: `计划每 ${k.cycleDays} 天轮换一次，上次轮换时间为 ${k.rotatedAt || '从未轮换'}。该凭据仍可正常使用，不会自动失效。`,
       runbook: 'cred-rotate-plan',
       startMinAgo: 60 * 26,
       auto: [
@@ -191,7 +191,7 @@ export function draftOf(k: CredKey, today: string, leaks: CredLeaks): CredDraft 
       ],
       events: [
         { atMinAgo: 60 * 26, kind: 'trigger', text: `超期达到 ${OVERDUE_ALERT_DAYS} 天阈值` },
-        { atMinAgo: 60 * 25, kind: 'check', text: '确认凭据仍可用（这恰恰是它危险的地方）' },
+        { atMinAgo: 60 * 25, kind: 'check', text: '确认凭据仍可用，但已超过轮换周期' },
       ],
       repeat7d: 1,
     };

@@ -47,7 +47,7 @@ export const MODULES: Record<string, { label: string; tone: Tone }> = {
   system: { label: '系统', tone: 'neutral' },
   auth: { label: '登录', tone: 'neutral' },
   user: { label: '用户', tone: 'violet' },
-  apikey: { label: 'API 密钥', tone: 'warn' },
+  apikey: { label: 'API 令牌', tone: 'warn' },
   backup: { label: '备份', tone: 'info' },
   vault: { label: '保险库', tone: 'danger' },
   deploy: { label: '部署', tone: 'ok' },
@@ -63,11 +63,11 @@ interface ActionMeta {
 }
 
 const ACTIONS: Record<string, ActionMeta> = {
-  'record.create': { label: '新增记录', tone: 'ok' },
-  'record.update': { label: '修改记录', tone: 'info' },
-  'record.delete': { label: '删除记录', tone: 'danger' },
+  'record.create': { label: '新增解析记录', tone: 'ok' },
+  'record.update': { label: '修改解析记录', tone: 'info' },
+  'record.delete': { label: '删除解析记录', tone: 'danger' },
   'record.batch': { label: '批量操作', tone: 'warn' },
-  'record.import': { label: '导入记录', tone: 'info' },
+  'record.import': { label: '导入解析记录', tone: 'info' },
   'domain.update': { label: '修改域名', tone: 'info' },
   'domain.notice': { label: '修改提醒', tone: 'neutral' },
   'cdn.domain.create': { label: '添加加速域名', tone: 'ok' },
@@ -103,7 +103,7 @@ const ACTIONS: Record<string, ActionMeta> = {
  */
 const AREA: Record<string, string> = {
   dns: '解析记录', cert: '证书', cdn: 'CDN', account: '服务商', auth: '登录',
-  backup: '备份', apikey: 'API 密钥', dmtask: '监控', domain: '域名',
+  backup: '备份', apikey: 'API 令牌', dmtask: '监控', domain: '域名',
   user: '用户', system: '系统', vault: '保险库', schedule: '调度', deploy: '部署',
   optimize: '优选', cred: '凭据', alert: '告警', job: '作业', setup: '安装',
 };
@@ -261,7 +261,7 @@ export function targetLabel(e: AuditEvent) {
   if (e.target_type === 'task') return '打开任务中心';
   if (e.target_type === 'cert') return '打开证书中心';
   if (e.target_type === 'provider') return '打开服务商';
-  return '打开对象';
+  return '查看关联资源';
 }
 
 export function payloadPreview(detail: any) {

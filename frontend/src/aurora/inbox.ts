@@ -43,32 +43,32 @@ export interface InboxOverview {
 
 export const SEVERITY_META: Record<Severity, { label: string; short: string; tone: string; color: string; hint: string }> = {
   critical: {
-    label: '正在出问题',
+    label: '故障中',
     short: '故障',
     tone: 'danger',
     color: 'var(--danger)',
-    hint: '已经在影响线上，用户能感知',
+    hint: '已影响线上服务，用户可感知',
   },
   high: {
-    label: '拖不得',
+    label: '需尽快处理',
     short: '紧迫',
     tone: 'warn',
     color: 'var(--warn)',
-    hint: '需要人动手，自动流程救不回来',
+    hint: '需人工处理，自动流程无法恢复',
   },
   medium: {
     label: '一个月内',
     short: '本月',
     tone: 'info',
     color: 'var(--info)',
-    hint: '有余量，但要排进计划',
+    hint: '当前无紧急风险，建议纳入计划',
   },
   low: {
-    label: '可以顺手做',
+    label: '建议处理',
     short: '建议',
     tone: 'neutral',
     color: 'var(--text-3)',
-    hint: '不影响可用性，属于长期健康度',
+    hint: '不影响可用性，属于长期风险项',
   },
 };
 
@@ -157,25 +157,25 @@ export function counts(signals: Signal[]) {
 export function headline(signals: Signal[]): { main: string; sub: string; tone: string } {
   const c = counts(signals);
   if (!c.total) {
-    return { main: '今天没有需要处理的事。', sub: '所有证书、域名、部署与凭据都在正常范围内。', tone: 'ok' };
+    return { main: '今天没有待办事项。', sub: '证书、域名、部署与凭据状态正常。', tone: 'ok' };
   }
   if (c.critical) {
     return {
-      main: `${c.critical} 件正在出问题，${c.high} 件拖不得。`,
-      sub: `一共 ${c.total} 条待办，影响 ${c.impact} 个对象。先从最上面那条开始。`,
+      main: `${c.critical} 项故障，${c.high} 项需尽快处理。`,
+      sub: `共 ${c.total} 项待办，涉及 ${c.impact} 项资源。建议按列表顺序处理。`,
       tone: 'danger',
     };
   }
   if (c.high) {
     return {
-      main: `${c.high} 件拖不得。`,
-      sub: `一共 ${c.total} 条待办，其余 ${c.medium + c.low} 条可以排进计划。`,
+      main: `${c.high} 项需尽快处理。`,
+      sub: `共 ${c.total} 项待办，其余 ${c.medium + c.low} 项可纳入计划。`,
       tone: 'warn',
     };
   }
   return {
-    main: '没有紧急的事。',
-    sub: `${c.total} 条待办都在这个月内，可以按计划推进。`,
+    main: '当前没有紧急待办。',
+    sub: `${c.total} 项待办均在本月内，可按计划处理。`,
     tone: 'ok',
   };
 }
@@ -200,7 +200,7 @@ export function bySource(signals: Signal[]) {
 
 /** 稍后提醒的预设 */
 export const SNOOZE = [
-  { key: '1d', label: '明天再说', days: 1 },
+  { key: '1d', label: '延后至明天', days: 1 },
   { key: '3d', label: '三天后', days: 3 },
   { key: '7d', label: '下周', days: 7 },
 ];

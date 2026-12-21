@@ -4,9 +4,9 @@
   <div class="pb-page">
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Observability / Failover</div>
+        <div class="eyebrow"><i />观测 / 解析容灾</div>
         <h1>解析容灾</h1>
-        <p>每条策略看护一条解析记录：定时探主值通不通，连续失败达到确认次数后按策略动手——切到备用、暂停解析，或者只记一条日志。</p>
+        <p>每条策略监控一条解析记录：定时检测主用值是否可用，连续失败达到阈值后执行预设动作，包括切换备用值、暂停解析或仅记录日志。</p>
       </div>
       <div class="page-actions">
         <AButton size="sm" :loading="loading" @click="load(true)">
@@ -207,7 +207,7 @@
           </div>
           <div v-if="o?.run_error" class="pb-engine-note pb-runerr">上次报错：{{ o.run_error }}</div>
           <div v-else class="pb-engine-note">
-            调度器按每条策略的间隔逐条执行；连续失败没到确认次数之前不会动手。
+            系统按每条策略的间隔逐条检测；连续失败未达到确认次数时不会执行处置动作。
           </div>
         </div>
 
@@ -322,7 +322,7 @@
           <span>执行记录读取失败</span>
           <AButton size="sm" :loading="logsLoading" @click="retryLogs">重新读取</AButton>
         </div>
-        <div v-else-if="!logs.length" class="pb-side-empty">还没有执行记录。点下面的「立即检测」跑一次。</div>
+        <div v-else-if="!logs.length" class="pb-side-empty">尚无执行记录，点击「立即检测」执行一次。</div>
         <div v-else class="pb-timeline">
           <div v-for="l in logs" :key="l.id" class="pb-tl">
             <span class="pb-tl-dot" :class="actionLabel(sel, l.action).tone" />
@@ -618,7 +618,7 @@ const brief = computed(() => {
     };
   }
   if (!tasks.value.length) {
-    return { tone: 'ok', title: '还没有容灾策略', sub: '新建一条策略，把主值（和备用值）交给它看护' };
+    return { tone: 'ok', title: '尚未配置容灾策略', sub: '新建策略并配置主值与备用值后，系统将自动监控' };
   }
   return { tone: 'ok', title: `${tasks.value.length} 条策略全部正常`, sub: '最近一次检测主值都可达，没有触发动作' };
 });

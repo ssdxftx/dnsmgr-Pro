@@ -16,9 +16,9 @@
 
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Assets / Site Rules</div>
+        <div class="eyebrow"><i />资产 / 站点策略</div>
         <h1>站点策略</h1>
-        <p>强制 HTTPS、缓存多久——同一件事以前要在每个厂商控制台各配一遍。首期只做这两类规则，一处定义、逐站点下发到现有 CDN 站点，并告诉你哪个站点没落地。</p>
+        <p>当前支持强制 HTTPS 与缓存时长两类规则，可在一处定义并逐站点下发到现有 CDN 站点，并查看未生效的站点。</p>
       </div>
       <div class="page-actions">
         <AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新列表</AButton>
@@ -71,7 +71,7 @@
     <div v-if="loadError && !policies.length" class="card sr-empty sr-loaderr">
       <WarningOutline />
       <b>站点策略加载失败</b>
-      <span>请检查网络或后端服务后重试；页面不会把失败显示成「没有策略」。</span>
+      <span>请检查网络或服务状态后重试；页面不会把失败显示成「没有策略」。</span>
       <AButton size="sm" variant="primary" :loading="loading" @click="load(true)">重新加载</AButton>
     </div>
 
@@ -452,7 +452,7 @@
               <span v-if="actMeta(form.action.type).unit" class="sr-unit">{{ actMeta(form.action.type).unit }}</span>
             </div>
           </div>
-          <div class="hint">{{ actMeta(form.action.type).hint }}；首期只支持强制 HTTPS 与缓存时长两类</div>
+          <div class="hint">{{ actMeta(form.action.type).hint }}；当前仅支持强制 HTTPS 与缓存时长两类</div>
         </div>
 
         <div class="field">
@@ -1002,7 +1002,7 @@ const impactText = computed(() => {
   const miss = c.total - c.synced;
   const s = p.scope === 'all' ? `全部 ${sites.value.length} 个站点` : `${p.siteIds.length} 个站点`;
   const base = `作用在${s}，${c.synced} 个已生效`;
-  const tail = miss ? `，${miss} 个没有落地——没落地的地方，这条规则等于不存在。` : '。';
+  const tail = miss ? `，${miss} 个站点尚未生效；规则在这些站点上未生效。` : '。';
   const hits = p.hits7d ? `近 7 天命中 ${fmtHits(p.hits7d)} 次。` : '';
   return base + tail + hits;
 });

@@ -245,7 +245,7 @@ export async function api<T = any>(method: string, url: string, body?: any, opts
     // 404 要分两种：资源不存在（页面得显示「找不到」），和「这个页面还没接后端」。
     // 只静默后者，码 -2 与真正的失败区分开。
     if (res.status === 404 && isPlanned404(fullUrl)) {
-      return { code: -2, msg: '该页面尚未接入后端', data: null } as T;
+      return { code: -2, msg: '该页面功能暂未开放', data: null } as T;
     }
     const text = await res.text();
     if (!text) return {} as T;

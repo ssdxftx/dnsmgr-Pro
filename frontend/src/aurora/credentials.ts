@@ -123,13 +123,13 @@ export function stateOf(k: CredKey, today = todayStr()): CredState {
 }
 
 export const STATE_META: Record<CredState, { label: string; tone: string; hint: string }> = {
-  fail: { label: '凭据失效', tone: 'danger', hint: '现在就已经调不通了，影响范围里的资源下一次同步就会报错' },
-  overdue: { label: '超期未换', tone: 'danger', hint: '超过轮换周期，但还在生效——不换不会自己失效，只会一直有效下去' },
-  soon: { label: '即将到期', tone: 'warn', hint: '在轮换周期内，但已经该排进日程了' },
-  ok: { label: '在轮换周期内', tone: 'ok', hint: '距离计划轮换日还有余量' },
-  none: { label: '未设轮换周期', tone: 'warn', hint: '从没设过轮换周期，等于承诺一直不换' },
-  exempt: { label: '不轮换', tone: 'neutral', hint: '按约定不按轮换周期管理，理由写在条目里' },
-  off: { label: '已停用', tone: 'neutral', hint: '不参与同步，也不进轮换队列' },
+  fail: { label: '凭据失效', tone: 'danger', hint: '当前已无法调用，受影响资源将在下一次同步时失败' },
+  overdue: { label: '超期未换', tone: 'danger', hint: '已超过轮换周期，但凭据仍有效，不会自动失效' },
+  soon: { label: '即将到期', tone: 'warn', hint: '仍在轮换周期内，建议安排轮换' },
+  ok: { label: '在轮换周期内', tone: 'ok', hint: '距离计划轮换日仍有时间' },
+  none: { label: '未设轮换周期', tone: 'warn', hint: '未设置轮换周期，凭据将不会自动轮换' },
+  exempt: { label: '不轮换', tone: 'neutral', hint: '已按约定排除轮换周期管理，原因记录在备注中' },
+  off: { label: '已停用', tone: 'neutral', hint: '不参与同步，也不进入轮换队列' },
 };
 
 /** 越大越该先处理 */
@@ -175,7 +175,7 @@ export function ageTextOf(days: number): string {
 export function leftTextOf(k: CredKey, today = todayStr()): string {
   const s = stateOf(k, today);
   if (s === 'off') return k.note || '不参与同步';
-  if (s === 'exempt') return k.exempt || '不按周期管理';
+  if (s === 'exempt') return k.exempt || '不纳入轮换周期管理';
   if (s === 'fail') return '已验证失败';
   if (s === 'none') return '未设轮换周期';
   const left = daysLeftOf(k, today)!;
@@ -185,9 +185,9 @@ export function leftTextOf(k: CredKey, today = todayStr()): string {
 }
 
 export const SCOPE_META: Record<CredScope, { label: string; tone: string; hint: string }> = {
-  full: { label: '全量权限', tone: 'danger', hint: '这把钥匙能改这个账号下的一切：解析、证书、账单都可能被改写' },
-  readonly: { label: '只读', tone: 'ok', hint: '只能读，最坏情况是泄露了别人能看到你的配置' },
-  project: { label: '项目级', tone: 'info', hint: '限定在某个项目 / 资源组内，影响范围天然有边界' },
+  full: { label: '全量权限', tone: 'danger', hint: '该凭据具备账号全部权限，可修改解析、证书与账单等资源' },
+  readonly: { label: '只读', tone: 'ok', hint: '仅具备读取权限；泄露后他人可查看配置，但无法修改' },
+  project: { label: '项目级', tone: 'info', hint: '权限限定于指定项目或资源组，影响范围有限' },
 };
 
 /* ---------------- 轮换日程 ---------------- */
@@ -255,7 +255,7 @@ export function planOf(keys: CredKey[], today = todayStr(), days = 35): PlanDay[
 export function planWarnings(plan: PlanDay[], today = todayStr()): string[] {
   const out: string[] = [];
   for (const p of plan) {
-    if (p.keys.length > PER_DAY) out.push(`${shortDate(p.date, today)} 排了 ${p.keys.length} 把钥匙，建议拆到相邻两天`);
+    if (p.keys.length > PER_DAY) out.push(`${shortDate(p.date, today)} 安排了 ${p.keys.length} 个凭据轮换，建议分散到相邻两天`);
   }
   return out;
 }
@@ -286,31 +286,31 @@ export function briefOf(keys: CredKey[], today = todayStr()): CredBrief {
     const worst = fail.sort((a, b) => impactTotal(b.impact) - impactTotal(a.impact))[0];
     return {
       tone: 'danger',
-      title: `${fail.length} 把钥匙已经调不通`,
-      sub: `${worst.name} 名下有 ${impactTotal(worst.impact)} 个资源，下一次同步就会失败——先验证，再轮换。`,
+      title: `${fail.length} 个凭据已无法调用`,
+      sub: `${worst.name} 关联 ${impactTotal(worst.impact)} 项资源，下一次同步将失败。请先验证新凭据，再执行轮换。`,
     };
   }
   if (overdue.length) {
     const worst = overdue.sort((a, b) => (daysLeftOf(a, today) || 0) - (daysLeftOf(b, today) || 0))[0];
     return {
       tone: 'danger',
-      title: `${overdue.length} 把钥匙超过轮换周期`,
-      sub: `最久的是 ${worst.name}，超期 ${-daysLeftOf(worst, today)!} 天。它们还在生效，所以没人会发现。`,
+      title: `${overdue.length} 个凭据超过轮换周期`,
+      sub: `超期最久的是 ${worst.name}，已超过 ${-daysLeftOf(worst, today)!} 天。凭据仍可正常使用，因此风险不易被发现。`,
     };
   }
   if (none.length) {
     return {
       tone: 'warn',
-      title: `${none.length} 把钥匙没有轮换周期`,
-      sub: '未设轮换周期不等于安全：等于它们从接入那天起就不会再换，直到你手动处理。',
+      title: `${none.length} 个凭据未设置轮换周期`,
+      sub: '未设置轮换周期并不代表安全：凭据自接入后不会自动更新，需手动处理。',
     };
   }
   if (noImpact.length) {
     return {
       tone: 'warn',
       title: '全部在轮换周期内',
-      sub: `另外 ${noImpact.length} 把钥匙名下已经没有资源，可以顺手删掉，减少泄露面。`,
+      sub: `另有 ${noImpact.length} 个凭据未被任何资源使用，可删除以降低泄露风险。`,
     };
   }
-  return { tone: 'ok', title: '全部在轮换周期内', sub: '最近的计划轮换也在两周以外，暂时不用管。' };
+  return { tone: 'ok', title: '全部在轮换周期内', sub: '最近的计划轮换时间在两周之后，当前无需处理。' };
 }

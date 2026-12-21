@@ -3,11 +3,11 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / About</div>
+        <div class="eyebrow"><i />系统 / 关于</div>
         <h1>关于</h1>
         <p>
-          这一页只展示后端真实返回的信息：版本、运行环境与更新检查结果。
-          前端版本与构建时间来自构建期注入，没有数据来源的区块一律不展示。
+          本页展示系统实际返回的信息：版本、运行环境与更新检查结果。
+          界面版本与构建时间来自构建期注入，无数据来源的区块不予展示。
         </p>
       </div>
       <div class="page-actions">
@@ -17,7 +17,7 @@
           variant="primary"
           :loading="checkingUpdate"
           :disabled="checkingUpdate || !isAdmin || firstLoading || loadFailed"
-          :title="isAdmin ? (firstLoading ? '正在读取后端信息' : '') : '仅管理员可检查更新'"
+          :title="isAdmin ? (firstLoading ? '正在读取系统信息' : '') : '仅管理员可检查更新'"
           @click="checkUpdate"
         >
           <RefreshOutline :class="{ spin: checkingUpdate }" />{{ checkingUpdate ? '检查中…' : '检查更新' }}
@@ -90,7 +90,7 @@
     <div v-else-if="loadFailed" class="card empty-state ab-loaderr">
       <AlertCircleOutline />
       <b>关于信息加载失败</b>
-      <span>没有取到后端返回的版本、运行环境与更新检查结果；请检查服务是否可用后重试。</span>
+      <span>未获取到版本、运行环境与更新检查结果，请检查服务状态后重试。</span>
       <AButton variant="primary" size="sm" style="margin-top: 10px" :loading="loading" :disabled="loading" @click="load()">
         <RefreshOutline />重新加载
       </AButton>
@@ -101,7 +101,7 @@
       <div class="kpi accent">
         <div class="l"><CubeOutline />当前版本</div>
         <div class="v tnum">{{ about.version ? `v${about.version}` : '—' }}</div>
-        <div class="d">{{ about.name || '未取到后端信息' }} · {{ about.license || '—' }}</div>
+        <div class="d">{{ about.name || '未获取到系统信息' }} · {{ about.license || '—' }}</div>
       </div>
       <div class="kpi">
         <div class="l"><TimeOutline />运行时长</div>
@@ -109,7 +109,7 @@
         <div class="d">{{ isAdmin ? `${formatBuiltAt(about.startedAt || '')} 启动` : '运行环境仅管理员可见' }}</div>
       </div>
       <div class="kpi">
-        <div class="l"><DesktopOutline />前端版本</div>
+        <div class="l"><DesktopOutline />界面版本</div>
         <div class="v tnum">v{{ fe.version }}</div>
         <div class="d">{{ vs.label }} · 构建于 {{ formatBuiltAt(fe.builtAt) }}</div>
       </div>
@@ -136,11 +136,11 @@
           </div>
           <div class="ab-facts">
             <div>
-              <span>后端版本</span>
+              <span>服务版本</span>
               <b class="mono">{{ about.version || '—' }}</b>
             </div>
             <div>
-              <span>前端版本</span>
+              <span>界面版本</span>
               <b class="mono">{{ fe.version }}</b>
             </div>
             <div>
@@ -161,7 +161,7 @@
             <div class="right"><span class="chip" :class="ul.tone">{{ ul.text }}</span></div>
           </div>
           <div v-if="!updateInfo" class="ab-empty">
-            <p>还没有检查过更新。检查会请求 GitHub 标签接口（仅管理员），结果由后端缓存 10 分钟。</p>
+            <p>尚未检查更新。检查将请求 GitHub 标签接口（仅管理员），结果缓存 10 分钟。</p>
           </div>
           <div v-else class="ab-upd">
             <div v-if="updateInfo.error" class="ab-fail">
@@ -373,7 +373,7 @@ async function checkUpdate() {
 function copyVersion() {
   const text = [
     `${about.value.name || 'dnsmgr Pro'} v${about.value.version || '—'} (${about.value.license || '—'})`,
-    `前端 v${fe.version} · 构建于 ${formatBuiltAt(fe.builtAt)}`,
+    `界面 v${fe.version} · 构建于 ${formatBuiltAt(fe.builtAt)}`,
     `数据库 ${about.value.db || '—'} · Node ${about.value.node || '仅管理员可见'}`,
     `仓库 ${about.value.repo || '—'}`,
     updateInfo.value ? `更新 ${updateLabel(updateInfo.value).text}（${updateInfo.value.checkedAt}）` : '更新 尚未检查',

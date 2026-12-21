@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Assets / Asset Graph</div>
+        <div class="eyebrow"><i />资产 / 资产图谱</div>
         <h1>资产图谱</h1>
         <p>
           证书不是一份文件，是一条链的一环：域名被它覆盖，它被推到哪台机器，那台机器的凭据什么时候过期。
@@ -608,7 +608,7 @@ const kindText = computed(() => {
   const downN = downs.value.length;
   if (n.kind === 'domain') {
     return {
-      emptyUp: '这是链路的起点，上面没有东西。',
+      emptyUp: '这是链路的起点，没有上游步骤。',
       emptyDown: '还没有证书覆盖这个域名。',
       impactTitle: '影响面',
       impact: downN

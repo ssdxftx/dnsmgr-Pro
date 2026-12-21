@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Automation / Schedule</div>
+        <div class="eyebrow"><i />自动化 / 调度日历</div>
         <h1>调度日历</h1>
         <p>把 20 个任务的执行时刻摊在时间上。哪天忙、哪个时段撞车、哪些被暂停，不用逐条读 cron。</p>
       </div>

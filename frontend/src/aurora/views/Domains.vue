@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" label="正在刷新域名列表" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Assets / Domains</div>
+        <div class="eyebrow"><i />资产 / 域名</div>
         <h1>域名</h1>
         <p v-if="loadedOnce">{{ total }} 个域名。解析账户、解析记录数、到期时间与到期提醒状态在这里一次看完。</p>
         <p v-else-if="loadError">暂时读不到域名列表，可在下方重新加载。</p>
@@ -357,7 +357,7 @@ async function load() {
   loading.value = true;
   try {
     const res = await api<any>('GET', '/domains', { limit: 1000 }, { cache: false });
-    if (res?.code !== 0) throw new Error(res?.msg || '请检查后端服务是否正常');
+    if (res?.code !== 0) throw new Error(res?.msg || '请检查服务状态是否正常');
     domains.value = Array.isArray(res.data) ? res.data : res.data?.list || [];
     total.value = Number(res.total || domains.value.length);
     loadError.value = '';
@@ -366,7 +366,7 @@ async function load() {
     if (loadedOnce.value) {
       toast.error('刷新失败，当前显示的是上一次的域名列表');
     } else {
-      loadError.value = e?.message || '请检查后端服务是否正常';
+      loadError.value = e?.message || '请检查服务状态是否正常';
     }
   } finally {
     inflight = false;

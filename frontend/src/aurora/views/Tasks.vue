@@ -3,9 +3,9 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Automation / Tasks</div>
+        <div class="eyebrow"><i />自动化 / 任务中心</div>
         <h1>任务中心</h1>
-        <p>容灾切换、优选 IP、解析检测、证书部署、预热刷新——一张表看全，但先看它们还在不在动。</p>
+        <p>集中查看容灾切换、优选 IP、解析检测、证书部署与预热刷新任务的运行状态。</p>
       </div>
       <div class="page-actions">
         <AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新</AButton>
@@ -49,11 +49,11 @@
         </div>
         <div>
           <b :class="{ bad: fleet.missed > 0 }">{{ fleet.missed }}</b>
-          <span>漏跑</span>
+          <span>漏执行</span>
         </div>
         <div>
           <b :class="{ bad: fleet.stalled > 0 }">{{ fleet.stalled }}</b>
-          <span>停摆</span>
+          <span>已停止调度</span>
         </div>
       </div>
       <button v-if="fleet.stalled || fleet.late" class="btn btn-sm tk-brief-go" @click="focusBad">
@@ -400,7 +400,7 @@
             <!-- 7 格全是「没在跑 / 无记录」时，画出来只是一排空格子。
                  那种情况占位不如给一句话：停用任务的心跳没有信息量 -->
             <p v-if="beatsBlank" class="tk-cover tk-cover-lead">
-              这个任务没有可展示的执行节奏：已暂停调度，或者恢复后还没有跑过。
+              该任务暂无执行节奏：已暂停调度，或恢复后尚无执行记录。
             </p>
             <div v-else class="tk-days">
               <div v-for="(b, i) in selHealth.beats" :key="i" class="tk-day" :class="b.state">
@@ -414,7 +414,7 @@
               <span><i class="success" />成功</span>
               <span><i class="partial" />部分</span>
               <span><i class="failed" />失败</span>
-              <span><i class="missed" />漏跑</span>
+              <span><i class="missed" />漏执行</span>
               <span><i class="off" />未运行</span>
               <span><i class="none" />无记录</span>
             </div>
@@ -446,7 +446,7 @@
                 <span class="chip" :class="healthOfTask(s).tone">{{ healthOfTask(s).label }}</span>
               </button>
             </div>
-            <p class="tk-tip">同一个域名的自动化通常是配套的：切 DNS、刷缓存、推证书。其中一个停了，另外两个照样跑，结果就是「配置改了但没生效」。</p>
+            <p class="tk-tip">同一域名下的自动化通常相互配合，如切换解析、刷新缓存与部署证书。任一任务停止都可能导致配置未生效，请一并检查。</p>
           </div>
 
 
@@ -491,7 +491,7 @@
       v-if="bulkDelete"
       danger
       :title="`删除这 ${picked.size} 个任务？`"
-      :message="`这些任务的调度与参数会一起删除。其中 ${pickedActiveCount} 个还在启用——删掉之后它们对应的自动化就彻底停了。`"
+      :message="`这些任务的调度与参数将一并删除。其中 ${pickedActiveCount} 个任务处于启用状态，删除后其自动化将停止运行。`"
       confirm-text="全部删除"
       :busy="deleting"
       hint="运行记录会保留"
@@ -832,7 +832,7 @@ async function bulkActive(active: boolean) {
   if (bulkAct.value) return;
   const list = tasks.value.filter((t) => picked.value.has(t.key) && t.active !== active);
   if (!list.length) {
-    toast.info(active ? '选中的任务都已经在跑' : '选中的任务都已经暂停');
+    toast.info(active ? '选中的任务均已启用' : '选中的任务均已暂停');
     return;
   }
   bulkAct.value = active ? 'on' : 'off';
@@ -973,7 +973,7 @@ function dayShort(s: BeatState) {
   if (s === 'success') return '完成';
   if (s === 'partial') return '部分';
   if (s === 'failed') return '失败';
-  if (s === 'missed') return '漏跑';
+  if (s === 'missed') return '漏执行';
   if (s === 'none') return '无记录';
   return '—';
 }

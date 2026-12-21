@@ -3,9 +3,9 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Assets / Certificates</div>
+        <div class="eyebrow"><i />资产 / 证书</div>
         <h1>证书</h1>
-        <p>申请、签发、到期与部署状态集中在一页。哪张快过期、哪张没自动续签，一眼能看出来。</p>
+        <p>集中查看证书申请、签发、到期与部署状态，快速定位即将过期或未自动续签的证书。</p>
       </div>
       <div class="page-actions">
         <AButton :loading="loading" @click="reload"><RefreshOutline />同步状态</AButton>
@@ -555,7 +555,7 @@
           <div class="dns-kv"><span>上次检查</span><b class="mono">{{ dnsCheck.checkedAt || '—' }}</b></div>
           <div class="dns-kv">
             <span>证书订单状态</span>
-            <b>{{ statusTextOf({ status: dnsCheck.status }) }} · 调度器已重试 {{ dnsCheck.retry }} 次</b>
+            <b>{{ statusTextOf({ status: dnsCheck.status }) }} · 后台已重试 {{ dnsCheck.retry }} 次</b>
           </div>
           <div v-if="dnsCheck.retrytime" class="dns-kv"><span>下次自动验证</span><b class="mono">{{ dnsCheck.retrytime }}</b></div>
           <p class="dns-note">{{ dnsCheck.note }}</p>

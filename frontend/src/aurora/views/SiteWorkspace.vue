@@ -124,7 +124,7 @@
     <div v-else-if="loadError" class="card empty-state ws-loaderr">
       <WarningOutline />
       <div>站点加载失败</div>
-      <span>请检查网络或后端服务后重试；其它页面不受影响。</span>
+      <span>请检查网络或服务状态后重试；其它页面不受影响。</span>
       <AButton size="sm" variant="primary" :loading="loading" @click="load(true)">重新加载</AButton>
     </div>
 
@@ -694,7 +694,7 @@
               {{ sec?.reason || '这个站点的防护配置需要在服务商侧查看。' }}
             </p>
             <p class="hint" style="margin: 0; line-height: 1.7">
-              后端目前只提供账号级安全接口（<code>/api/cdn/accounts/:aid/security/*</code>：WAF 模板/规则、DDoS、源站保护、IP 组）。
+              当前系统仅提供账号级安全接口（<code>/api/cdn/accounts/:aid/security/*</code>：WAF 模板/规则、DDoS、源站保护、IP 组）。
               页面不伪造拦截次数、规则命中与 IP 名单，也不提供点了不会生效的开关。
             </p>
           </div>
@@ -774,7 +774,7 @@
               <p v-if="!sec?.deny.length" class="so-none">没有拒绝条目。</p>
             </div>
             <p v-if="orphanCount" class="so-orphan-note">
-              {{ orphanCount }} 条拒绝记录 30 天内没有出现过——攻击者多半已经换 IP。留着不影响正确性，但会让名单越来越长，建议定期清理。
+              {{ orphanCount }} 条拒绝记录 30 天内未再出现，攻击者可能已更换 IP。保留记录不影响正确性，但名单会持续增长，建议定期清理。
             </p>
           </div>
         </div>
@@ -1228,7 +1228,7 @@ const originBrief = computed(() => {
       tone: 'warn',
       icon: WarningOutline,
       title: '备用源配了，但从没被探测过',
-      desc: `${untested[0].addr} 只在配置里存在。真出事切过去，可能发现它根本连不上——等于没有备用。`,
+      desc: `${untested[0].addr} 仅存在于配置中。切换时可能发现无法连接，等同于没有备用。`,
     };
   }
   if (o.primary.health === 'slow') {
@@ -1330,7 +1330,7 @@ const modeHint = computed(() => {
   const m = sec.value?.wafMode;
   if (m === 'monitor') return '现在只记日志不拦。确认这批命中里确实有攻击，再切到拦截——否则会连带把正常用户挡在外面。';
   if (m === 'off') return '所有请求直接回源。扫描器和撞库会原样打到源站，源站要自己扛。';
-  return '命中即返回 403。上线新规则时可以先切到观察跑两天，看清会挡掉谁再切回来。';
+  return '命中后返回 403。新规则上线时可先以观察模式运行，确认影响范围后再切换。';
 });
 
 const modeLabel = computed(() => {
@@ -1389,7 +1389,7 @@ const secBrief = computed(() => {
       title: `观察模式：记下了 ${fmtNum(s.blocked24h)} 次命中，但一次都没拦`,
       desc: fp
         ? `其中 ${fmtNum(fp.hits24h)} 次可能打在正常用户身上。切回拦截前先把这条规则的匹配条件收窄，否则会连带把人挡在外面。`
-        : '适合新规则上线前试跑。如果这批命中里有真实攻击，说明该切到拦截了。',
+        : '适用于新规则上线前的试运行。如命中记录中包含真实攻击，建议切换为拦截模式。',
     };
   }
   if (s.falsePositive) {

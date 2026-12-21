@@ -43,11 +43,11 @@ export const STATUS_TEXT: Record<number, string> = {
   2: '正在验证',
   3: '已签发',
   4: '已吊销',
-  [-1]: '购买证书失败',
+  [-1]: '证书订单创建失败',
   [-2]: '创建订单失败',
-  [-3]: '添加 DNS 失败',
-  [-4]: '验证 DNS 失败',
-  [-5]: '验证订单失败',
+  [-3]: 'DNS 验证记录添加失败',
+  [-4]: 'DNS 验证失败',
+  [-5]: '证书订单验证失败',
   [-6]: '订单验证未通过',
   [-7]: '签发证书失败',
 };
@@ -86,30 +86,30 @@ export interface RenewPlan {
 export function renewPlan(o: CertOrder): RenewPlan {
   const st = Number(o?.status);
   if (Number(o?.islock) === 1) {
-    return { group: 'blocked', label: '无法续签', reason: '订单正在处理中，稍后再试' };
+    return { group: 'blocked', label: '无法续签', reason: '订单正在处理中，请稍后重试' };
   }
   if (st === 4) {
     return { group: 'blocked', label: '无法续签', reason: '证书已吊销，需要重新申请' };
   }
   if (st === 1) {
-    return { group: 'blocked', label: '无法续签', reason: '仍在等待 DNS 验证，先完成验证' };
+    return { group: 'blocked', label: '无法续签', reason: '仍在等待 DNS 验证，请先完成验证' };
   }
   if (st === 2) {
-    return { group: 'blocked', label: '无法续签', reason: '上一张申请还在进行中' };
+    return { group: 'blocked', label: '无法续签', reason: '上一张证书申请仍在处理中' };
   }
   if (st === 0) {
     return { group: 'blocked', label: '无法续签', reason: '已在待处理队列中' };
   }
   // aid=0 是手动上传的证书，没有 ACME 账户可走；老数据里 type 可能写成 manual
   if (Number(o?.aid) === 0 || o?.type === 'manual') {
-    return { group: 'blocked', label: '无法续签', reason: '手动导入的证书没有 ACME 通道，需重新上传' };
+    return { group: 'blocked', label: '无法续签', reason: '手动导入的证书无 ACME 签发通道，需重新上传' };
   }
   if (st < 0) {
     return { group: 'now', label: '立即重试', reason: '上次签发失败，可重新提交' };
   }
   const day = o?.end_day;
   if (day !== null && day !== undefined && Number(day) < 0) {
-    return { group: 'now', label: '立即续签', reason: `已过期 ${Math.abs(Number(day))} 天，站点可能已在报错` };
+    return { group: 'now', label: '立即续签', reason: `证书已过期 ${Math.abs(Number(day))} 天，使用它的站点可能无法正常访问` };
   }
   if (day !== null && day !== undefined && Number(day) <= 30) {
     return { group: 'now', label: '立即续签', reason: `剩余 ${day} 天，进入 30 天续签窗口` };
@@ -118,7 +118,7 @@ export function renewPlan(o: CertOrder): RenewPlan {
     return {
       group: 'later',
       label: '可续签',
-      reason: `剩余 ${day} 天，现在续会浪费一次签发额度`,
+      reason: `剩余 ${day} 天，当前续签会消耗一次签发额度`,
     };
   }
   return { group: 'later', label: '可续签', reason: '缺少到期时间，续签前请先确认证书状态' };
@@ -129,8 +129,8 @@ export function canRenew(o: CertOrder): boolean {
 }
 
 export const GROUP_META: Record<RenewGroup, { title: string; tone: string }> = {
-  now: { title: '建议现在续签', tone: 'ok' },
-  later: { title: '可以续，但没必要', tone: 'warn' },
+  now: { title: '建议续签', tone: 'ok' },
+  later: { title: '暂无需续签', tone: 'warn' },
   blocked: { title: '无法续签', tone: 'danger' },
 };
 
@@ -164,10 +164,10 @@ export interface DnsCheckResult {
 }
 
 export const DNS_STATE_META: Record<DnsState, { label: string; tone: string; hint: string }> = {
-  ok: { label: '已生效', tone: 'ok', hint: '记录已在公网 DNS 查到且值一致，签发由后台调度器继续推进' },
-  stale: { label: '值不对', tone: 'warn', hint: '查到了记录，但值与本次申请不一致，可能是上一次申请残留' },
-  missing: { label: '未检测到', tone: 'danger', hint: '公网 DNS 还查不到这条记录，确认主机名与域名后等 TTL 生效' },
-  none: { label: '没有待验证记录', tone: 'neutral', hint: '订单当前不在等待 DNS 验证，或挑战记录尚未生成' },
+  ok: { label: '已生效', tone: 'ok', hint: 'DNS 验证记录已生效，证书签发将由后台任务继续完成' },
+  stale: { label: '值不对', tone: 'warn', hint: '解析记录已查到，但值与本次申请不一致，可能残留自上一次申请' },
+  missing: { label: '未检测到', tone: 'danger', hint: '公网 DNS 暂未查到该记录，请确认主机记录与域名后等待 TTL 生效' },
+  none: { label: '没有待验证记录', tone: 'neutral', hint: '订单当前不在等待 DNS 验证状态，或验证记录尚未生成' },
 };
 
 export function dnsStateMeta(state: string) {

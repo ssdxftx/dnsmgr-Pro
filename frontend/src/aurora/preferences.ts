@@ -47,9 +47,9 @@ export const DEFAULTS: Prefs = {
 };
 
 export const THEMES: { value: ThemePref; label: string; desc: string; swatch: string[] }[] = [
-  { value: 'dark', label: '深色', desc: '默认。机房与夜班友好，长时间看不刺眼', swatch: ['#06080f', '#0d1119', '#2be8b0'] },
-  { value: 'light', label: '浅色', desc: '白天与投屏更清楚，对比度按 WCAG AA 调过', swatch: ['#f6f8fb', '#ffffff', '#0f9d76'] },
-  { value: 'system', label: '跟随系统', desc: '按操作系统的外观切换，日落自动转深色', swatch: ['#06080f', '#f6f8fb', '#2be8b0'] },
+  { value: 'dark', label: '深色', desc: '默认主题，适合机房与夜班环境，长时间使用不易疲劳', swatch: ['#06080f', '#0d1119', '#2be8b0'] },
+  { value: 'light', label: '浅色', desc: '适合白天与投屏场景，对比度符合 WCAG AA 标准', swatch: ['#f6f8fb', '#ffffff', '#0f9d76'] },
+  { value: 'system', label: '跟随系统', desc: '跟随操作系统外观设置自动切换深浅主题', swatch: ['#06080f', '#f6f8fb', '#2be8b0'] },
 ];
 
 export const DENSITIES: { value: DensityPref; label: string; desc: string; rows: number }[] = [
@@ -61,7 +61,7 @@ export const DENSITIES: { value: DensityPref; label: string; desc: string; rows:
 export const TZS = [
   { value: 'Asia/Shanghai' as const, label: 'Asia/Shanghai · UTC+8', desc: '北京时间，与证书到期、任务日志一致' },
   { value: 'UTC' as const, label: 'UTC · UTC+0', desc: '跨时区协作时用，与服务器日志一致' },
-  { value: 'browser' as const, label: '跟随浏览器', desc: '按当前设备自动判断，换设备会变' },
+  { value: 'browser' as const, label: '跟随浏览器', desc: '根据当前设备时区自动判断，更换设备后可能不同' },
 ];
 
 export const LANDINGS = [

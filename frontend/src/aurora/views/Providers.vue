@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Providers / Accounts</div>
+        <div class="eyebrow"><i />服务商 / 全部账户</div>
         <h1>服务商与凭据</h1>
         <p>一个账户只录入一次，按能力复用。解析、加速、证书、部署不再各自维护一套账号。</p>
       </div>
@@ -105,7 +105,7 @@
       <div class="pr-empty">
         <WarningOutline />
         <div>服务商账户加载失败</div>
-        <span>请检查后端服务后重试；其它页面不受影响。</span>
+        <span>请检查服务状态后重试；其它页面不受影响。</span>
         <AButton variant="primary" :loading="loading" @click="load">重新加载</AButton>
       </div>
     </div>
@@ -160,7 +160,7 @@
 
     <div class="pr-note">
       <InformationCircleOutline />
-      <span>账户能力由接入类型自动推导。证书账户若开启部署，会同时出现在「部署通道」筛选中；首期不合并数据库表。</span>
+      <span>账户能力由接入类型自动确定。开启部署的证书账户也会出现在「部署通道」筛选中。</span>
     </div>
 
     <!-- 账户工作台：判断、影响范围、凭据状态、轮换 -->
@@ -393,7 +393,7 @@ const KIND_META: Record<Kind, { label: string; base: string; tip: string; namePh
   dns: {
     label: '解析账户',
     base: '/dns',
-    tip: '选好服务商后，下面会列出它需要的凭据字段',
+    tip: '选择服务商后，下方会列出其所需的凭据字段',
     namePh: '例如 阿里云主账号',
   },
   cdn: {

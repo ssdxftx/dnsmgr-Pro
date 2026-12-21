@@ -79,10 +79,10 @@ export const SEV_META: Record<IncSev, { label: string; short: string; rank: numb
 };
 
 export const STATE_META: Record<IncState, { label: string; tone: string; hint: string }> = {
-  ongoing: { label: '进行中', tone: 'danger', hint: '还没恢复，先处理再复盘' },
-  mitigated: { label: '已缓解', tone: 'warn', hint: '影响停了，根因还没修' },
-  reviewing: { label: '复盘中', tone: 'info', hint: '结论在写，行动项待定' },
-  closed: { label: '已关闭', tone: 'ok', hint: '行动项已排期或完成' },
+  ongoing: { label: '进行中', tone: 'danger', hint: '尚未恢复，需先处理' },
+  mitigated: { label: '已缓解', tone: 'warn', hint: '影响已停止，根因尚未修复' },
+  reviewing: { label: '复盘中', tone: 'info', hint: '复盘结论撰写中，行动项尚未确定' },
+  closed: { label: '已关闭', tone: 'ok', hint: '行动项已排期或已完成' },
 };
 
 export const EVENT_META: Record<IncEventKind, { label: string; tone: string }> = {
@@ -202,28 +202,28 @@ export function briefOf(list: Incident[], elapsedMin: number): { tone: string; t
     const w = live.slice().sort((a, b) => SEV_META[b.sev].rank - SEV_META[a.sev].rank)[0];
     return {
       tone: 'danger',
-      title: `${live.length} 起事故还在进行：${w.title}`,
-      sub: `已经持续 ${fmtDur(durationMin(w, elapsedMin))}，${w.impact.sites.length ? `涉及 ${w.impact.sites.length} 个对象` : '影响范围待补充'}。先恢复，复盘等停下来再写。`,
+      title: `${live.length} 起事故仍在进行：${w.title}`,
+      sub: `已持续 ${fmtDur(durationMin(w, elapsedMin))}，${w.impact.sites.length ? `涉及 ${w.impact.sites.length} 项资源` : '影响范围待补充'}。请优先恢复服务，复盘可在恢复后补充。`,
     };
   }
   if (overdue.length) {
     return {
       tone: 'warn',
       title: `${overdue.length} 条行动项已经逾期`,
-      sub: `最久的一条：${overdue[0].text}，逾期 ${-overdue[0].dueDay} 天。复盘写了不排期，等于没写。`,
+      sub: `最久的一项：${overdue[0].text}，逾期 ${-overdue[0].dueDay} 天。行动项需明确负责人与截止时间，否则无法闭环。`,
     };
   }
   if (review.length) {
     return {
       tone: 'accent',
-      title: `${review.length} 起事故已缓解，复盘还没写完`,
-      sub: '影响停了不等于结束。根因没写清楚，下周还会用同样的方式再来一次。',
+      title: `${review.length} 起事故已缓解，复盘尚未完成`,
+      sub: '影响已停止，但根因尚未明确；根因未查清前，同类事故可能再次发生。',
     };
   }
   return {
     tone: 'calm',
     title: '没有进行中的事故，行动项都在期内',
-    sub: '最近一起已关闭，复盘和排期都能查到。',
+    sub: '最近一起事故已关闭，复盘与行动项排期均可查看。',
   };
 }
 

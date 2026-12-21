@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Assets / Deploy Tasks</div>
+        <div class="eyebrow"><i />资产 / 部署任务</div>
         <h1>部署任务</h1>
         <p>
           证书签发只是拿到文件，真正生效要推到面板、CDN 或对象存储上。
@@ -257,17 +257,17 @@
           <div v-if="failedTasks.length" class="dp-fails">
             <button v-for="t in failedTasks.slice(0, 5)" :key="t.id" class="dp-fail" @click="openFailed(t)">
               <b>{{ t.typename || t.type }} · 任务 #{{ t.id }}</b>
-              <span>{{ t.error || '后端没有返回失败原因' }}</span>
+              <span>{{ t.error || '未返回失败原因' }}</span>
             </button>
           </div>
-          <p v-else class="dp-side-note">没有失败的部署任务。部署失败时，后端会把原因写进任务并在列表标红。</p>
+          <p v-else class="dp-side-note">当前没有失败的部署任务。部署失败时，系统会记录原因并在列表中标记为失败。</p>
         </div>
 
         <div class="card dp-sidecard">
           <div class="card-head"><h3>怎么工作的</h3></div>
           <ul class="dp-facts">
             <li>一条任务绑定一个部署账户和一张证书订单；证书续签后，启用的任务会重新推送。</li>
-            <li>状态只有已部署 / 待部署 / 失败 / 暂停，来自后端 <code>status</code> 与 <code>active</code> 字段。</li>
+            <li>状态包括已部署 / 待部署 / 部署失败 / 已暂停。</li>
             <li>执行日志保存在服务端，展开任务可看最近一次输出。</li>
           </ul>
         </div>
@@ -500,7 +500,7 @@ function openFailed(t: DeployTask) {
 function logText(t: DeployTask): string {
   if (logLoading.value === t.id) return '读取中…';
   const text = logs.value[t.id];
-  return text && text.trim() ? text : '还没有部署日志（还没跑过，或日志文件已清理）';
+  return text && text.trim() ? text : '暂无部署日志（任务尚未执行，或日志文件已清理）';
 }
 
 async function refreshLog(id: number) {

@@ -58,10 +58,10 @@ export interface TaskHealth {
 
 export const HEALTH_META: Record<HealthState, { label: string; tone: string; color: string }> = {
   healthy: { label: '按计划', tone: 'ok', color: 'var(--ok)' },
-  late: { label: '迟到', tone: 'warn', color: 'var(--warn)' },
-  stalled: { label: '停摆', tone: 'danger', color: 'var(--danger)' },
+  late: { label: '执行延迟', tone: 'warn', color: 'var(--warn)' },
+  stalled: { label: '已停止调度', tone: 'danger', color: 'var(--danger)' },
   paused: { label: '已暂停', tone: 'neutral', color: 'var(--text-4)' },
-  pending: { label: '待首跑', tone: 'info', color: 'var(--info)' },
+  pending: { label: '待首次执行', tone: 'info', color: 'var(--info)' },
   event: { label: '事件触发', tone: 'violet', color: 'var(--violet)' },
   once: { label: '单次待执行', tone: 'info', color: 'var(--info)' },
 };
@@ -70,9 +70,9 @@ export const BEAT_META: Record<BeatState, { label: string; color: string }> = {
   success: { label: '成功', color: 'var(--ok)' },
   partial: { label: '部分成功', color: 'var(--warn)' },
   failed: { label: '失败', color: 'var(--danger)' },
-  missed: { label: '漏跑', color: 'var(--violet)' },
+  missed: { label: '漏执行', color: 'var(--violet)' },
   off: { label: '未运行', color: 'var(--line-2)' },
-  none: { label: '无记录', color: 'transparent' },
+  none: { label: '无运行记录', color: 'transparent' },
 };
 
 /* ---------------- 时间 ---------------- */
@@ -246,11 +246,11 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
       state: 'paused',
       label: '已暂停',
       tone: 'neutral',
-      headline: sinceMin === null ? '从未运行' : `停 ${relText(sinceMin).replace('前', '').trim()}`,
+      headline: sinceMin === null ? '从未运行' : `已停止 ${relText(sinceMin).replace('前', '').trim()}`,
       sub: '调度已关闭，不会自行触发',
       reason:
         days !== null && days >= 7
-          ? `暂停了 ${days} 天。如果只是想跳过一轮，记得开回来——暂停期间所有依赖它的动作都停在原地。`
+          ? `任务已暂停 ${days} 天。如仅需跳过一次执行，请及时恢复；暂停期间依赖该任务的自动化将不会运行。`
           : '调度已关闭，不会自行触发；手动运行不受影响。',
     };
   }
@@ -267,8 +267,8 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
         headline: next ? clockOf(next) : '未排期',
         sub: next ? dueText(-lagMin) : '单次任务',
         reason: next
-          ? `单次任务会在 ${clockOf(next)} 执行一次，跑完就不再触发。`
-          : '单次任务还没有排定时间，不会自己跑。',
+          ? `单次任务将在 ${clockOf(next)} 执行一次，完成后不再触发。`
+          : '单次任务尚未排定执行时间，不会自动触发。',
       };
     }
     if (isEvent) {
@@ -293,12 +293,12 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
         headline: last === null ? '从未触发' : relText(sinceMin),
         sub: last === null ? '上游事件还没发生过' : '由证书事件触发',
         reason: bad
-          ? `上一次触发是${lastBeat?.state === 'failed' ? '失败的' : '部分成功的'}（${lastBeat?.day}）。事件驱动没有固定的下一轮，不主动重跑就一直停在这个状态。`
+          ? `上次触发结果为${lastBeat?.state === 'failed' ? '失败' : '部分成功'}（${lastBeat?.day}）。事件驱动任务无固定周期，上次执行失败后需手动重新执行。`
           : last === null
-            ? '这类任务由证书签发或续期事件触发，上游还没发生过，所以从未运行——不是故障。'
+            ? '此类任务由证书签发或续期事件触发，上游事件尚未发生，因此从未运行，并非故障。'
             : stale
-              ? `已经 ${Math.round(sinceMin / 1440)} 天没有被触发了。要么上游（证书签发 / 续期）很久没发生，要么事件没接上。`
-              : '这类任务没有固定周期，由证书签发或续期事件触发，不能用「该跑没跑」来衡量。',
+              ? `已 ${Math.round(sinceMin / 1440)} 天未触发。可能是上游（证书签发 / 续期）长期未发生，或事件未正确接入。`
+              : '此类任务由证书签发或续期事件触发，无固定周期，不适用按周期执行的判断标准。',
       };
     }
     return {
@@ -308,7 +308,7 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
       tone: 'neutral',
       headline: last === null ? '从未运行' : relText(sinceMin),
       sub: '只能手动触发',
-      reason: '没有配置周期，只能手动运行。',
+      reason: '未配置执行周期，仅支持手动触发。',
     };
   }
 
@@ -318,33 +318,33 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
       return {
         ...base,
         state: 'pending',
-        label: '待首跑',
+        label: '待首次执行',
         tone: 'info',
         headline: '从未运行',
         sub: '也没有排定下次时间',
-        reason: '启用了但既没跑过、也没有下次时间——检查调度是否真的注册上了。',
+        reason: '任务已启用，但尚无执行记录且未计算下次执行时间，请检查调度配置。',
       };
     }
     if (lagMin > 0) {
       return {
         ...base,
         state: 'stalled',
-        label: '没跑起来',
+        label: '首次执行未启动',
         tone: 'danger',
         headline: '从未运行',
-        sub: `计划 ${clockOf(next)} 首次运行`,
+        sub: `计划执行时间 ${clockOf(next)}`,
         missedRuns: Math.max(1, Math.floor(lagMin / period)),
-        reason: `计划在 ${clockOf(next)} 首跑，${dueText(lagMin)}还没跑过。多半是调度没注册成功，或者服务重启后没重新挂上。`,
+        reason: `计划于 ${clockOf(next)} 首次执行，已超过预定时间（${dueText(lagMin)}）。请检查调度配置或服务状态。`,
       };
     }
     return {
       ...base,
       state: 'pending',
-      label: '待首跑',
+      label: '待首次执行',
       tone: 'info',
       headline: '从未运行',
       sub: `首次 ${clockOf(next)}`,
-      reason: `还没到首次执行时间（${clockOf(next)}），现在没跑是正常的。`,
+      reason: `尚未到达首次执行时间（${clockOf(next)}），当前未运行属正常。`,
     };
   }
 
@@ -352,11 +352,11 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
     return {
       ...base,
       state: 'stalled',
-      label: '没有下次',
+      label: '未计算下次时间',
       tone: 'danger',
       headline: relText(sinceMin),
-      sub: '下次运行时间是空的',
-      reason: '上次跑完之后没有算出下一次时间——调度链断了，它不会再自己触发。',
+      sub: '下次执行时间未设置',
+      reason: '上次执行结束后未计算出下次执行时间，任务将不会自动触发，请检查调度配置。',
     };
   }
 
@@ -368,8 +368,8 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
       label: '按计划',
       tone: 'ok',
       headline: relText(sinceMin),
-      sub: `${dueIn < 60 ? `${Math.round(dueIn)} 分钟后` : `${Math.round(dueIn / 60)} 小时后`}再跑`,
-      reason: `上次 ${clockOf(last)}，下次 ${clockOf(next)}，节奏正常。`,
+      sub: `${dueIn < 60 ? `${Math.round(dueIn)} 分钟后` : `${Math.round(dueIn / 60)} 小时后`}执行`,
+      reason: `上次执行 ${clockOf(last)}，下次执行 ${clockOf(next)}，执行节奏正常。`,
     };
   }
 
@@ -383,9 +383,9 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
       state: 'healthy',
       label: '按计划',
       tone: 'ok',
-      headline: `刚到点`,
-      sub: `${clockOf(next)} 那一轮正在跑`,
-      reason: `下次时间刚到 ${Math.round(lagMin)} 分钟，还在正常抖动范围内。`,
+      headline: `已到执行时间`,
+      sub: `${clockOf(next)} 批次正在执行`,
+      reason: `距计划执行时间仅 ${Math.round(lagMin)} 分钟，处于正常调度误差范围内。`,
     };
   }
 
@@ -395,25 +395,25 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
     return {
       ...base,
       state: 'stalled',
-      label: '停摆',
+      label: '已停止调度',
       tone: 'danger',
       // 「5 天前」读起来像「5 天前跑过一次」，改用「停了 5 天」才说得清现在是什么状态
-      headline: `停 ${relText(sinceMin).replace('前', '').trim()}`,
-      sub: `本该 ${clockOf(next)} 跑`,
+      headline: `已停止 ${relText(sinceMin).replace('前', '').trim()}`,
+      sub: `计划执行时间 ${clockOf(next)}`,
       missedRuns: missCount,
-      reason: `下次时间已经过去 ${spanText(lagMin)}，按周期算欠了 ${missCount} 次。调度进程可能挂了，或者任务被平台侧停用。`,
+      reason: `已超过计划执行时间 ${spanText(lagMin)}，按周期推算漏执行 ${missCount} 次。请检查调度任务是否正常运行。`,
     };
   }
 
   return {
     ...base,
     state: 'late',
-    label: '迟到',
+    label: '执行延迟',
     tone: 'warn',
     headline: relText(sinceMin),
-    sub: `本该 ${clockOf(next)} 跑`,
+    sub: `计划执行时间 ${clockOf(next)}`,
     missedRuns: missCount,
-    reason: `下次时间已过 ${spanText(lagMin)}，队列里可能还排着。连续两轮都这样就该查调度器了。`,
+    reason: `已超过计划执行时间 ${spanText(lagMin)}，任务可能仍在队列中等待。若连续两轮出现，请检查调度服务。`,
   };
 }
 
@@ -457,15 +457,15 @@ export function fleetOf(list: TaskHealth[]): Fleet {
 
   const parts: string[] = [];
   if (healthy) parts.push(`${healthy} 个按计划`);
-  if (late) parts.push(`${late} 个迟到`);
-  if (stalled) parts.push(`${stalled} 个停摆`);
+  if (late) parts.push(`${late} 个执行延迟`);
+  if (stalled) parts.push(`${stalled} 个已停止调度`);
   if (paused) parts.push(`${paused} 个暂停`);
 
   let headline = '';
-  if (stalled) headline = `${stalled} 个自动化已经停摆，列表里还写着「已启用」。`;
-  else if (late) headline = `${late} 个自动化迟到了，队列可能压着没跑。`;
-  else if (due && punctual < 95) headline = `近 7 天按时率 ${punctual}%，有 ${due - onTime} 次没跑成。`;
-  else headline = `在跑的 ${active} 个自动化都在按计划执行。`;
+  if (stalled) headline = `${stalled} 个已启用任务已停止调度。`;
+  else if (late) headline = `${late} 个任务执行延迟，待处理队列可能积压。`;
+  else if (due && punctual < 95) headline = `近 7 天按时率 ${punctual}%，有 ${due - onTime} 次未按时完成。`;
+  else headline = `${active} 个已启用任务均按计划执行。`;
 
   return {
     total,
@@ -547,7 +547,7 @@ export function groupByDomain(tasks: TaskVM[], health: Map<string, TaskHealth>):
         tasks: list,
         health: hs,
         worst,
-        summary: bad ? `${list.length} 个自动化 · ${bad} 个有问题` : `${list.length} 个自动化 · ${running} 个在跑`,
+        summary: bad ? `${list.length} 个自动化 · ${bad} 个异常` : `${list.length} 个自动化 · ${running} 个运行中`,
       };
     })
     .sort((a, b) => SEVERITY[b.worst] - SEVERITY[a.worst] || b.tasks.length - a.tasks.length || a.domain.localeCompare(b.domain));
@@ -556,7 +556,7 @@ export function groupByDomain(tasks: TaskVM[], health: Map<string, TaskHealth>):
 /** 页头那句「该跑 N 次、跑了 M 次」 */
 export function cadenceLine(f: Fleet): string {
   if (!f.due) return '近 7 天没有按周期的执行记录';
-  return `近 7 天按周期该跑 ${f.due} 次，按时完成 ${f.onTime} 次${
+  return `近 7 天按周期应执行 ${f.due} 次，按时完成 ${f.onTime} 次${
     f.partial ? `，部分成功 ${f.partial} 次` : ''
-  }${f.missed ? `，漏跑 ${f.missed} 次` : ''}${f.failed ? `，失败 ${f.failed} 次` : ''}。`;
+  }${f.missed ? `，漏执行 ${f.missed} 次` : ''}${f.failed ? `，失败 ${f.failed} 次` : ''}。`;
 }

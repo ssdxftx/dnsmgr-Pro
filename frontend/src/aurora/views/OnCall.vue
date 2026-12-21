@@ -4,11 +4,11 @@
     <div class="oc-page">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Automation / On-call</div>
+          <div class="eyebrow"><i />自动化 / 值班交接</div>
           <h1>值班与交接</h1>
           <p>
-            告警发给不负责的人，等于没发。交接说完「那个证书快过期了」，第二天谁也想不起来。
-            这一页把「现在谁负责、交出去的事有没有人接、没人接多久之后找谁」变成能查的东西。
+            告警应发送给当前负责人。交接信息若未记录，后续难以追溯。
+            本页集中展示当前值班人、交接事项确认状态与超时升级规则。
           </p>
         </div>
         <div class="page-actions">
@@ -582,7 +582,7 @@
             <div class="control oc-tacontrol"><textarea v-model="silence.reason" rows="3" placeholder="例如：计划内数据库维护，重启期间 CPU 与连接数会短时冲高" /></div>
           </div>
           <div v-if="silence.minutes > 120" class="oc-issue warn">
-            <WarningOutline />超过 2 小时的静默需要负责人确认——长时间不看告警，等于没有监控
+            <WarningOutline />静默超过 2 小时需负责人确认；长时间静默可能导致告警无法及时发现
           </div>
           <div v-for="i in silenceIssues.filter((x) => x.level === 'error')" :key="i.text" class="oc-issue error">
             <WarningOutline />{{ i.text }}
@@ -811,7 +811,7 @@ const brief = computed(() => {
   return {
     tone: worst.escalatedTo ? 'danger' : 'warn',
     title: `${name}${dutyPrimary.value ? ` 在班，还剩 ${fmtDur(remain.value)}` : ''}。还有 ${p.length} 条告警没人认领`,
-    sub: `「${worst.title}」${atText(worst.atMinAgo)}产生${worst.escalatedTo ? `，已升级给 ${worst.escalatedTo}` : '，还在等值班人认领'}。不认领不等于没发生。`,
+    sub: `「${worst.title}」${atText(worst.atMinAgo)}产生${worst.escalatedTo ? `，已升级给 ${worst.escalatedTo}` : '，仍在等待值班人认领'}。告警未被认领不代表问题已解决。`,
   };
 });
 
@@ -1022,7 +1022,7 @@ const swapHint = computed(() => {
   if (theirs) {
     return {
       tone: theirs.role === 'lead' ? 'warn' : '',
-      text: `互换后你顶「${ROLE_META[theirs.role].label}」的班，对方顶你的「${myRole}」。${theirs.role === 'lead' ? '负责人要能拍板停机和对外解释，确认你能担这个。' : ''}`,
+      text: `互换后你顶「${ROLE_META[theirs.role].label}」的班，对方顶你的「${myRole}」。${theirs.role === 'lead' ? '负责人需负责停机决策与对外沟通，请确认可承担该职责。' : ''}`,
     };
   }
   return {

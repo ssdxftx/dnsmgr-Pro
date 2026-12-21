@@ -119,7 +119,7 @@ export function scopeTone(raw: string): 'danger' | 'warn' | 'info' | 'violet' {
 /** 令牌级风险提示：只在真正拿到过大范围权限时出现 */
 export function scopeHint(scopes: string[]): string {
   const list = (scopes || []).map((s) => String(s).toLowerCase());
-  if (list.includes('*')) return '全权限：等同于账号本身，只在确有需要时使用';
+  if (list.includes('*')) return '全部权限：等同于账号本身，仅在确有需要时使用';
   if (list.includes('write')) return '全部读写：可修改任意模块';
   if (list.includes('read')) return '全部只读：可查看所有模块';
   return '';
@@ -315,9 +315,9 @@ export function scopesFromDraft(d: ScopeDraft): string[] {
 }
 
 export function draftSummary(d: ScopeDraft): string {
-  if (d.mode === 'all') return '全权限（*）';
-  if (d.mode === 'readAll') return '全部模块只读（read）';
-  if (d.mode === 'writeAll') return '全部模块读写（write）';
+  if (d.mode === 'all') return '全部权限（*）';
+  if (d.mode === 'readAll') return '全部只读（read）';
+  if (d.mode === 'writeAll') return '全部读写（write）';
   let reads = 0;
   let writes = 0;
   let mods = 0;

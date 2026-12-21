@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Assets / Sites</div>
+        <div class="eyebrow"><i />资产 / 站点</div>
         <h1>站点</h1>
         <p>所有 CDN 与边缘加速站点收在一处：证书、接入状态和最近变更，不用再按账户逐个翻。</p>
       </div>
@@ -68,7 +68,7 @@
     <div v-if="loadError && !sites.length" class="card empty-state site-loaderr">
       <WarningOutline />
       <div>站点列表加载失败</div>
-      <span>请检查网络或后端服务后重试；已同步过的站点不会在这里丢失。</span>
+      <span>请检查网络或服务状态后重试；已同步过的站点不会在这里丢失。</span>
       <AButton size="sm" variant="primary" :loading="loading" @click="reload">重新加载</AButton>
     </div>
 

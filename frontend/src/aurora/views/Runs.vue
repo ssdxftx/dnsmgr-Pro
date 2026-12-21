@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />Automation / Runs</div>
+        <div class="eyebrow"><i />自动化 / 运行记录</div>
         <h1>运行记录</h1>
         <p>每次调度、每次点「立即运行」，都会在这里留下一条。<b style="color: var(--text)">失败的写清哪一条、为什么</b>，不用再去翻任务详情。</p>
       </div>
@@ -234,11 +234,11 @@
           </div>
 
           <p class="hint run-tail" style="margin-top: 14px">
-            重跑会按原参数新建一条作业，原记录保留；任务本身的调度不受影响。
+            重试将按原参数新建一条作业记录，原记录保留；任务本身的调度不受影响。
           </p>
       <template #foot>
         <AButton size="sm" class="retry-btn" :loading="retrying" :disabled="retrying || cur.status === 'running'" @click="retry">
-          <RefreshOutline />重跑这个作业
+          <RefreshOutline />重试该作业
         </AButton>
         <AButton :disabled="retrying" @click="closeDrawer">关闭</AButton>
         <AButton v-if="cur.taskKind" variant="primary" :disabled="retrying" @click="openTask">
@@ -447,7 +447,7 @@ async function retry() {
       }, 3000);
     }
   } catch (e: any) {
-    toast.error(e?.message || '重跑失败');
+    toast.error(e?.message || '重试失败');
   } finally {
     retrying.value = false;
   }

@@ -193,7 +193,7 @@ const count = computed(() => readyGroups.value.reduce((n, g) => n + g.items.leng
 const footHint = computed(() => {
   if (busy.value) return `正在保存 ${done.value}/${total.value}`;
   if (count.value) return `将调整 ${count.value} 个任务`;
-  if (groups.value.some((g) => errOf(g))) return '先修正上面标红的时间';
+  if (groups.value.some((g) => errOf(g))) return '请先修正上方标红的时间项';
   return '填一个时间即可开始';
 });
 

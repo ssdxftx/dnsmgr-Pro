@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / Notify</div>
+        <div class="eyebrow"><i />系统 / 通知渠道</div>
         <h1>通知渠道</h1>
         <p>
           渠道只是一根管道，<b style="color: var(--text)">事件决定它什么时候响</b>。渠道读写的是系统参数里的真实配置，

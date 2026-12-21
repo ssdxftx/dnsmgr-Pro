@@ -84,9 +84,9 @@ export const FIELD_META: Record<CondField, { label: string; hint: string; sample
   host: { label: '域名', hint: '请求的 Host，不含协议', sample: 'www.example.com' },
   path: { label: '路径', hint: '不含域名的部分，以 / 开头', sample: '/api/' },
   method: { label: '方法', hint: 'GET / POST / PUT 等', sample: 'POST' },
-  ua: { label: 'User-Agent', hint: '客户端标识，支持 contains', sample: 'bot' },
-  geo: { label: '地区', hint: 'ISO 国家码，多个用逗号', sample: 'CN,HK' },
-  ext: { label: '扩展名', hint: '不含点，多个用逗号', sample: 'jpg,png,webp' },
+  ua: { label: 'User-Agent', hint: '客户端 User-Agent，支持包含匹配', sample: 'bot' },
+  geo: { label: '地区', hint: 'ISO 国家/地区代码，多个用英文逗号分隔', sample: 'CN,HK' },
+  ext: { label: '扩展名', hint: '文件扩展名，不含点号，多个用英文逗号分隔', sample: 'jpg,png,webp' },
 };
 
 export const OP_META: Record<CondOp, { label: string; sym: string }> = {
@@ -98,15 +98,15 @@ export const OP_META: Record<CondOp, { label: string; sym: string }> = {
 };
 
 export const ACTION_META: Record<ActionType, { label: string; unit?: string; hint: string }> = {
-  forceHttps: { label: '强制 HTTPS', hint: 'HTTP 请求 301 到 HTTPS，同域名同路径' },
-  hsts: { label: '下发 HSTS', unit: '天', hint: '告诉浏览器以后只走 HTTPS' },
-  redirect: { label: '重定向', hint: '跳到指定地址，默认 301' },
-  cacheTTL: { label: '缓存', unit: '秒', hint: '命中后由边缘节点直接返回' },
-  bypass: { label: '不缓存', hint: '每次回源，适合接口与后台' },
+  forceHttps: { label: '强制 HTTPS', hint: 'HTTP 请求以 301 跳转至 HTTPS，保持域名与路径不变' },
+  hsts: { label: '下发 HSTS', unit: '天', hint: '告知浏览器仅通过 HTTPS 访问' },
+  redirect: { label: '重定向', hint: '跳转至指定地址，默认状态码 301' },
+  cacheTTL: { label: '缓存', unit: '秒', hint: '缓存命中时由边缘节点直接响应' },
+  bypass: { label: '不缓存', hint: '不缓存，每次请求均回源，适用于接口与管理后台' },
   addHeader: { label: '加响应头', hint: '格式：名称: 值' },
   setOrigin: { label: '改回源', hint: '指定新的源站地址或端口' },
-  block: { label: '拦截', hint: '直接返回 403，不回到源站' },
-  rateLimit: { label: '限速', unit: '次/分', hint: '按 IP 计数，超出返回 429' },
+  block: { label: '拦截', hint: '直接返回 403，不回源' },
+  rateLimit: { label: '限速', unit: '次/分', hint: '按客户端 IP 计数，超过阈值返回 429' },
 };
 
 const ACTION_ICON: Record<ActionType, string> = {
@@ -296,24 +296,24 @@ function contradict(a: Policy, b: Policy): string | null {
   const vb = String(b.action.value ?? '');
 
   if (ta === 'forceHttps' && tb === 'redirect' && /^http:\/\//i.test(vb)) {
-    return '一条强制跳 HTTPS，一条跳回 HTTP，会形成重定向循环';
+    return '同时存在强制跳转 HTTPS 与跳转 HTTP 的规则，会形成重定向循环';
   }
   if (tb === 'forceHttps' && ta === 'redirect' && /^http:\/\//i.test(va)) {
-    return '一条强制跳 HTTPS，一条跳回 HTTP，会形成重定向循环';
+    return '同时存在强制跳转 HTTPS 与跳转 HTTP 的规则，会形成重定向循环';
   }
 
   if (!sameConditions(a, b)) return null;
 
   // 缓存 TTL 不一致：最典型的「同一张图在两个控制台缓存时长不同」
   if (ta === 'cacheTTL' && tb === 'cacheTTL' && va !== vb) {
-    return `同一个请求两条缓存时长：${va} 秒 vs ${vb} 秒，后下发的会覆盖前一条`;
+    return `同一请求匹配到两条缓存规则（${va} 秒与 ${vb} 秒），后下发的规则会覆盖先前的规则`;
   }
   if ((ta === 'cacheTTL' && tb === 'bypass') || (ta === 'bypass' && tb === 'cacheTTL')) {
-    return '一条要求缓存、一条要求不缓存，实际结果取决于厂商的执行顺序';
+    return '同时存在缓存与不缓存规则，实际结果取决于厂商的执行顺序';
   }
   // 拦截与放行：同一路径既拦又缓存
   if ((ta === 'block' && tb === 'cacheTTL') || (tb === 'block' && ta === 'cacheTTL')) {
-    return '一条要求拦截，一条要求缓存，拦截到的请求却可能先命中缓存';
+    return '同时存在拦截与缓存规则时，请求可能先命中缓存，导致拦截规则未生效';
   }
   return null;
 }
@@ -347,7 +347,7 @@ export function coverage(policies: Policy[], sites: PolicySite[]): CoverageRow[]
 export const DISPATCH_META: Record<string, { label: string; tone: string }> = {
   synced: { label: '已生效', tone: 'ok' },
   syncing: { label: '下发中', tone: 'info' },
-  missing: { label: '未覆盖', tone: 'neutral' },
+  missing: { label: '尚未下发', tone: 'neutral' },
   conflict: { label: '冲突', tone: 'danger' },
   failed: { label: '失败', tone: 'danger' },
   na: { label: '不适用', tone: 'muted' },

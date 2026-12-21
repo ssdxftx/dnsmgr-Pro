@@ -4,11 +4,11 @@
     <div class="in-page">
       <div class="page-head">
         <div>
-          <div class="eyebrow"><i />Observability / Incidents</div>
+          <div class="eyebrow"><i />观测 / 事故复盘</div>
           <h1>事故复盘</h1>
           <p>
             一条告警只是信号，一次事故是多条信号、几次变更和一堆人工动作缠在一起。
-            这一页把「发生了什么、影响了谁、为什么、下次怎么不犯」放成一条能回放的线。
+            本页按时间线展示事故经过、影响范围、根因与后续改进措施。
           </p>
         </div>
         <div class="page-actions">
@@ -265,7 +265,7 @@
                 <span><TimeOutline />持续 {{ fmtDur(durationMin(cur, elapsedMin)) }}</span>
                 <span v-if="cur.impact.users"><PeopleOutline />{{ fmtPeople(cur.impact.users) }} 用户</span>
                 <span><PersonOutline />{{ cur.owner || '未指定负责人' }}</span>
-                <span v-if="cur.impact.sites.length"><LayersOutline />涉及 {{ cur.impact.sites.length }} 个对象</span>
+                <span v-if="cur.impact.sites.length"><LayersOutline />涉及 {{ cur.impact.sites.length }} 项资源</span>
               </div>
             </div>
 
@@ -297,7 +297,7 @@
 
               <!-- 涉及对象 -->
               <div v-if="cur.impact.sites.length" class="in-sec">
-                <div class="in-sech"><b>涉及对象</b><span>来自关联告警的目标</span></div>
+                <div class="in-sech"><b>关联资源</b><span>来自关联告警的目标</span></div>
                 <div class="in-sites">
                   <span v-for="s in cur.impact.sites" :key="s" class="in-site">
                     <CloudOutline />{{ s }}
@@ -478,7 +478,7 @@
           </button>
         </div>
         <label>经过摘要</label>
-        <textarea v-model="newInc.summary" class="in-ta" rows="3" placeholder="发生了什么、影响哪些对象、现在状态如何" />
+        <textarea v-model="newInc.summary" class="in-ta" rows="3" placeholder="说明事件经过、影响范围及当前状态" />
         <label>关联告警编号（可选，多个用逗号分隔）</label>
         <input v-model="newInc.alertIds" class="in-in" placeholder="例如 701, 702（来自告警中心）" />
         <div v-if="newInc.err" class="in-err">{{ newInc.err }}</div>

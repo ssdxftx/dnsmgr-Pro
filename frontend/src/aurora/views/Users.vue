@@ -3,7 +3,7 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / Access</div>
+        <div class="eyebrow"><i />系统 / 用户与权限</div>
         <h1>用户与权限</h1>
         <p>
           谁能进来、能做什么、最近动过什么。<b style="color: var(--text)">角色决定权限，审计日志留下痕迹</b>——
@@ -312,7 +312,7 @@
           v-model="confirmPwd"
           type="password"
           autocomplete="current-password"
-          placeholder="修改角色或启停账号时，后端会校验当前登录密码"
+          placeholder="修改角色或启停账号时，系统将校验当前登录密码"
           :disabled="saving"
         />
         <span class="ud-pwd-hint">角色 / 状态属于高权限操作，必须重输当前登录密码，不会保存在浏览器里。</span>

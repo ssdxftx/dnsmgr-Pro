@@ -3,10 +3,10 @@
     <TopProgress :active="loading && loadedOnce" />
     <div class="page-head">
       <div>
-        <div class="eyebrow"><i />System / Integrations</div>
+        <div class="eyebrow"><i />系统 / 集成与 API</div>
         <h1>集成与 API</h1>
         <p>
-          令牌不是万能钥匙：<b style="color: var(--text)">一个用途一把、只给需要的权限、到期自动失效</b>。
+          API 令牌应遵循最小权限原则：<b style="color: var(--text)">按用途单独创建、仅授予必要权限、设置到期时间</b>。
           每次令牌变更写入审计，最近一次使用时间与来源 IP 由服务端记下。
         </p>
       </div>
@@ -300,7 +300,7 @@
 
         <!-- 操作限制 -->
         <div class="card rl-card">
-          <div class="card-head"><h3>操作限制</h3><span class="sub">后端固定规则</span></div>
+          <div class="card-head"><h3>操作限制</h3><span class="sub">系统固定规则</span></div>
           <div class="card-body rl-body">
             <div class="rl-rows">
               <div class="rl-row"><span>创建令牌</span><b>每小时最多 {{ CREATE_LIMIT_PER_HOUR }} 把</b></div>
@@ -537,7 +537,7 @@ const scopeModules = computed<ScopeModule[]>(() => {
   const known = MODULES.filter((m) => !serverModules.value.length || serverModules.value.includes(m.key));
   const extra = serverModules.value
     .filter((k) => !MODULES.some((m) => m.key === k))
-    .map((k) => ({ key: k, label: k, desc: '后端已登记、前端尚未补充说明' }));
+    .map((k) => ({ key: k, label: k, desc: '该模块已登记，暂无补充说明' }));
   return [...known, ...extra];
 });
 
@@ -784,7 +784,7 @@ const actMeta = computed(() => {
     return {
       title: '停用全部令牌',
       subtitle: '当前账号',
-      message: `当前账号下所有启用中的 API 令牌与旧版 API Key 都会立即失效，正在使用它们的调用会全部失败。`,
+      message: `当前账号下所有启用中的 API 令牌与旧版 API Key 将立即失效，使用这些令牌的调用将全部失败。`,
       confirmText: '全部停用',
       danger: true,
     };
