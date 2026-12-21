@@ -2173,6 +2173,60 @@ check('阶段 14 文档与归档：CHANGELOG 增 1.39.0 章节并声明无后端
   p14Shots.includes("const LABEL = arg('label'") && p14Shots.includes("const FIXTURES = arg('fixtures')") &&
   p14Shots.includes("fixtures === 'auth'") && p14Shots.includes('/api/setup/status') && p14Shots.includes('/api/register/config'));
 
+
+console.log('\n\x1b[1m36. 细节收口：移动端点击高亮与焦点轮廓圆角\x1b[0m');
+const p15BaseCss = read(join(SRC, 'styles/base.css'));
+check('触屏点击不再出现系统方形高亮：全局关闭 -webkit-tap-highlight-color，可点击元素用 touch-action: manipulation 去掉双击等待',
+  p15BaseCss.includes('-webkit-tap-highlight-color: transparent') && p15BaseCss.includes('touch-action: manipulation') &&
+  p15BaseCss.includes('button,\na,\n[role=\'button\'],\n[role=\'tab\'] {'));
+check('焦点态不再强制改形状：base.css 的 :focus-visible 只画描边，不再用 border-radius: 6px 把元素临时扳成圆角；圆角由元素自身给出',
+  p15BaseCss.includes(':focus-visible {\n  outline: 2px solid #0a7a5c;\n  outline-offset: 2px;\n}') &&
+  !/:focus-visible\s*\{[^}]*border-radius/.test(p15BaseCss));
+check('焦点轮廓跟随圆角：审计行 / 用户行 / 头像 10px，总览事件 / 审批历史 / 偏好行 / 计划检查 / 凭据展开头 / 值班格 / 目录页签 / MCP / 开关 8px，行内文字动作 6px；告警页签仅顶部圆角，步进按钮用内侧描边不被 overflow 裁成方块',
+  auroraCss.includes(':where(.aurora-root) :is(.au-row, .us-row, .am-trigger) { border-radius: 10px; }') &&
+  auroraCss.includes(':where(.aurora-root) :is(.db-ev, .ap-hist, .pf-row, .sc-check, .ck-rest-h, .oc-cell, .dt-tab, .mc-client, .st-sw, .pol-sw) { border-radius: 8px; }') &&
+  auroraCss.includes(':where(.aurora-root) :is(.in-tl-ref, .ac-link, .al-link, .in-due, .pf-link, .st-reset, .dt-more, .dp-more, .dt-link, .nf-copy, .cl-more) { border-radius: 6px; }') &&
+  auroraCss.includes('.aurora-root .al-tabs button { border-radius: 7px 7px 0 0; }') &&
+  auroraCss.includes('.aurora-root .st-stepper button { border-radius: 7px; }') &&
+  auroraCss.includes('.aurora-root .st-stepper button:focus-visible { outline-offset: -2px; }'));
+
+
+console.log('\n\x1b[1m37. 移动端导航重构：底部「全部」打开全屏功能目录\x1b[0m');
+const mnavVue = read(join(SRC, 'aurora/components/MobileNav.vue'));
+const navTs = read(join(SRC, 'aurora/nav.ts'));
+check('AuroraShell：底栏第 5 项由「更多（命令面板）」改为「全部（全屏目录）」并挂 MobileNav；左上品牌键也可打开目录，关闭后焦点回到触发键',
+  p13Shell.includes('<MobileNav v-model:open="navOpen" />') &&
+  p13Shell.includes('ref="navBtn"') && p13Shell.includes('aria-label="全部功能"') &&
+  p13Shell.includes('<AppsOutline /><span>全部</span>') && !p13Shell.includes('EllipsisHorizontalOutline') && !p13Shell.includes('<span>更多</span>') &&
+  p13Shell.includes("import MobileNav from './components/MobileNav.vue'") &&
+  p13Shell.includes('class="mtop-brand"') && p13Shell.includes('aria-label="打开全部功能"') && p13Shell.includes('@click="openNav"') &&
+  p13Shell.includes('let navTrigger: HTMLElement | null = null;') && p13Shell.includes('nextTick(() => back?.focus())') &&
+  p13Shell.includes("const navTabActive = computed(() => !['overview', 'assets', 'providers', 'automation'].includes(activeSection.value.key))") &&
+  p13Shell.includes(':class="{ on: navTabActive || navOpen }"'));
+check('导航命中逻辑收口到 nav.ts：isNavItemActive 同时服务桌面侧栏、移动目录与底栏，带 tab / cap 查询参数的入口仍精确匹配',
+  navTs.includes('export function isNavItemActive(') && navTs.includes('String(route.query.cap || \'\') === String(cap || \'\')') &&
+  p13Shell.includes('return isNavItemActive(route, item);') && !p13Shell.includes('const qtab = params.get(\'tab\');'));
+check('MobileNav：全屏 dialog 目录按 6 个分区平铺全部 40 个页面（不再靠搜索才能找到关于），常用入口含 关于 / 系统参数 / 个人偏好，当前页双高亮 + aria-current',
+  mnavVue.includes('role="dialog" aria-modal="true" aria-labelledby="mnav-title"') &&
+  mnavVue.includes('<h2 id="mnav-title">全部功能</h2>') &&
+  mnavVue.includes("const quickPaths = ['/v2/alerts', '/v2/audit', '/v2/backup', '/v2/settings', '/v2/preferences', '/v2/about'];") &&
+  mnavVue.includes('v-for="g in groups"') && mnavVue.includes("import { SECTIONS, isNavItemActive, type NavItem } from '../nav';") &&
+  mnavVue.includes(':aria-current="isActive(it) ? \'page\' : undefined"') && mnavVue.includes('class="mnav-quick"') &&
+  mnavVue.includes('class="mnav-account"') && mnavVue.includes('退出登录'));
+check('MobileNav：搜索按页面名 / 分区 / 路径即时过滤并给空态与清空；Esc 关闭、Tab 焦点圈在面板内、路由变化自动收起，手机上不自动聚焦输入框（避免软键盘挡住目录）',
+  mnavVue.includes('v-model="q"') && mnavVue.includes("const kw = computed(() => q.value.trim().toLowerCase());") &&
+  mnavVue.includes('class="mnav-empty"') && mnavVue.includes('没有找到「{{ q.trim() }}」') &&
+  mnavVue.includes("if (e.key === 'Escape')") && mnavVue.includes("if (e.key === 'Tab' && sheetRef.value)") &&
+  mnavVue.includes('window.addEventListener(\'keydown\', onKey, true)') && mnavVue.includes('if (props.open) close();') &&
+  mnavVue.includes('sheetRef.value?.focus();') && mnavVue.includes('手机'));
+check('MobileNav 布局：头部 + 固定搜索 + 可滚内容 + 底部账号条，快捷区 auto-fit（320 落 2 列 / 390 三列），输入 16px 防 iOS 缩放，容器 >760 隐藏；品牌键补齐按钮复位样式',
+  mnavVue.includes('grid-template-columns: repeat(auto-fit, minmax(102px, 1fr));') &&
+  mnavVue.includes('font-size: 16px;') && mnavVue.includes('overscroll-behavior: contain;') &&
+  mnavVue.includes('@container (min-width: 761px)') && mnavVue.includes('padding-top: env(safe-area-inset-top);') &&
+  mnavVue.includes('calc(10px + env(safe-area-inset-bottom))') &&
+  auroraCss.includes('.mtop-brand{display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;') &&
+  auroraCss.includes('cursor:pointer;appearance:none}'));
+
 console.log(`\n\x1b[1m结果：${pass} 项通过，${fails.length} 项失败\x1b[0m\n`);
 if (fails.length) {
   for (const f of fails) console.log(`  \x1b[31m✗ ${f.name}\x1b[0m — ${f.detail}`);

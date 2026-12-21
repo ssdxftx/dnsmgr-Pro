@@ -132,6 +132,16 @@ html[data-theme='light'] .aurora-root{
 .aurora-root .kbd-row:focus-visible{outline-offset:-2px;border-radius:var(--r-md)}
 .aurora-root .kbd-row:focus-visible{outline-width:2px}
 
+/* 焦点环跟随元素轮廓：列表行、页签、文字动作等按钮原先没有圆角，聚焦时 2px 描边会画成直角方框。
+   这里按尺寸补齐常态圆角——大块行 10px、控件块 8px、行内文字动作 6px；分段页签保留底边直线，
+   嵌在 overflow:hidden 容器里的步进按钮改用内侧描边，避免焦点框被裁掉。 */
+:where(.aurora-root) :is(.au-row, .us-row, .am-trigger) { border-radius: 10px; }
+:where(.aurora-root) :is(.db-ev, .ap-hist, .pf-row, .sc-check, .ck-rest-h, .oc-cell, .dt-tab, .mc-client, .st-sw, .pol-sw) { border-radius: 8px; }
+:where(.aurora-root) :is(.in-tl-ref, .ac-link, .al-link, .in-due, .pf-link, .st-reset, .dt-more, .dp-more, .dt-link, .nf-copy, .cl-more) { border-radius: 6px; }
+.aurora-root .al-tabs button { border-radius: 7px 7px 0 0; }
+.aurora-root .st-stepper button { border-radius: 7px; }
+.aurora-root .st-stepper button:focus-visible { outline-offset: -2px; }
+
 .aurora-root .app{
   position:relative;
   width:100%; height:100dvh; display:grid;
@@ -969,7 +979,7 @@ html.ov-lock .viewport{overflow:hidden}
   .topbar{height:56px;padding:0 14px;gap:8px}
   .crumb{font-size:12px;min-width:0;overflow:hidden;white-space:nowrap}
   .crumb .c1,.crumb .sep,.crumb .c2{display:none}
-  .mtop-brand{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:linear-gradient(145deg,#2be8b0,#0b8f6e);color:#03120e;font-family:var(--font-display);font-weight:700;font-size:14px;flex:0 0 auto}
+  .mtop-brand{display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:9px;background:linear-gradient(145deg,#2be8b0,#0b8f6e);color:#03120e;font-family:var(--font-display);font-weight:700;font-size:14px;flex:0 0 auto;cursor:pointer;appearance:none}
   .view{padding:16px 14px 28px}
   .page-head{align-items:flex-start;flex-direction:column;gap:12px;margin-bottom:16px}
   .page-head h1{font-size:24px}

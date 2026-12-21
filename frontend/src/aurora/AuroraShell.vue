@@ -80,7 +80,16 @@
             >
               <MenuOutline />
             </button>
-            <div class="mtop-brand">D</div>
+            <button
+              type="button"
+              class="mtop-brand"
+              aria-label="打开全部功能"
+              aria-haspopup="dialog"
+              :aria-expanded="navOpen"
+              @click="openNav"
+            >
+              D
+            </button>
             <div class="crumb">
               <span class="c1">{{ crumbTop }}</span>
               <span class="sep">/</span>
@@ -178,8 +187,18 @@
             >
               <FlashOutline /><span>任务</span>
             </button>
-            <button type="button" class="bnav" aria-haspopup="dialog" :aria-expanded="paletteOpen" @click="openPalette">
-              <EllipsisHorizontalOutline /><span>更多</span>
+            <button
+              ref="navBtn"
+              type="button"
+              class="bnav"
+              :class="{ on: navTabActive || navOpen }"
+              :aria-current="navTabActive ? 'page' : undefined"
+              aria-label="全部功能"
+              aria-haspopup="dialog"
+              :aria-expanded="navOpen"
+              @click="openNav"
+            >
+              <AppsOutline /><span>全部</span>
             </button>
           </nav>
         </div>
@@ -241,6 +260,7 @@
           </div>
         </div>
 
+        <MobileNav v-model:open="navOpen" />
         <ToastHost />
     </div>
   </div>
@@ -260,15 +280,16 @@ import {
   MoonOutline,
   NotificationsOutline,
   MenuOutline,
-  EllipsisHorizontalOutline,
+  AppsOutline,
 } from '@vicons/ionicons5';
-import { SECTIONS, sectionOf, type NavItem } from './nav';
+import { SECTIONS, sectionOf, isNavItemActive, type NavItem } from './nav';
 import { unbackedOf } from './unbacked';
 import { applyMode, readMode, type ThemeMode } from '../theme-mode';
 import { api } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { mountAuroraCss, releaseAuroraCss } from './inject';
 import ToastHost from './components/ToastHost.vue';
+import MobileNav from './components/MobileNav.vue';
 import TopProgress from './components/TopProgress.vue';
 import { toast as pushToast } from './toast';
 
@@ -302,6 +323,8 @@ function onThemeEvent(e: Event) {
 
 const panelOpen = ref(false);
 const paletteOpen = ref(false);
+const navOpen = ref(false);
+const navBtn = ref<HTMLButtonElement | null>(null);
 const cmdQuery = ref('');
 const cmdInput = ref<HTMLInputElement | null>(null);
 const searchBtn = ref<HTMLButtonElement | null>(null);
@@ -334,17 +357,26 @@ function onUserSelect(key: string) {
 }
 
 function isActive(item: NavItem) {
-  const [path, query] = item.path.split('?');
-  const hit = route.path === path || (path !== '/v2/overview' && route.path.startsWith(`${path}/`));
-  if (!hit) return false;
-  const params = new URLSearchParams(query || '');
-  const qtab = params.get('tab');
-  if (qtab) return String(route.query.tab || '') === qtab;
-  // 任务中心等页面用 tab 区分入口，带 tab 时不高亮父项
-  if (route.query.tab) return false;
-  const cap = params.get('cap');
-  return String(route.query.cap || '') === String(cap || '');
+  return isNavItemActive(route, item);
 }
+
+/* 底栏固定 4 个常用分区；其它分区（观测 / 系统）都在「全部功能」里，此时底栏最后一项保持选中 */
+const navTabActive = computed(() => !['overview', 'assets', 'providers', 'automation'].includes(activeSection.value.key));
+
+let navTrigger: HTMLElement | null = null;
+function openNav(e?: Event) {
+  navTrigger = (e?.currentTarget as HTMLElement | null) || navBtn.value;
+  navOpen.value = true;
+}
+
+/* 关闭「全部功能」后焦点回到触发它的按钮（底栏「全部」或左上角品牌键） */
+watch(navOpen, (open) => {
+  if (!open) {
+    const back = navTrigger || navBtn.value;
+    nextTick(() => back?.focus());
+    navTrigger = null;
+  }
+});
 
 function countFor(item: NavItem): number | string {
   if (item.label === '域名') return summary.value.domains || '';

@@ -2,6 +2,28 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.1] - 2026-12-21
+
+移动端导航重构与触屏交互细节打磨。**不新增或修改后端接口**。
+
+### 优化
+
+- **移动端「全部功能」目录**：底部导航第 5 项由「更多（打开命令面板）」改为「全部」，打开全屏导航页——顶部搜索（按页面名 / 分区 / 路径即时过滤，无结果给出空态与一键清空）、常用入口（告警中心 / 审计日志 / 备份与恢复 / 系统参数 / 个人偏好 / 关于）、6 个分区 40 个页面 2 列平铺（当前页高亮并带 `aria-current`）、底部当前账号与退出登录。弹层带 `dialog` 语义、Esc 关闭、Tab 焦点圈定、关闭后焦点回到触发键；左上角品牌键在手机上同样可打开。目录在 320 宽度自动落成 2 列，搜索框 16px 避免 iOS 聚焦放大页面，适配上下安全区；桌面端布局与导航不变。
+- **触屏点击高亮**：全局关闭 `-webkit-tap-highlight-color`（WebKit / Blink 点击时绘制的直角方块高亮），可点击元素加 `touch-action: manipulation`，按压反馈统一走缩放与变暗。
+- **焦点轮廓**：移除 `:focus-visible` 强制 `border-radius: 6px` 造成的聚焦形变；为审计行、用户行、总览事件、审批历史、偏好行、计划检查、凭据展开头、值班日历格、目录页签、MCP 客户端、设置 / SSO 开关、告警页签、设置步进按钮与行内文字动作补齐 10 / 8 / 6px 常态圆角，焦点环跟随真实轮廓；告警页签只圆顶部、步进按钮改内侧描边避免被 `overflow:hidden` 裁切。
+
+### 工程与修复
+
+- `scripts/release.mjs` 发布前检查补齐为与 CI 一致的后端自检集（补上 `check:credentials`、`check:alerts`、`check:sqlite`、`check:backup-api`、`check:cert-api`、`check:deploy-api`、`check:activity`、`check:pulse`、`check:taskday`、`check:sites`、`check:personal`、`check:totp`、`check:recovery`、`check:devices` 14 项）。
+- 修复 `check:credentials` 的年末日期假设：周末排期用例避开跨年变更冻结窗口（12-24 至 01-02），合法排期用例改取最近可排工作日，自动排期窗口放宽到 40 天。
+- 导航命中逻辑收口为 `nav.ts` 的 `isNavItemActive`，桌面侧栏、移动目录与底部导航共用；`check:shell` 扩充至 **455 项**（新增移动端导航 5 项、点击高亮与焦点轮廓 3 项）。
+
+### 验证
+
+- 前端检查：`check:polish`、`check:shell` 455 项、`check:ui` 44 路由、`check:api`、`check:i18n`、`test:logic` 419 项、`vue-tsc`、`build` 全部通过。
+- 移动端验收（390 / 320 / 1440）：21 项通过（目录打开、搜索「关于」、跳转与当前页双高亮、Esc / 关闭键、焦点归还与焦点圈、空态清空、320 两列、桌面不受影响）；49 页 390 横向溢出 0；`check:v2` mock 43 路由通过。
+- 后端自检：`tsc` 与 20 项 `check:*` 本地全部通过（GitHub Actions CI 转绿）。
+
 ## [1.39.0] - 2026-12-21
 
 Aurora UI 细节打磨（阶段 0–14）：统一文案术语、加载态分级、按钮交互反馈与静态门禁。**不新增或修改后端接口**。
@@ -87,5 +109,6 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.1]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.1
 [1.39.0]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.0
 [1.38.0]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.38.0

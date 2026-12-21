@@ -35,6 +35,20 @@ body {
   min-height: 100dvh;
 }
 
+/* 触屏点击高亮（tap highlight）由 WebKit / Blink 绘制，是一块不跟按钮圆角的直角矩形，
+   点任何按钮都会闪出一块方形，非常出戏。统一关掉，按压反馈交给按钮自身的缩放与变暗。 */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 触屏上点按钮不再等 300ms 双击判定（仍保留双指缩放） */
+button,
+a,
+[role='button'],
+[role='tab'] {
+  touch-action: manipulation;
+}
+
 body {
   /* 浅色是默认值；深色由 useThemeMode 写在 html[data-theme] 上 */
   background: #eef2f8;
@@ -58,10 +72,11 @@ html[data-theme='dark'] a {
   color: #2ee6b6;
 }
 
+/* 焦点环只画描边，不在聚焦态改 border-radius：圆角由组件自身给出（见 aurora.css 的
+   「焦点环跟随轮廓」一节），否则元素会在获得焦点的一瞬间改变形状，或者出现与轮廓不符的直角框 */
 :focus-visible {
   outline: 2px solid #0a7a5c;
   outline-offset: 2px;
-  border-radius: 6px;
 }
 
 html[data-theme='dark'] :focus-visible {

@@ -152,6 +152,27 @@ export const SECTIONS: NavSection[] = [
   },
 ];
 
+/**
+ * 导航项是否命中当前路由。
+ * 桌面侧栏、底部导航与移动端「全部功能」共用同一套判定：
+ * 路径前缀命中 + 带 tab / cap 查询参数的入口按参数精确匹配。
+ */
+export function isNavItemActive(
+  route: { path: string; query: Record<string, unknown> },
+  item: NavItem,
+): boolean {
+  const [path, query] = item.path.split('?');
+  const hit = route.path === path || (path !== '/v2/overview' && route.path.startsWith(`${path}/`));
+  if (!hit) return false;
+  const params = new URLSearchParams(query || '');
+  const qtab = params.get('tab');
+  if (qtab) return String(route.query.tab || '') === qtab;
+  // 任务中心等页面用 tab 区分入口，带 tab 时不高亮父项
+  if (route.query.tab) return false;
+  const cap = params.get('cap');
+  return String(route.query.cap || '') === String(cap || '');
+}
+
 export function sectionOf(path: string, sectionQuery?: string): NavSection {
   if (sectionQuery) {
     const found = SECTIONS.find((s) => s.key === sectionQuery);
