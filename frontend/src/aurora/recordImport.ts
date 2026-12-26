@@ -701,12 +701,8 @@ export function buildImportPlan(rows: ImportRow[], base: { ttl: number; line: st
   };
 }
 
-/** 后端线路可能是 { 名称: code }，也可能是数组 */
-export function normalizeLines(raw: any): { label: string; value: string }[] {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw.map((x) => ({ label: String(x), value: String(x) }));
-  return Object.entries(raw).map(([label, value]) => ({ label, value: String(value) }));
-}
+/** 后端线路可能是 { 名称: code }，也可能是数组；统一实现见 recordLines.ts */
+export { normalizeLines } from './recordLines';
 
 export class ImportPlanError extends Error {
   partial: { added: number; removed: number; failed: number };

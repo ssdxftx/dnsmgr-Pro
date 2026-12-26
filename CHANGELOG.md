@@ -2,6 +2,15 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.4] - 2026-12-26
+
+### 修复
+
+- **解析线路下拉只剩「全部线路」**：`/api/domains/:id/lines` 返回的是 `{ 展示名: 线路代码 }` 对象（Cloudflare 为 `仅DNS: '0'`、`已代理: '1'`，阿里云 / DNSPod / 华为云 / 百度云 / 西部数码 / 火山引擎 / 京东云 / 青云等由各自接口返回），域名工作台此前只按字符串数组解析导致选项被清空；现统一由 `recordLines.ts` 归一对象 / 数组，界面显示展示名、筛选与提交使用线路代码，并同步到记录表、筛选、编辑回显、权重分组与 CSV 导出。
+  - 表单线路选项不再混入筛选用的「全部线路」，新增记录默认取 `/quickinfo` 返回的 `defaultLine`（缺失时回退线路首项），不再硬编码「默认」导致非默认线路或自定义线路码提交错误。
+  - 对齐 DNSLA 默认线路代码 `0` 与线路列表值，避免默认线路回显异常；mock 的 `/lines` 改为与后端一致的对象结构并补充 `/quickinfo`。
+  - `test:logic` 增加线路归一、默认线路与展示名断言（增至 442 项），`check:shell` 增加工作台线路断言（增至 464 项）。
+
 ## [1.39.3] - 2026-12-26
 
 ### 新增
@@ -141,6 +150,7 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.4]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.4
 [1.39.3]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.3
 [1.39.2]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.2
 [1.39.1]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.1

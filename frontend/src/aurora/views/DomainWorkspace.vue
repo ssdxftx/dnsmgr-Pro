@@ -122,7 +122,7 @@
                 <button class="btn btn-sm">{{ filter.type || '类型：全部' }}<ChevronDownOutline /></button>
               </AuroraMenu>
               <AuroraMenu :options="lineOptions" @select="setLine">
-                <button class="btn btn-sm">{{ filter.line || '解析线路：全部' }}<ChevronDownOutline /></button>
+                <button class="btn btn-sm">{{ filterLineLabel }}<ChevronDownOutline /></button>
               </AuroraMenu>
               <button class="btn btn-sm" :class="{ on: filter.status === '0' }" @click="togglePaused">
                 {{ filter.status === '0' ? '只看暂停' : '全部状态' }}
@@ -238,7 +238,7 @@
                     <div v-if="rremark(r)" class="vremark" :title="rremark(r)">{{ rremark(r) }}</div>
                   </td>
                   <td data-l="解析线路">
-                    <span class="chip" :class="String(rline(r)) === '默认' ? 'neutral' : 'info'">{{ rline(r) || '默认' }}</span>
+                    <span class="chip" :class="isDefaultRecordLine(rline(r)) ? 'neutral' : 'info'">{{ lineLabelOf(lineList, rline(r)) }}</span>
                   </td>
                   <td class="mono" data-l="TTL">{{ rttl(r) }}</td>
                   <td data-l="状态" class="c-status" style="text-align: center">
@@ -376,7 +376,7 @@
                 <span class="mono">{{ wg.g.SubDomain || wg.g.rr + '.' + domainName }}</span>
               </div>
               <span class="chip" :class="wg.g.Open ? 'ok' : 'neutral'"><i class="g" />{{ wg.g.Open ? '分流中' : '已停用' }}</span>
-              <span class="dim wg-meta">{{ wg.g.Line || '默认' }} · {{ wg.rows.length }} 条记录</span>
+              <span class="dim wg-meta">{{ lineLabelOf(lineList, wg.g.Line) }} · {{ wg.rows.length }} 条记录</span>
               <div class="wg-actions">
                 <button class="btn btn-sm" :disabled="!writable" @click="openWeights(wg)">调整解析权重</button>
                 <button
@@ -670,9 +670,9 @@
 
         <div class="field">
           <label>解析线路</label>
-          <AuroraMenu :options="lineOptions" @select="(v: string | number) => (form.line = String(v))">
+          <AuroraMenu :options="formLineOptions" @select="(v: string | number) => (form.line = String(v))">
             <div class="select">
-              <span>{{ form.line || '默认' }}</span>
+              <span>{{ lineLabelOf(lineList, form.line) }}</span>
               <ChevronDownOutline class="chev" />
             </div>
           </AuroraMenu>
@@ -767,6 +767,7 @@ import AButton from '../components/AButton.vue';
 import AppSpinner from '../components/AppSpinner.vue';
 import TopProgress from '../components/TopProgress.vue';
 import { toast } from '../toast';
+import { isDefaultLine, lineLabelOf, normalizeLines, pickDefaultLine, type RecordLineOption } from '../recordLines';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -820,8 +821,9 @@ const saving = ref(false);
 const bootLoading = computed(() => !domainLoaded.value || (loading.value && !loadedOnce.value));
 let recordsInflight = false;
 
-const filter = reactive({ keyword: '', type: '', line: '', status: '' });
-const hasFilter = computed(() => !!(filter.keyword || filter.type || filter.line || filter.status));
+const ALL_LINES = '__all__';
+const filter = reactive({ keyword: '', type: '', line: ALL_LINES, status: '' });
+const hasFilter = computed(() => !!(filter.keyword || filter.type || filter.status || filter.line !== ALL_LINES));
 const quick = reactive({ name: '@', type: 'A', value: '' });
 const quickBusy = ref(false);
 
@@ -941,15 +943,29 @@ const legend = [
 /* ---------------- 筛选选项 ---------------- */
 const TYPE_KEYS = ['', 'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA', 'REDIRECT_URL', 'FORWARD_URL'];
 const typeOptions = TYPE_KEYS.map((t) => ({ label: t || '全部类型', key: t }));
-const lineList = ref<string[]>([]);
-const lineOptions = computed(() => [{ label: '全部线路', key: '' }, ...lineList.value.map((l) => ({ label: l, key: l }))]);
+const lineList = ref<RecordLineOption[]>([]);
+const lineDefault = ref('');
+const defaultLineValue = computed(() => pickDefaultLine(lineList.value, lineDefault.value));
+const isDefaultRecordLine = (code: string) => isDefaultLine(lineList.value, lineDefault.value, code);
+const lineOptions = computed(() => [
+  { label: '全部线路', key: ALL_LINES },
+  ...lineList.value.map((l) => ({ label: l.label, key: l.value })),
+]);
+const formLineOptions = computed(() =>
+  lineList.value.length
+    ? lineList.value.map((l) => ({ label: l.label, key: l.value }))
+    : [{ label: '默认', key: '' }],
+);
+const filterLineLabel = computed(() =>
+  filter.line === ALL_LINES ? '解析线路：全部' : lineLabelOf(lineList.value, filter.line),
+);
 
 function setType(v: string) {
   filter.type = v;
   goto(1);
 }
-function setLine(v: string) {
-  filter.line = v;
+function setLine(v: string | number) {
+  filter.line = String(v) === ALL_LINES ? ALL_LINES : String(v);
   goto(1);
 }
 function togglePaused() {
@@ -959,7 +975,7 @@ function togglePaused() {
 function clearFilter() {
   filter.keyword = '';
   filter.type = '';
-  filter.line = '';
+  filter.line = ALL_LINES;
   filter.status = '';
   goto(1);
 }
@@ -1285,7 +1301,7 @@ async function loadRecords() {
       pagesize: pageSize.value,
       keyword: filter.keyword || undefined,
       type: filter.type || undefined,
-      line: filter.line || undefined,
+      line: filter.line !== ALL_LINES ? filter.line || undefined : undefined,
       status: filter.status || undefined,
     });
     if (raw?.code !== undefined && raw.code !== 0) throw new Error(raw.msg || '解析记录加载失败');
@@ -1314,15 +1330,21 @@ async function reloadAll() {
 }
 
 async function loadLines() {
-  try {
-    const res = await api<any>('GET', `/domains/${domainId.value}/lines`);
-    const raw = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-    lineList.value = raw
-      .map((x: any) => (typeof x === 'string' ? x : x?.name || x?.Name || x?.line || ''))
-      .filter(Boolean);
-  } catch {
-    lineList.value = ['默认'];
+  const did = domainId.value;
+  if (!did) {
+    lineList.value = [];
+    lineDefault.value = '';
+    return;
   }
+  const [linesRes, quickRes] = await Promise.all([
+    api<any>('GET', `/domains/${did}/lines`).catch(() => null),
+    api<any>('GET', `/domains/${did}/quickinfo?light=1`).catch(() => null),
+  ]);
+  if (did !== domainId.value) return;
+  const linesRaw = linesRes?.code === 0 ? linesRes.data : null;
+  lineList.value = normalizeLines(linesRaw);
+  lineDefault.value =
+    quickRes?.code === 0 && quickRes.data?.defaultLine !== undefined ? String(quickRes.data.defaultLine) : '';
 }
 
 function reload() {
@@ -1339,7 +1361,7 @@ const formOpen = ref(false);
 const editing = ref<any>(null);
 const formError = ref('');
 const focusField = ref('');
-const form = reactive({ name: '@', type: 'A', value: '', line: '默认', ttl: 600, mx: 10, weight: 0, remark: '' });
+const form = reactive({ name: '@', type: 'A', value: '', line: '', ttl: 600, mx: 10, weight: 0, remark: '' });
 
 const formTypes = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA'];
 const typeHint = computed(() => {
@@ -1379,7 +1401,7 @@ function resetForm() {
   form.name = '@';
   form.type = 'A';
   form.value = '';
-  form.line = '默认';
+  form.line = defaultLineValue.value;
   form.ttl = 600;
   form.mx = 10;
   form.weight = 0;
@@ -1398,7 +1420,7 @@ function openEdit(r: any) {
   form.name = rname(r) || '@';
   form.type = rtype(r);
   form.value = rvalue(r);
-  form.line = rline(r) || '默认';
+  form.line = rline(r);
   form.ttl = rttl(r);
   form.mx = rmx(r) || 10;
   form.weight = rweight(r);
@@ -1434,7 +1456,7 @@ async function save() {
     name: form.name.trim() || '@',
     type: form.type,
     value: form.value.trim(),
-    line: form.line || '默认',
+    line: form.line,
     ttl: Number(form.ttl) || 600,
     mx: form.type === 'MX' ? Number(form.mx) || 0 : 0,
     weight: Number(form.weight) || 0,
@@ -1469,7 +1491,7 @@ async function submitQuick() {
       name: quick.name.trim() || '@',
       type: quick.type.trim().toUpperCase() || 'A',
       value: quick.value.trim(),
-      line: '默认',
+      line: defaultLineValue.value,
       ttl: 600,
     });
     if (res?.code !== 0) throw new Error(res?.msg || '添加解析记录失败');
@@ -1610,7 +1632,7 @@ function exportCsv() {
       rname(r) || '@',
       rtype(r),
       rvalue(r),
-      rline(r) || '默认',
+      rline(r) ? lineLabelOf(lineList.value, rline(r)) : '默认',
       String(rttl(r)),
       String(rmx(r)),
       String(rweight(r)),

@@ -3,7 +3,7 @@ const DEFAULT_LINES: Record<string, string> = {
   dnspod: '0',
   huawei: 'default_view',
   west: '',
-  dnsla: '',
+  dnsla: '0',
   huoshan: 'default',
   baidu: 'default',
   jdcloud: '-1',

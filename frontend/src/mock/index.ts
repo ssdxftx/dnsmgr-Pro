@@ -7551,7 +7551,9 @@ export function installMock() {
         });
       }
       const linesMatch = path.match(/^\/api\/domains\/(\d+)\/lines$/);
-      if (linesMatch) return json(['默认', '电信', '联通', '移动', '境内', '境外']);
+      if (linesMatch) return json({ 默认: '默认', 电信: '电信', 联通: '联通', 移动: '移动', 境内: '境内', 境外: '境外' });
+      const quickMatch = path.match(/^\/api\/domains\/(\d+)\/quickinfo$/);
+      if (quickMatch) return json({ minTTL: 600, defaultLine: '默认' });
       const weightMatch = path.match(/^\/api\/domains\/(\d+)\/weight$/);
       if (weightMatch) {
         const did = Number(weightMatch[1]);

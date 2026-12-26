@@ -196,7 +196,8 @@ export class Dnsla implements DnsProvider {
     const byId = new Map(rows.map((row: any) => [String(row.id), row]));
     const list: Record<string, string> = {};
     for (const row of rows) {
-      const id = String(row.id) === '0' ? '' : String(row.id);
+      // 默认线路在 DNSLA 是 id 0；写入时由 add/update 转成省略 lineId，选项值保持 '0' 便于回显
+      const id = String(row.id);
       let label = row.value;
       if (list[label] !== undefined && list[label] !== id) {
         const parent = row.pid ? byId.get(String(row.pid)) : null;

@@ -853,6 +853,23 @@ const esaExpr = ESAR.buildEsaExpression(esaGroups);
 eq('ESA 条件表达式：组内 and、多值集合、Header 名称参数', esaExpr, '(http.host in {"www.example.com"} and http.request.headers["x-test"] contains "bot")');
 eq('ESA 表达式解析往返', [ESAR.parseEsaExpression(esaExpr)[0].items[0].operator, ESAR.parseEsaExpression(esaExpr)[0].items[1].name], ['in', 'x-test']);
 
+/* ---------------- 解析线路：对象/数组归一、展示名与线路代码 ---------------- */
+const RL = load('src/aurora/recordLines.ts');
+const lineMap = RL.normalizeLines({ 仅DNS: '0', 已代理: '1' });
+eq('线路对象 { 名称: code } 归一为选项数组', lineMap, [
+  { label: '仅DNS', value: '0' },
+  { label: '已代理', value: '1' },
+]);
+eq('线路字段按代码翻译为展示名', [RL.lineLabelOf(lineMap, '1'), RL.lineLabelOf(lineMap, '0')], ['已代理', '仅DNS']);
+eq('线路字符串数组兼容', RL.normalizeLines(['默认', '电信']), [
+  { label: '默认', value: '默认' },
+  { label: '电信', value: '电信' },
+]);
+eq('线路对象数组保留空字符串默认代码', RL.normalizeLines([{ label: '默认', value: '' }]), [{ label: '默认', value: '' }]);
+eq('线路未知代码原样回显，空值兜底默认', [RL.lineLabelOf(lineMap, 'x'), RL.lineLabelOf(lineMap, '')], ['x', '默认']);
+eq('默认线路优先后端声明，不在列表时退回首项', [RL.pickDefaultLine(lineMap, '1'), RL.pickDefaultLine(lineMap, 'unknown')], ['1', '0']);
+eq('判定默认线路按代码而非展示名', [RL.isDefaultLine(lineMap, '0', '0'), RL.isDefaultLine(lineMap, '0', '1')], [true, false]);
+
 /* ---------------- 输出 ---------------- */
 if (failed) {
   console.error(`\n逻辑校验失败：${failed} 项未通过（通过 ${passed} 项）`);
