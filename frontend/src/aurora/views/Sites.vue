@@ -56,7 +56,7 @@
       <InformationCircleOutline />
       <div>
         <template v-if="!stats.metricsAvailable">
-          流量、命中率、带宽按<b>CDN 账户</b>采集，还没有站点维度，所以这几项是空的——不是 0。
+          暂未获取到站点级流量统计（服务商未返回数据或暂不支持），相关指标显示为「—」，不代表没有流量。
         </template>
         <template v-if="stats.unanchored">
           另有 <b>{{ stats.unanchored }}</b> 个加速域名没有 zone 归属，归不到站点，列表里看不到。
@@ -239,11 +239,12 @@
                   <span>近 24h 流量 <em :class="(s.metrics?.trend ?? 0) >= 0 ? 'up' : 'down'">{{ trendText(s.metrics?.trend) }}</em></span>
                 </div>
               </div>
-              <div v-else class="site-card__nochart">接入后开始统计流量与命中率</div>
+              <div v-else-if="!!s.metrics" class="site-card__nochart">近 24 小时暂无访问流量</div>
+              <div v-else class="site-card__nochart">暂未获取到流量统计</div>
 
               <div class="site-card__stats">
                 <div><b>{{ s.domainCount }}</b><span>加速域名</span></div>
-                <div><b>{{ hasMetrics(s) ? `${s.metrics?.hitRate ?? 0}%` : '—' }}</b><span>缓存命中</span></div>
+                <div><b>{{ hasMetrics(s) ? hitRateText(s) : '—' }}</b><span>缓存命中</span></div>
                 <div>
                   <b :style="{ color: certTone(s) }">{{ certDays(s) }}</b>
                   <span>证书剩余</span>
@@ -288,7 +289,7 @@
                   <td class="hide-m" data-l="套餐">{{ s.plan }}</td>
                   <td class="mono" data-l="加速域名">{{ s.domainCount }}</td>
                   <td class="mono" data-l="近 24h 流量">{{ hasMetrics(s) ? fmtGB(s.metrics?.fluxGB) : '—' }}</td>
-                  <td class="hide-m" data-l="命中率">{{ hasMetrics(s) ? `${s.metrics?.hitRate ?? 0}%` : '—' }}</td>
+                  <td class="hide-m" data-l="命中率">{{ hasMetrics(s) ? hitRateText(s) : '—' }}</td>
                   <td data-l="状态"><span class="chip" :class="statusMeta(s).cls"><i class="g" />{{ statusMeta(s).label }}</span></td>
                   <td class="c-actions">
                     <div class="row-actions"><button class="linkbtn" @click.stop="openSite(s)">管理站点</button></div>
@@ -488,7 +489,12 @@ function statusCount(key: string) {
 }
 
 function hasMetrics(s: SiteSummary) {
-  return !!s.metrics && Number(s.metrics.requests) > 0;
+  return !!s.metrics && (Number(s.metrics.requests) > 0 || Number(s.metrics.fluxGB) > 0);
+}
+
+function hitRateText(s: SiteSummary) {
+  const r = s.metrics?.hitRate;
+  return r === null || r === undefined ? '—' : `${r}%`;
 }
 
 /** 一个站点都没采到指标时，整块流量口径都不成立——这时不能说 0 */

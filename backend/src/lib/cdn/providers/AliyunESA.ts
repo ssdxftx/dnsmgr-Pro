@@ -554,14 +554,10 @@ export class AliyunESA implements CdnProvider {
     };
   }
 
-  // 查询加速域名在 ESA 云端的当前证书配置（站点级证书列表）
-  async getDomainCertInfo(domain: string): Promise<DomainCertInfo | false> {
-    const siteId = await this.findSite(domain);
-    if (!siteId) return false;
-    const data = await this.call({ Action: 'ListCertificates', SiteId: siteId });
-    if (!data) return false;
-    const list: any[] = data.Result || data.Certificates || [];
-    const certs = list
+  /** ListCertificates 返回 → 统一证书列表 */
+  private parseSiteCertificates(data: any): any[] {
+    const list: any[] = data?.Result || data?.Certificates || [];
+    return list
       .map((c: any) => {
         const san = String(c.SAN || c.SubjectAltName || '')
           .split(',')
@@ -581,8 +577,17 @@ export class AliyunESA implements CdnProvider {
         };
       })
       .filter((c: any) => c.id);
-    // 优先展示覆盖目标域名的证书（精确或通配符），否则展示站点全部证书
-    const matched = certs.filter((c: any) => c.san.some((s: string) => s === domain || (s.startsWith('*.') && domain.endsWith(s.slice(1)))));
+  }
+
+  /** 站点证书列表 → 某个加速域名的证书信息（优先精确/通配符匹配，否则展示站点全部证书） */
+  private certInfoForDomain(domain: string, certs: any[]): DomainCertInfo {
+    const host = String(domain || '').toLowerCase();
+    const matched = certs.filter((c: any) =>
+      c.san.some((s: string) => {
+        const v = String(s || '').toLowerCase();
+        return v === host || (v.startsWith('*.') && host.endsWith(v.slice(1)));
+      }),
+    );
     const use = matched.length ? matched : certs;
     const source: DomainCertInfo['source'] = use.length === 0 ? 'none' : use.some((c: any) => c.source === 'platform') ? 'platform' : 'custom';
     const sourceLabel =
@@ -591,7 +596,36 @@ export class AliyunESA implements CdnProvider {
         : source === 'custom'
           ? '由本项目管理上传（ESA 站点证书）'
           : '未配置证书';
-    return { httpsEnabled: use.length > 0, mode: source === 'platform' ? 'free' : source === 'custom' ? 'cas' : 'disable', source, sourceLabel, certs: use };
+    return {
+      httpsEnabled: use.length > 0,
+      mode: source === 'platform' ? 'free' : source === 'custom' ? 'cas' : 'disable',
+      source,
+      sourceLabel,
+      certs: use,
+    };
+  }
+
+  // 查询加速域名在 ESA 云端的当前证书配置（站点级证书列表）
+  async getDomainCertInfo(domain: string): Promise<DomainCertInfo | false> {
+    const siteId = await this.findSite(domain);
+    if (!siteId) return false;
+    const data = await this.call({ Action: 'ListCertificates', SiteId: siteId });
+    if (!data) return false;
+    return this.certInfoForDomain(domain, this.parseSiteCertificates(data));
+  }
+
+  // 批量查询站点内多个加速域名的证书状态：ListCertificates 只调一次
+  async listDomainCertInfos(domains: string[]): Promise<Record<string, DomainCertInfo> | false> {
+    const want = [...new Set((domains || []).map((d) => String(d || '').trim().toLowerCase()).filter(Boolean))];
+    if (!want.length) return {};
+    const siteId = await this.findSite(want[0]);
+    if (!siteId) return false;
+    const data = await this.call({ Action: 'ListCertificates', SiteId: siteId });
+    if (!data) return false;
+    const certs = this.parseSiteCertificates(data);
+    const out: Record<string, DomainCertInfo> = {};
+    for (const name of want) out[name] = this.certInfoForDomain(name, certs);
+    return out;
   }
 
   async getZoneSetting(_zoneId: string): Promise<false> {

@@ -270,6 +270,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
   display: flex;
   align-items: center;
   gap: 12px;
+  flex: 0 0 auto;
   padding: 16px 16px 10px;
 }
 .mnav-head-txt {
@@ -301,12 +302,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .mnav-search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 44px;
-  margin: 2px 16px 6px;
-  padding: 0 8px 0 12px;
+  gap: 10px;
+  /* 固定不参与纵向收缩：目录很长时搜索框也不能被挤扁 */
+  flex: 0 0 auto;
+  height: 52px;
+  margin: 6px 16px 12px;
+  padding: 0 10px 0 14px;
   border: 1px solid var(--line-2);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--surface-2);
   transition:
     border-color var(--dur-1) var(--ease),
@@ -317,8 +320,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .mnav-search > svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex: 0 0 auto;
   stroke: currentColor;
   fill: none;
@@ -329,6 +332,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
+  padding: 0;
   border: 0;
   outline: none;
   background: transparent;
@@ -336,6 +340,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
   font: inherit;
   /* 16px 是 iOS Safari 的分界：小于它聚焦输入框会把整页放大，搜索时看不到结果 */
   font-size: 16px;
+  line-height: 1.4;
   appearance: none;
 }
 .mnav-search input::placeholder {
@@ -348,19 +353,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true));
 .mnav-clear {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: var(--text-4);
   cursor: pointer;
 }
 .mnav-clear svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   stroke: currentColor;
   fill: none;
   stroke-width: 1.8;

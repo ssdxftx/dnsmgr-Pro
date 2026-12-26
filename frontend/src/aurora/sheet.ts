@@ -50,6 +50,9 @@ export const vSheet: Directive<SheetEl> = {
     el.__onKey = (e: KeyboardEvent) => {
       if (stack[stack.length - 1] !== el) return;
       if (e.key === 'Escape') {
+        // 层内展开的卡片选择器等浮层自己处理 Esc：不要顺带关掉整个弹窗
+        const target = e.target as HTMLElement | null;
+        if (target && typeof target.closest === 'function' && target.closest('[data-floating-menu]')) return;
         e.preventDefault();
         e.stopPropagation();
         closeOf(el);

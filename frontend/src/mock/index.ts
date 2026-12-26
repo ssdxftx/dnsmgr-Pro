@@ -487,11 +487,81 @@ const ESA_RULE_CONFIGS = {
     { ruleId: 'tr-001', ruleName: '移除响应头 X-Powered-By', kind: 'TransformRule', enabled: true, rules: [{ RuleEnable: 'on' }] },
     { ruleId: 'tr-002', ruleName: '追加 CORS 响应头', kind: 'TransformRule', enabled: true, rules: [{ RuleEnable: 'on' }] },
   ],
+  HttpsApplicationConfiguration: [
+    {
+      ruleId: 'ha-001',
+      ruleName: '全站强制 HTTPS 跳转',
+      kind: 'HttpsApplicationConfiguration',
+      enabled: true,
+      rules: [{ RuleName: '全站强制 HTTPS 跳转', RuleEnable: 'on', Rule: 'true', Sequence: 1, HttpsForce: 'on', HttpsForceCode: '308' }],
+    },
+    {
+      ruleId: 'ha-002',
+      ruleName: '开启 HSTS（一年）',
+      kind: 'HttpsApplicationConfiguration',
+      enabled: false,
+      rules: [{ RuleName: '开启 HSTS（一年）', RuleEnable: 'off', Rule: '(http.host eq "www.demo-esa.com")', Hsts: 'on', HstsMaxAge: '31536000' }],
+    },
+  ],
   NetworkOptimization: [
     { ruleId: 'no-001', ruleName: '开启 Brotli 压缩', kind: 'NetworkOptimization', enabled: true, rules: [{ RuleEnable: 'on' }] },
     { ruleId: 'no-002', ruleName: 'HTTP/3 与 0-RTT', kind: 'NetworkOptimization', enabled: true, rules: [{ RuleEnable: 'on' }] },
   ],
 };
+
+// EdgeOne 演示规则（与官方 RuleEngineItem 结构一致，用于预览规则引擎）
+const EO_RULE_LIST = [
+  {
+    ruleId: 'eo-rule-001',
+    ruleName: '静态资源长缓存，接口不缓存',
+    enabled: true,
+    status: 'enable',
+    priority: 1,
+    description: ['静态资源缓存 30 天，动态接口保持回源'],
+    branches: [
+      {
+        Condition: "${http.request.host} in ['www.demo-eo.com', 'api.demo-eo.com']",
+        SubRules: [
+          {
+            Branches: [
+              {
+                Condition: "${http.request.uri.path} starts_with '/static/'",
+                Actions: [{ Name: 'Cache', CacheParameters: { CustomTime: { Switch: 'on', IgnoreCacheControl: 'on', CacheTime: 2592000 } } }],
+              },
+            ],
+            Description: ['静态资源缓存 30 天'],
+          },
+          {
+            Branches: [
+              {
+                Condition: "${http.request.uri.path} starts_with '/api/'",
+                Actions: [{ Name: 'Cache', CacheParameters: { NoCache: { Switch: 'on' } } }],
+              },
+            ],
+            Description: ['接口不缓存，直接回源'],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    ruleId: 'eo-rule-002',
+    ruleName: '开启 HTTP/2 与智能压缩',
+    enabled: false,
+    status: 'disable',
+    priority: 2,
+    description: ['全站启用 HTTP/2 与 Brotli/Gzip 压缩'],
+    branches: [
+      {
+        Condition: '',
+        Actions: [
+          { Name: 'HTTP2', HTTP2Parameters: { Switch: 'on' } },
+          { Name: 'Compression', CompressionParameters: { Switch: 'on', Algorithms: ['gzip', 'brotli'] } },
+        ],
+      },
+    ],
+  },
+];
 
 const WEIGHT_ROWS = [
   { rr: 'shop', SubDomain: 'shop.shop-example.cn', Open: true, Type: 'A', Line: '默认' },
@@ -964,6 +1034,56 @@ function userOverview() {
 }
 
 // 证书订单（CertOrder：status 3=已签发, 1/2=进行中, end_day=剩余天数）
+// 演示用自签证书与私钥（仅 mock 预览，用于验证在线预览、复制与浏览器本地 PFX 兜底）
+const CERT_DEMO_CRT = `-----BEGIN CERTIFICATE-----
+MIIDOTCCAiGgAwIBAgIUV8P7z27f1HARt5+PEzxm383uNy4wDQYJKoZIhvcNAQEL
+BQAwLDEUMBIGA1UEAwwLZXhhbXBsZS5jb20xFDASBgNVBAoMC0F1cm9yYSBEZW1v
+MB4XDTI2MTIyNjEwNDAyNFoXDTI3MDMyNjEwNDAyNFowLDEUMBIGA1UEAwwLZXhh
+bXBsZS5jb20xFDASBgNVBAoMC0F1cm9yYSBEZW1vMIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAykcOkktGrYoignUD9JU0CYIPZIW/sBTgum1Y0WZ3CE/5
+uWOkEkw6Lr+q8jGA5Ors35YSklxUsriyBaeCcxa9vi/nGuj/U71QX1y1c3BUm1cc
+0E1p8z18Wn1fFm5Aa7/yt6WK5+FGSFOaYcqssg4qrATSwtfoW9KLnWAuEPk5loyg
+ZKAKywhOM+4kBIRH/Qo40WJza6x3E2ZZuvyG6B1NpqDLbuqY1DRMLYO3Gv99qhBl
+lP1bOFh15KiDX2qRfm9QvrH//mp0GmsZNoL89w10fr1g7ceFiLHDccskdZfTeP20
+f3MrU9QdxJ1kob0EaTBud6o76hN8H4yJWly3yepmiQIDAQABo1MwUTAdBgNVHQ4E
+FgQUrH0kmPGSz92FKycV16vhs9hRFBwwHwYDVR0jBBgwFoAUrH0kmPGSz92FKycV
+16vhs9hRFBwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEASVRk
+MgkJwHaq816PCQYVwW0XGQef/rnSUXsBqDp1bOPvgHfAc7sdeQ2fP0wSXFEtIPNl
+At17MEKhkyes/VdAuSV1XSVX0CHAOL99/B8M8G379HOmOMV429J5WHDcNhNmzqdY
+d0TeoBZT3usdOeSmetaSMsy0ZOllgtK3obhXD/mosWLxBKklDcDKx3LDtsvfqiWr
+RYiKtprUW8pcf74q2yUJ5DDBTiavFM+fCeaVktOUbivSte0lHrzOKnrVM0zVjn1z
+t+OuihiHbX9567QR40EbjP2/rkVYtUNej1ww5prRT72JJ2psH97ZZ7g6C0mqxelG
+9wrXwl7GVMbKKexByw==
+-----END CERTIFICATE-----`;
+const CERT_DEMO_KEY = `-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDKRw6SS0atiiKC
+dQP0lTQJgg9khb+wFOC6bVjRZncIT/m5Y6QSTDouv6ryMYDk6uzflhKSXFSyuLIF
+p4JzFr2+L+ca6P9TvVBfXLVzcFSbVxzQTWnzPXxafV8WbkBrv/K3pYrn4UZIU5ph
+yqyyDiqsBNLC1+hb0oudYC4Q+TmWjKBkoArLCE4z7iQEhEf9CjjRYnNrrHcTZlm6
+/IboHU2moMtu6pjUNEwtg7ca/32qEGWU/Vs4WHXkqINfapF+b1C+sf/+anQaaxk2
+gvz3DXR+vWDtx4WIscNxyyR1l9N4/bR/cytT1B3EnWShvQRpMG53qjvqE3wfjIla
+XLfJ6maJAgMBAAECggEAU55UM73SleLIqU1eOTmErXmKi2+O8mdvDyIs2UOWaWVG
+QpEiPj4svy6UqFI2imtjSHptavuoN8mKLjQ1BQadoYWD7+fpxOA53XIhwHrrPtwg
+GSwnZFpCkdXJ/SfOkbxjxe81IO5Lc5K7+zkhcunQUhQcXFeMwoijFoewA2xDliwG
+1xdtvEXk0OqKxGGS4uXm06+yKKLeHse2fYPYfyDnKIaxZ8nQVEtpYY8lIcozS4xj
+tgPqkX8fmectew/aOdKxqU798GPn713EuTkhKFIGhb0OG4Al7DZ+XjKFk/y23G2+
+QTyGspgShSTgEm8XH0cjsCpJCz5zwpnkyuBnUt30UQKBgQD9ZFXJ2lI0G+GeU6il
+K3E5WuOry9bUeN8O22mcd6IThwXRr+E1xyVIYgrfFZ9v9LYPXH/ieNTsqQqgry9B
+77AkRmVIphCZZ+G1g/lWDqEOlMoXoswYbpupprEk3Lo5lRO2ZQesSlwdWgN1/pCF
+u9D195HxlfaPRYLAcA8gGDdY+wKBgQDMXApBW96l4QW4w9QyZ9V0/zivu8HEAC96
+TBFAqhIqzVdgRDQPC7z6rTEKqQsJnBt8tpW7XwBx+lpFshvjoYX0JvQ9fjTPXXoe
+WWUBClXObNiHAqenfrx1mJie9sUU6L8RRqdxcDaGxhN57SaVck/70G7VmLg0iv0g
+5lK2URPvSwKBgQD7eGfrO0/5hvISPtRPlx123ky0YkeB9bLo+7eEIPYoiwerYfEP
+fePyQdqoKr1gTmugMxx3lZM6i0iQz0sHFOiqF3LM9oHivMWzbpY0YbBU2DT34AjM
+9nhllZiYDLaEDv7RNNK4mdNxDbQBlfG3xv1KHbgpGbrn1QQ+Fvfr0hyboQKBgGlv
+Awt9bn1+fwk4X34x+/sEwiZIZEvPHK+oFy6ZkA3tKytLhOBOWg2q1SZ+2Gb412Wc
+fdvRw9UKKRDUN3dVmlrAzjn7pxtlSt/llyrWPjbmCUB+qijMRkcVl4hMIJoNCqbL
+IRBxqHAYOWwqYkGwXHu6qbQhusfA/Z+/tOTDJ9nJAoGBAI7Qn/ZUTen/YatuvbEV
+U3K7mHSYxsjxMpXLsHF/ANF3SXzKiF7R3cv1VKWiP9YNBDi3T0A5mQiFLE+FGcCA
+JvZILzepM6kin1E5Q2MnjEX79ptKglBS+WSw1Nk0aL427FI18M18lKIgUwWlw0at
+WvK09uqIjN7TinmdQVTELe6z
+-----END PRIVATE KEY-----`;
+
 const CERT_ORDERS = [
   { id: 1, aid: 1, type: 'letsencrypt', typename: "Let's Encrypt", keytype: 'RSA', keysize: '2048', domains: ['example.com', 'www.example.com'], status: 3, expiretime: '2027-01-12', end_day: 41, isauto: 1, issuer: "Let's Encrypt R3", issuetime: '2026-10-14', addtime: '2026-10-14 03:20:00', error: '' },
   { id: 2, aid: 1, type: 'letsencrypt', typename: "Let's Encrypt", keytype: 'ECDSA', keysize: '256', domains: ['api.example.com'], status: 3, expiretime: '2026-12-20', end_day: 18, isauto: 1, issuer: "Let's Encrypt E1", issuetime: '2026-09-21', addtime: '2026-09-21 11:02:00', error: '' },
@@ -7509,7 +7629,7 @@ export function installMock() {
         return json([{ zoneId: EO_SITE.zone_id, zoneName: EO_SITE.zone_name, status: EO_SITE.status, type: EO_SITE.type }]);
       }
       if (path === '/api/cdn/accounts/6/rule-schema') return json({ vendor: 'eo' });
-      if (path === '/api/cdn/accounts/6/rules') return json([]);
+      if (path === '/api/cdn/accounts/6/rules') return json({ total: EO_RULE_LIST.length, list: EO_RULE_LIST });
       if (path === '/api/cdn/accounts/6/origin-groups') return json(EO_ORIGIN_GROUPS);
       if (path === '/api/cdn/accounts/6/load-balancers') return json(EO_LOAD_BALANCERS);
       if (path === '/api/cdn/accounts/5/plan-instances') return json(ESA_PLAN_INSTANCES);
@@ -8236,19 +8356,8 @@ export function installMock() {
         if (certInfoMatch) {
           const oid = Number(certInfoMatch[1]);
           const order: any = CERT_ORDERS.find((o) => o.id === oid) || CERT_ORDERS[0];
-          const crt = [
-            '-----BEGIN CERTIFICATE-----',
-            'MIIBszCCAVmgAwIBAgIUDemoMockCertificateForAuroraPreview000000',
-            'uQ0wDQYJKoZIhvcNAQELBQAwFTETMBEGA1UEAwwKQXVyb3JhIERlbW8wHhcN',
-            'MjYxMjAxMDAwMDAwWhcNMjcwMzAxMDAwMDAwWjAVMRMwEQYDVQQDDApBdXJv',
-            'cmEgRGVtbzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABDemoKeyMaterialNotReal',
-            '-----END CERTIFICATE-----',
-          ].join('\n');
-          const key = [
-            '-----BEGIN PRIVATE KEY-----',
-            'MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgDemoPrivateKeyMaterial',
-            '-----END PRIVATE KEY-----',
-          ].join('\n');
+          const crt = CERT_DEMO_CRT;
+          const key = CERT_DEMO_KEY;
           return json({
             id: order.id,
             crt,

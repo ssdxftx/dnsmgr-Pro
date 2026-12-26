@@ -156,6 +156,8 @@ export interface CdnProvider {
   getCertDeployPlan?(domain: string, scope: CertScope): Promise<CertDeployPlan | false>;
   // 查询加速域名在云端的当前证书配置（用于证书管理弹窗展示云端真实状态）
   getDomainCertInfo?(domain: string): Promise<DomainCertInfo | false>;
+  // 批量查询站点内多个加速域名的云端证书状态（一次拉取，站点工作台用）
+  listDomainCertInfos?(domains: string[]): Promise<Record<string, DomainCertInfo> | false>;
 
   // ===== 站点生命周期（EO Zone / ESA Site）=====
   // 创建站点/区域；EO: {name,type,area,planId}，ESA: {name,area(coverage),accessType,instanceId}

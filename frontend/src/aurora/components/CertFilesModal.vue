@@ -3,11 +3,12 @@
     title="证书文件"
     :subtitle="order?.domains?.[0] ? `${order.domains[0]}${order.domains.length > 1 ? ` 等 ${order.domains.length} 个域名` : ''}` : `#${order?.id}`"
     :icon="KeyOutline"
+    size="lg"
     :busy="busy"
     @close="close"
   >
     <template v-if="!info">
-      <p class="cf-lead">证书链与私钥属于敏感凭据。验证当前账号的登录密码后，可在本次会话中下载。</p>
+      <p class="cf-lead">证书链与私钥属于敏感凭据。验证当前账号的登录密码后，可在本次会话中在线预览、复制或下载。</p>
       <div class="field">
         <label>登录密码</label>
         <div class="control" :class="{ focus: focused }">
@@ -49,21 +50,55 @@
             <b>{{ f.name }}</b>
             <span>{{ f.desc }}</span>
           </div>
-          <button class="btn btn-sm" :disabled="!f.ready" @click="f.download()">{{ f.ready ? '下载' : '不可用' }}</button>
+          <button class="btn btn-sm" :disabled="!f.ready || f.busy" @click="f.download()">
+            {{ f.busy ? '生成中…' : f.ready ? '下载' : '不可用' }}
+          </button>
         </div>
       </div>
 
-      <div v-if="info.pfx_pass" class="cf-pass">
+      <div v-if="pfxPassText" class="cf-pass">
         <span>PFX 口令</span>
-        <code>{{ info.pfx_pass }}</code>
+        <code>{{ pfxPassText }}</code>
         <button class="copy" style="margin-left: auto" title="复制口令" @click="copyPass"><CopyOutline /></button>
+      </div>
+      <p v-if="pfxError" class="cf-error">{{ pfxError }}</p>
+      <p v-else-if="!info.pfx && !localPfx" class="cf-hint">
+        服务端暂未返回 PFX，需要时会在浏览器本地生成（随机口令，仅用于本次下载）。证书链与私钥不受影响。
+      </p>
+
+      <div class="cf-view">
+        <div class="cf-view__bar">
+          <span class="cf-view__label">在线预览</span>
+          <div class="seg" role="tablist" aria-label="选择预览内容">
+            <button
+              type="button"
+              role="tab"
+              :class="{ on: previewTab === 'crt' }"
+              :aria-selected="previewTab === 'crt'"
+              @click="previewTab = 'crt'"
+            >
+              证书链
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :class="{ on: previewTab === 'key' }"
+              :aria-selected="previewTab === 'key'"
+              @click="previewTab = 'key'"
+            >
+              私钥
+            </button>
+          </div>
+          <span class="cf-view__name mono">{{ previewName }}</span>
+          <AButton size="sm" @click="copyPreview"><CopyOutline />{{ previewTab === 'crt' ? '复制证书' : '复制私钥' }}</AButton>
+        </div>
+        <pre class="cf-code" tabindex="0" :aria-label="previewName + ' 内容预览'">{{ previewText }}</pre>
       </div>
 
       <div style="margin-top: 12px">
         <div class="info-row"><span class="k">签发时间</span><span class="v mono">{{ info.issuetime || '—' }}</span></div>
         <div class="info-row"><span class="k">到期时间</span><span class="v mono">{{ info.expiretime || '—' }}</span></div>
       </div>
-      <p v-if="!info.pfx" class="cf-hint">PFX 未生成：容器缺少 openssl，或证书尚未签发。证书链与私钥不受影响。</p>
     </template>
 
     <template #foot>
@@ -89,6 +124,7 @@ import {
 import AppModal from './AppModal.vue';
 import AButton from './AButton.vue';
 import { api } from '../../api';
+import { buildClientPfx, randomPfxPass } from '../certificates';
 
 const props = defineProps<{ order: any }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -100,24 +136,90 @@ const busy = ref(false);
 const error = ref('');
 const info = ref<any>(null);
 const pwdInput = ref<HTMLInputElement | null>(null);
+const previewTab = ref<'crt' | 'key'>('crt');
+const localPfx = ref<string | null>(null);
+const localPfxPass = ref('');
+const pfxBusy = ref(false);
+const pfxError = ref('');
+let pfxPromise: Promise<string | null> | null = null;
+let pfxRun = 0;
 
-const files = computed(() => [
-  { name: 'fullchain.crt', desc: '证书链（PEM），Nginx / Apache 使用', ready: !!info.value?.crt, download: downloadCert },
-  { name: 'private.key', desc: '私钥（PEM），请与证书一并保管', ready: !!info.value?.key, download: downloadKey },
-  { name: 'cert.pfx', desc: 'PKCS#12 打包，适合 IIS / Windows', ready: !!info.value?.pfx, download: downloadPfx },
-]);
+const previewText = computed(() => (previewTab.value === 'crt' ? String(info.value?.crt || '') : String(info.value?.key || '')));
+const previewName = computed(() => (previewTab.value === 'crt' ? 'fullchain.crt' : 'private.key'));
+const pfxPassText = computed(() => String(info.value?.pfx_pass || localPfxPass.value || ''));
+
+const files = computed(() => {
+  const hasCert = !!info.value?.crt;
+  const hasKey = !!info.value?.key;
+  return [
+    { name: 'fullchain.crt', desc: '证书链（PEM），Nginx / Apache 使用', ready: hasCert, busy: false, download: downloadCert },
+    { name: 'private.key', desc: '私钥（PEM），请与证书一并保管', ready: hasKey, busy: false, download: downloadKey },
+    {
+      name: 'cert.pfx',
+      desc: 'PKCS#12 打包，适合 IIS / Windows',
+      ready: hasCert && hasKey && !pfxBusy.value,
+      busy: pfxBusy.value,
+      download: downloadPfx,
+    },
+  ];
+});
+
+function resetSecret() {
+  pfxRun += 1;
+  previewTab.value = 'crt';
+  localPfx.value = null;
+  localPfxPass.value = '';
+  pfxBusy.value = false;
+  pfxError.value = '';
+  pfxPromise = null;
+}
 
 function close() {
   info.value = null;
   pwd.value = '';
   error.value = '';
+  resetSecret();
   emit('close');
 }
 
 function lock() {
   info.value = null;
   pwd.value = '';
+  resetSecret();
   nextTick(() => pwdInput.value?.focus());
+}
+
+/** 服务端没有返回 PFX 时，在浏览器本地按需生成（随机口令），避免部分环境无法下载 PFX */
+function ensurePfx(): Promise<string | null> {
+  if (info.value?.pfx) return Promise.resolve(String(info.value.pfx));
+  if (localPfx.value) return Promise.resolve(localPfx.value);
+  if (!info.value?.crt || !info.value?.key) return Promise.resolve(null);
+  if (pfxPromise) return pfxPromise;
+  pfxBusy.value = true;
+  pfxError.value = '';
+  const crt = String(info.value.crt);
+  const key = String(info.value.key);
+  const pass = localPfxPass.value || randomPfxPass();
+  const run = ++pfxRun;
+  const job = (async () => {
+    const pfx = await buildClientPfx(crt, key, pass);
+    if (!pfx) throw new Error('证书链或私钥格式不支持导出 PFX');
+    if (run !== pfxRun) return null;
+    localPfxPass.value = pass;
+    localPfx.value = pfx;
+    return pfx;
+  })();
+  pfxPromise = job;
+  void job
+    .catch((e: any) => {
+      if (run === pfxRun) pfxError.value = `PFX 本地生成失败：${e?.message || '未知错误'}。证书链与私钥仍可正常下载。`;
+      return null;
+    })
+    .finally(() => {
+      if (pfxPromise === job) pfxPromise = null;
+      if (run === pfxRun) pfxBusy.value = false;
+    });
+  return job;
 }
 
 async function verify() {
@@ -133,8 +235,11 @@ async function verify() {
       cache: false,
     });
     if (res?.code !== 0) throw new Error(res?.msg || '密码校验失败');
+    resetSecret();
     info.value = res.data;
     pwd.value = '';
+    // 提前在后台生成 PFX，点击下载时直接触发保存，不因等待异步生成被浏览器拦截
+    if (info.value?.crt && info.value?.key && !info.value?.pfx) void ensurePfx();
   } catch (e: any) {
     error.value = e?.message || '密码校验失败，请重试';
   } finally {
@@ -147,7 +252,12 @@ function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
+  a.remove();
+  // 立即 revoke 会让部分浏览器（Safari / Firefox）中断下载，延迟释放
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
@@ -161,20 +271,132 @@ function downloadKey() {
   downloadBlob('private.key', new Blob([info.value.key], { type: 'application/x-pem-file' }));
 }
 
-function downloadPfx() {
-  if (!info.value?.pfx) return toast.warn('服务端未生成 PFX');
-  const bytes = Uint8Array.from(atob(info.value.pfx), (c) => c.charCodeAt(0));
-  downloadBlob('cert.pfx', new Blob([bytes], { type: 'application/x-pkcs12' }));
+async function downloadPfx() {
+  if (!info.value?.crt || !info.value?.key) return toast.warn('证书尚未签发，无法生成 PFX');
+  try {
+    const pfx = info.value.pfx ? String(info.value.pfx) : localPfx.value || (await ensurePfx());
+    if (!pfx) {
+      toast.warn(pfxError.value || 'PFX 生成失败，请稍后重试');
+      return;
+    }
+    const bytes = Uint8Array.from(atob(pfx), (c) => c.charCodeAt(0));
+    downloadBlob('cert.pfx', new Blob([bytes], { type: 'application/x-pkcs12' }));
+  } catch (e: any) {
+    toast.warn(e?.message || '下载 cert.pfx 失败，请重试');
+  }
 }
 
-async function copyPass() {
+async function copyText(text: string, okMessage: string, emptyMessage: string) {
+  if (!text) return toast.warn(emptyMessage);
   try {
-    await navigator.clipboard.writeText(String(info.value?.pfx_pass || ''));
-    toast.ok('口令已复制');
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+    await navigator.clipboard.writeText(text);
+    toast.ok(okMessage);
   } catch {
-    toast.warn('浏览器未授权剪贴板');
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) throw new Error('copy failed');
+      toast.ok(okMessage);
+    } catch {
+      toast.warn('浏览器未授权剪贴板，请在预览框中手动选中文本复制');
+    }
+  }
+}
+
+function copyPass() {
+  void copyText(pfxPassText.value, '口令已复制', 'PFX 口令尚未生成');
+}
+
+function copyPreview() {
+  if (previewTab.value === 'crt') {
+    void copyText(previewText.value, '证书链已复制', '证书链尚未就绪');
+  } else {
+    void copyText(previewText.value, '私钥已复制', '私钥尚未就绪');
   }
 }
 
 onMounted(() => nextTick(() => pwdInput.value?.focus()));
 </script>
+
+<style scoped>
+.cf-pass {
+  margin: 10px 0 0;
+}
+.cf-view {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.cf-view__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.cf-view__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.cf-view__bar .seg {
+  padding: 2px;
+  border-radius: 8px;
+}
+.cf-view__bar .seg button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+.cf-view__bar .btn {
+  margin-left: auto;
+}
+.cf-view__name {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.cf-code {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 190px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-2);
+  white-space: pre;
+  tab-size: 2;
+  overscroll-behavior: contain;
+}
+.cf-code:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+@media (max-width: 760px) {
+  .cf-view__name {
+    display: none;
+  }
+  .cf-view__bar .seg button {
+    height: 30px;
+  }
+  .cf-code {
+    max-height: 160px;
+    font-size: 10.5px;
+  }
+}
+</style>

@@ -211,6 +211,7 @@
         安全
         <span v-if="secAlert" class="tab-dot" :class="secAlert" />
       </button>
+      <button v-if="canRules" class="tab" :class="{ on: tab === 'rules' }" @click="tab = 'rules'">规则引擎</button>
       <button class="tab" :class="{ on: tab === 'settings' }" @click="tab = 'settings'">设置</button>
     </div>
 
@@ -246,8 +247,8 @@
             </template>
             <div v-else class="site-empty">
               <BarChartOutline />
-              <div>{{ site.status === 'pending' ? '站点尚未完成归属验证，暂时拿不到监控数据' : '流量按账户采集，还没有站点维度' }}</div>
-              <span>{{ site.status === 'pending' ? '完成 NS 或 CNAME 归属验证后开始统计' : '同步账户后，请求、流量与命中率会显示在这里' }}</span>
+              <div>{{ site.status === 'pending' ? '站点尚未完成归属验证，暂时拿不到监控数据' : (site.metrics ? '近 24 小时暂无访问流量' : '暂未获取到流量统计') }}</div>
+              <span>{{ site.status === 'pending' ? '完成 NS 或 CNAME 归属验证后开始统计' : '服务商暂未返回站点统计数据，或站点尚无访问流量' }}</span>
             </div>
           </div>
         </div>
@@ -265,13 +266,13 @@
           </div>
           <div class="site-metric">
             <span class="l"><FlashOutline />缓存命中</span>
-            <b>{{ site.metrics ? `${site.metrics.hitRate}%` : '—' }}</b>
+            <b>{{ site.metrics && site.metrics.hitRate != null ? `${site.metrics.hitRate}%` : '—' }}</b>
             <div class="meter"><i :style="{ width: `${site.metrics?.hitRate || 0}%`, background: 'var(--accent)' }" /></div>
           </div>
           <div class="site-metric">
             <span class="l"><ServerOutline />回源带宽</span>
-            <b>{{ site.metrics ? fmtBw(site.metrics.originMbps) : '—' }}</b>
-            <span class="s">错误率 {{ site.metrics ? `${site.metrics.errorRate}%` : '—' }}</span>
+            <b>{{ site.metrics && site.metrics.originMbps != null ? fmtBw(site.metrics.originMbps) : '—' }}</b>
+            <span class="s">错误率 {{ site.metrics && site.metrics.errorRate != null ? `${site.metrics.errorRate}%` : '—' }}</span>
           </div>
         </div>
 
@@ -637,7 +638,7 @@
           <h4><FlashOutline />回源压力</h4>
           <div class="og-gauge">
             <div class="og-gauge-v">
-              <b class="tnum">{{ site.metrics ? site.metrics.hitRate : '—' }}<small>%</small></b>
+              <b class="tnum"><template v-if="site.metrics && site.metrics.hitRate != null">{{ site.metrics.hitRate }}<small>%</small></template><template v-else>—</template></b>
               <span>缓存命中率</span>
             </div>
             <div class="meter"><i :style="{ width: `${site.metrics?.hitRate || 0}%`, background: 'var(--accent)' }" /></div>
@@ -811,6 +812,11 @@
           <div class="info-row"><span class="k">规则来源</span><span class="v">{{ canProtect ? '站点策略下发' : '—' }}</span></div>
         </div>
       </aside>
+    </div>
+
+    <!-- ================= 规则引擎 ================= -->
+    <div v-else-if="tab === 'rules' && canRules" class="rp-embed">
+      <RulesPanel :aid="site.accountId ?? 0" :zone-id="siteZoneId" :route="site.route" :domains="site.domains.map((d) => d.name)" />
     </div>
 
     <!-- ================= 设置 ================= -->
@@ -1004,6 +1010,7 @@ import AppModal from '../components/AppModal.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
 import AButton from '../components/AButton.vue';
 import TopProgress from '../components/TopProgress.vue';
+import RulesPanel from '../rules/RulesPanel.vue';
 import { api } from '../../api';
 import { providerMeta } from '../lib';
 import {
@@ -1029,7 +1036,7 @@ const loadError = ref(false);
 const inflight = ref(false);
 const site = ref<SiteDetail | null>(null);
 const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
-const tab = ref<'overview' | 'domains' | 'cache' | 'origin' | 'security' | 'settings'>('overview');
+const tab = ref<'overview' | 'domains' | 'cache' | 'origin' | 'security' | 'rules' | 'settings'>('overview');
 const metric = ref<'req' | 'flux' | 'bw'>('req');
 const domainKw = ref('');
 
@@ -1052,12 +1059,25 @@ const removing = ref(false);
 
 const siteId = computed(() => String(route.params.id || ''));
 
+/** 站点 id 形如「账户号:zoneId」，规则引擎接口需要拆开后的 zoneId */
+const siteZoneId = computed(() => {
+  const s = site.value;
+  if (!s) return '';
+  const prefix = `${s.accountId}:`;
+  return s.id.startsWith(prefix) ? s.id.slice(prefix.length) : s.id.split(':').slice(1).join(':');
+});
+
+/** 规则引擎仅腾讯云 EdgeOne 与阿里云 ESA 支持（后端 provider 能力） */
+const canRules = computed(() => ['tencent_edgeone', 'aliyun_esa'].includes(String(site.value?.route || '')));
+
 const cert = computed(() => {
   const c = site.value?.cert;
   const days = c?.days ?? null;
   const width = days === null ? '0%' : `${Math.max(3, Math.min(100, Math.round((days / 90) * 100)))}%`;
   if (!c || c.status === 'none') return { days: '—', caption: '未启用 HTTPS', text: '未启用 HTTPS', color: 'var(--text-3)', width: '0%', bar: 'var(--text-4)', tone: 'muted' };
   if (c.status === 'pending') return { days: '—', caption: '证书签发中', text: '证书签发中', color: 'var(--warn)', width: '18%', bar: 'var(--warn)', tone: 'warn' };
+  // 云端已配置但拿不到有效期（如 EdgeOne 平台免费证书）：不能显示成「— 天后到期」
+  if (days === null) return { days: '—', caption: '有效期未知', text: c.label, color: 'var(--ok)', width: '0%', bar: 'var(--accent)', tone: 'ok' };
   if (days !== null && days <= 7) return { days, caption: '天后到期', text: `${days} 天后到期`, color: 'var(--danger)', width, bar: 'var(--danger)', tone: 'danger' };
   if (days !== null && days <= 30) return { days, caption: '天后到期', text: `${days} 天后到期`, color: 'var(--warn)', width, bar: 'var(--warn)', tone: 'warn' };
   return { days: days ?? '—', caption: '天后到期', text: c.label, color: 'var(--ok)', width, bar: 'var(--accent)', tone: 'ok' };
@@ -1272,7 +1292,7 @@ function errShare(c: number): number {
 const missCost = computed(() => {
   const m = site.value?.metrics;
   const o = originInfo.value;
-  if (!m || !o || !o.originMbps) return '—';
+  if (!m || m.hitRate == null || !o || !o.originMbps) return '—';
   const gap = Math.max(1, 100 - m.hitRate);
   return Math.round((o.originMbps / gap) * 10) / 10;
 });
@@ -1616,7 +1636,7 @@ async function load(force = false) {
         .filter((e) => e.type === 'purge')
         .map((e) => ({ text: e.text, time: e.time, status: '已完成' }));
       const q = String(route.query.tab || '');
-      if (q === 'domains' || q === 'cache' || q === 'origin' || q === 'security' || q === 'settings') tab.value = q;
+      if (q === 'domains' || q === 'cache' || q === 'origin' || q === 'security' || q === 'settings' || (q === 'rules' && canRules.value)) tab.value = q;
     } else if (loadedOnce.value) {
       site.value = null;
       toast.error('站点已不存在或已从服务商侧移除');

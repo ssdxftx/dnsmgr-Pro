@@ -303,7 +303,7 @@
               <b>证书链 / 私钥 / PFX</b>
               <span>fullchain.crt · private.key · cert.pfx</span>
             </div>
-            <AButton size="sm" @click="filesTarget = selected"><KeyOutline />验证并下载</AButton>
+            <AButton size="sm" @click="filesTarget = selected"><KeyOutline />查看与下载</AButton>
           </div>
           <p v-else class="hint" style="margin: 0">证书签发完成后即可下载证书链、私钥与 PFX。</p>
 
@@ -633,7 +633,7 @@ import {
   dnsStateMeta,
   downloadText,
   normalizeDnsCheck,
-  parseCertLog,
+  parseCertLogResponse,
   renewPlan,
   statusMeta,
   statusTextOf,
@@ -1222,11 +1222,11 @@ async function loadLogs(id: number) {
   try {
     const res = await api<any>('GET', `/cert/orders/${id}/log`, undefined, { cache: false });
     if (seq !== logReqSeq) return;
-    if (res?.code !== undefined && res.code !== 0) throw new Error(res.msg || '操作记录读取失败');
-    // 后端 /log 返回一段文本；兼容 mock 与旧接口的 { list: [...] } 形态
-    const data = res?.data !== undefined ? res.data : res;
-    const raw = data && !Array.isArray(data) && typeof data === 'object' && Array.isArray(data.list) ? data.list : data;
-    logs.value = parseCertLog(raw);
+    // 后端 /log 返回文本；mock 返回 { list }；订单没有处理日志时 code=-1/msg=无日志，
+    // 由 parseCertLogResponse 归一为「空记录」而不是读取失败。
+    const result = parseCertLogResponse(res);
+    if (result.error) throw new Error(result.error || '操作记录读取失败');
+    logs.value = result.rows;
   } catch {
     if (seq !== logReqSeq) return;
     logs.value = [];

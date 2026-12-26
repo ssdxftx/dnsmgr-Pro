@@ -719,15 +719,26 @@ export class TencentEdgeOne implements CdnProvider {
     };
   }
 
-  // 查询加速域名在 EdgeOne 云端的当前证书配置
-  async getDomainCertInfo(domain: string): Promise<DomainCertInfo | false> {
-    const zoneId = await this.findZone(domain);
-    if (!zoneId) return false;
-    const list = await this.listAllAccelerationDomains(zoneId);
-    if (list === false) return false;
-    const item = list.find((d: any) => String(d.DomainName || '').toLowerCase() === String(domain || '').toLowerCase());
-    if (!item) return false;
-    const cert = item.Certificate || {};
+  /** 用腾讯云 SSL 接口批量补全自定义证书的名称 / 覆盖域名 / 有效期（每次最多 100 个 ID） */
+  private async loadSslCertDetails(ids: string[]): Promise<Map<string, any>> {
+    const map = new Map<string, any>();
+    const uniq = [...new Set(ids.map((x) => String(x || '')).filter(Boolean))];
+    if (!uniq.length) return map;
+    const ssl = new TencentCloud(this.secretId, this.secretKey, 'ssl.tencentcloudapi.com', 'ssl', '2019-12-05');
+    for (let i = 0; i < uniq.length; i += 100) {
+      try {
+        const res: any = await ssl.request('DescribeCertificates', { CertificateIds: uniq.slice(i, i + 100) });
+        for (const c of res?.Certificates || []) map.set(String(c.CertificateId || ''), c);
+      } catch {
+        // 补全失败时仅展示证书 ID，不影响「已配置」判断
+      }
+    }
+    return map;
+  }
+
+  /** 把加速域名的 Certificate 配置整理成统一结构（单域名 / 批量查询共用） */
+  private certInfoOf(item: any, sslMap: Map<string, any>): DomainCertInfo {
+    const cert = item?.Certificate || {};
     const mode = String(cert.Mode || 'disable');
     const ids: string[] = (cert.List || []).map((c: any) => String(c?.CertId || '')).filter(Boolean);
     const mutual = cert.ClientCertInfo?.Switch === 'on';
@@ -745,31 +756,64 @@ export class TencentEdgeOne implements CdnProvider {
             ? '未配置证书'
             : `未知（${mode}）`;
     const certs: any[] = ids.map((id) => ({ id, source: source === 'platform' ? 'platform' : 'custom' }));
-    // sslcert：用腾讯云 SSL 接口补全证书名称 / 覆盖域名 / 有效期
     if (mode === 'sslcert' && ids.length) {
-      const ssl = new TencentCloud(this.secretId, this.secretKey, 'ssl.tencentcloudapi.com', 'ssl', '2019-12-05');
-      try {
-        const res: any = await ssl.request('DescribeCertificates', { CertificateIds: ids });
-        const map = new Map<string, any>();
-        for (const c of res?.Certificates || []) map.set(String(c.CertificateId || ''), c);
-        for (const it of certs) {
-          const c = map.get(it.id);
-          if (!c) continue;
-          it.name = c.Alias || c.Domain || undefined;
-          it.commonName = c.Domain || c.CommonName || undefined;
-          it.san = String(c.SubjectAltName || c.Domain || '')
-            .split(',')
-            .map((s: string) => s.trim())
-            .filter(Boolean);
-          it.issuer = c.Issuer || undefined;
-          it.notBefore = c.CertBeginTime || c.NotBefore || undefined;
-          it.notAfter = c.CertEndTime || c.NotAfter || undefined;
-        }
-      } catch {
-        // 补全失败时仅展示证书 ID
+      for (const it of certs) {
+        const c = sslMap.get(it.id);
+        if (!c) continue;
+        it.name = c.Alias || c.Domain || undefined;
+        it.commonName = c.Domain || c.CommonName || undefined;
+        it.san = String(c.SubjectAltName || c.Domain || '')
+          .split(',')
+          .map((s: string) => s.trim())
+          .filter(Boolean);
+        it.issuer = c.Issuer || undefined;
+        it.notBefore = c.CertBeginTime || c.NotBefore || undefined;
+        it.notAfter = c.CertEndTime || c.NotAfter || undefined;
       }
     }
     return { httpsEnabled, mode, source, sourceLabel, certs };
+  }
+
+  // 查询加速域名在 EdgeOne 云端的当前证书配置
+  async getDomainCertInfo(domain: string): Promise<DomainCertInfo | false> {
+    const zoneId = await this.findZone(domain);
+    if (!zoneId) return false;
+    const list = await this.listAllAccelerationDomains(zoneId);
+    if (list === false) return false;
+    const item = list.find((d: any) => String(d.DomainName || '').toLowerCase() === String(domain || '').toLowerCase());
+    if (!item) return false;
+    const cert = item.Certificate || {};
+    const ids = String(cert.Mode || '') === 'sslcert' ? (cert.List || []).map((c: any) => String(c?.CertId || '')) : [];
+    return this.certInfoOf(item, await this.loadSslCertDetails(ids));
+  }
+
+  // 批量查询站点内加速域名的证书状态：zone 域名列表只拉一次，SSL 证书详情合并成一次请求
+  async listDomainCertInfos(domains: string[]): Promise<Record<string, DomainCertInfo> | false> {
+    const want = [...new Set((domains || []).map((d) => String(d || '').trim().toLowerCase()).filter(Boolean))];
+    if (!want.length) return {};
+    const zoneId = await this.findZone(want[0]);
+    if (!zoneId) return false;
+    const list = await this.listAllAccelerationDomains(zoneId);
+    if (list === false) return false;
+    const wanted = new Set(want);
+    const items = list.filter((d: any) => wanted.has(String(d.DomainName || '').toLowerCase()));
+    if (!items.length) return {};
+    const sslIds: string[] = [];
+    for (const item of items) {
+      const cert = item.Certificate || {};
+      if (String(cert.Mode || '') === 'sslcert') {
+        for (const c of cert.List || []) {
+          const id = String(c?.CertId || '');
+          if (id) sslIds.push(id);
+        }
+      }
+    }
+    const sslMap = await this.loadSslCertDetails(sslIds);
+    const out: Record<string, DomainCertInfo> = {};
+    for (const item of items) {
+      out[String(item.DomainName || '').toLowerCase()] = this.certInfoOf(item, sslMap);
+    }
+    return out;
   }
 
   async getZoneSetting(zoneId: string) {

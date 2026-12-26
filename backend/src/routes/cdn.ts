@@ -9,7 +9,7 @@ import { cnameEquals, normalizeHost, shortRecordName, siteCoversDomain } from '.
 import { getDnsProvider } from '../lib/dns/factory.js';
 import { certConfig } from '../lib/cert/factory.js';
 import { getCdnAccountEpoch } from '../lib/cdn/cacheEpoch.js';
-import { buildSites, buildSiteDetail } from '../lib/cdn/sites.js';
+import { buildSites, buildSiteDetail, parseSiteKey } from '../lib/cdn/sites.js';
 import { clearZonesCache, getCachedZones, setCachedZones } from '../lib/cdn/zonesCache.js';
 import {
   ensureWildcardOrder,
@@ -1105,10 +1105,11 @@ export default async function cdnRoutes(app: FastifyInstance) {
    *
    * 和 /cdn/zones 的区别：zones 回答「有哪些站点」（含云端尚未接入域名的），
    * 这个接口回答「我手上的站点现在什么状态」——所以要带上证书、域名数、状态。
-   * 流量指标一律 null：统计是按账户采集的，没有 zone 维度，摊到站点上就是编数据。
+   * 流量指标由 buildSites 的 metrics 选项按站点实时汇总（近 24 小时）；
+   * 服务商不支持或查询失败时保持 null，不把账户总量摊到站点上。
    */
   app.get('/api/cdn/sites', auth, async (req: any) => {
-    const { sites, stats } = await buildSites(req.user);
+    const { sites, stats } = await buildSites(req.user, { metrics: true });
     return { code: 0, data: sites, stats };
   });
 
@@ -1120,7 +1121,34 @@ export default async function cdnRoutes(app: FastifyInstance) {
     } catch {
       /* 非法百分号编码：原样传下去，parseSiteKey 会判掉 */
     }
-    const detail = await buildSiteDetail(req.user, key);
+    const parsed = parseSiteKey(key);
+    const detail = await buildSiteDetail(req.user, key, {
+      metrics: true,
+      // 站点里的证书以云端真实配置为准：本地 cert_order 只有本系统签发/部署的证书，
+      // 用户在服务商控制台直接绑定的证书不在其中（此前会一律显示「未配置」）
+      cloudCertLoader: async (names: string[]) => {
+        if (!parsed) return null;
+        const provider: any = await cdnForZone(parsed.aid, parsed.zoneId);
+        if (!provider) return null;
+        if (typeof provider.listDomainCertInfos === 'function') {
+          const res = await provider.listDomainCertInfos(names);
+          return res || null;
+        }
+        if (typeof provider.getDomainCertInfo === 'function') {
+          const out: Record<string, any> = {};
+          for (const name of names) {
+            try {
+              const info = await provider.getDomainCertInfo(name);
+              if (info) out[String(name).toLowerCase()] = info;
+            } catch {
+              /* 单个域名查询失败不影响其他域名 */
+            }
+          }
+          return out;
+        }
+        return null;
+      },
+    });
     if (!detail) return reply.code(404).send({ code: -1, msg: '站点不存在或无权访问' });
     return { code: 0, data: detail };
   });

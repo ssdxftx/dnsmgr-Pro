@@ -31,9 +31,10 @@ export interface SiteMetrics {
   requests: number;
   fluxGB: number;
   bandwidthMbps: number;
-  originMbps: number;
-  hitRate: number;
-  errorRate: number;
+  /** 部分服务商（如 ESA）不提供回源流量/命中率，此时为 null，界面显示「—」 */
+  originMbps: number | null;
+  hitRate: number | null;
+  errorRate: number | null;
   trend: number;
   spark: number[];
   series: SitePoint[];

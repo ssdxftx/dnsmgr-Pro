@@ -27,7 +27,8 @@ process.env.DB_TYPE = 'sqlite';
 const installer = await import('../src/installer.js');
 const db = await import('../src/db.js');
 const { migrate } = await import('../src/migrate.js');
-const { buildSites, buildSiteDetail, parseSiteKey, siteKeyOf } = await import('../src/lib/cdn/sites.js');
+const { buildSites, buildSiteDetail, parseSiteKey, siteKeyOf, siteDisplayName, domainCertFromCloud, siteCertFromCloud } = await import('../src/lib/cdn/sites.js');
+const { buildSiteMetrics } = await import('../src/lib/cdn/siteMetrics.js');
 // 权限有 5 秒内存缓存：脚本里刚插完授权就查，不清缓存会读到空结果
 const { invalidateCdnPermissions } = await import('../src/lib/cdn/access.js');
 
@@ -94,7 +95,7 @@ const addDomain = (id: number, aid: number, zone: string, name: string, status: 
      VALUES (?, ?, ?, ?, ?, ?, ?, 'ipaddr', 'follow', 80, 443, ?, ?, ?, ?, ?, ?)`,
     [
       id, aid, extra.did || 0, name, extra.route || 'cloudflare', zone, extra.origin || '1.2.3.4',
-      extra.area || 'mainland_china', extra.cname || `lb.${name}`, extra.dns || name, status,
+      extra.area || 'mainland_china', extra.cname || `lb.${name}`, extra.dns || `3ebc20efb4044d31e3000648${String(id).padStart(4, '0')}`, status,
       extra.https ?? 1, dt(extra.addtime ?? -100),
     ],
   );
@@ -157,6 +158,18 @@ const r = await buildSites(admin);
 assert(r.sites.length === 4, `管理员看到 4 个站点：共享 A/B/C + 自己的私有 D（实际 ${r.sites.length}）`);
 // 7 = A2 + B2 + C1 + D1 + 散域名 1。散域名算进 domains 却不算站点，两者要能对上
 assert(r.stats.domains === 7, `可见域名 7 个：A2+B2+C1+D1+散域名（实际 ${r.stats.domains}）`);
+// 站点名必须是主域名：不能拿 dns_record（DNS 记录 ID）当站点名，也不能拿第一个子域名顶替主域名
+{
+  const a = r.sites.find((s: any) => s.id === siteKeyOf(1, 'zA'));
+  const b = r.sites.find((s: any) => s.id === siteKeyOf(1, 'zB'));
+  assert(a.name === 'a.com', `多域名站点名取公共主域名 a.com，不是记录 ID / 子域名（实际 ${a.name}）`);
+  assert(!/^[0-9a-f]{16,}$/i.test(a.name), '站点名不是十六进制 DNS 记录 ID');
+  assert(b.name === 'b.com', `b.com + api.b.com 的站点名是 b.com（实际 ${b.name}）`);
+  assert(siteDisplayName(['www.example.com.cn', 'api.example.com.cn']) === 'example.com.cn', '多级公共后缀：example.com.cn 不被截成 com.cn');
+  assert(siteDisplayName(['1panel.0612636.xyz', 'www.0612636.xyz']) === '0612636.xyz', '子域名站点名收敛到 0612636.xyz');
+  assert(siteDisplayName(['www.shop.example.com'], 'example.com') === 'example.com', '单域名站点优先使用已关联 DNS 主域名');
+  assert(siteDisplayName(['sub.only.com']) === 'sub.only.com', '无关联 DNS 域名时单域名站点保留自身');
+}
 assert(!r.sites.some((s: any) => s.name === 'secret.com'), '别人私有账户的站点对管理员也不可见');
 assert(r.stats.unanchored === 1, `没有 zone 的加速域名单独计数 = 1，不混进站点（实际 ${r.stats.unanchored}）`);
 
@@ -231,6 +244,7 @@ assert(!r.sites.some((s: any) => s.name === 'loose.com'), '没有 zone 的域名
 {
   const d = await buildSiteDetail(admin, siteKeyOf(1, 'zA'));
   assert(!!d, '详情能取到');
+  assert(d.name === 'a.com', `站点详情名与列表一致，为主域名（实际 ${d.name}）`);
   assert(d.domains.length === 2, '详情带 2 个域名');
   /* 域名级的 cert 给的是枚举（valid / expiring / none），不是中文描述：
      前端要按状态上色，给中文它只能全部落到「未配置」。
@@ -285,6 +299,137 @@ assert(!r.sites.some((s: any) => s.name === 'loose.com'), '没有 zone 的域名
   const a = r2.sites.find((s: any) => s.id === siteKeyOf(1, 'zA'));
   assert(a.status === 'error', '新增一个 failed 域名后站点立刻变 error，不用等缓存');
   assert(a.domainCount === 3, '域名数同步为 3');
+}
+
+// ---------------- 10. 云端证书识别（控制台已配置但本地无 cert_order） ----------------
+{
+  const now = Date.now();
+  const iso = (d: number) => new Date(now + d * 86400_000).toISOString();
+  const cloudItem = (over: any = {}) => ({
+    id: 'c1', san: ['b.com'], notBefore: iso(-10), notAfter: iso(60), issuer: 'TrustAsia', ...over,
+  });
+  const info = (certs: any[], over: any = {}) => ({
+    httpsEnabled: true, mode: 'sslcert', source: 'custom', sourceLabel: 'x', certs, ...over,
+  });
+
+  assert(
+    domainCertFromCloud(info([cloudItem()]), 'b.com', now).cert === 'valid',
+    '云端证书覆盖该域名且在有效期内 → valid（不再因为本地没有 cert_order 显示未配置）',
+  );
+  assert(
+    domainCertFromCloud(info([cloudItem({ notAfter: iso(10) })]), 'b.com', now).cert === 'expiring',
+    '云端证书 10 天后到期 → expiring',
+  );
+  assert(
+    domainCertFromCloud(info([cloudItem()]), 'other.com', now).cert === 'none',
+    '云端证书 SAN 不覆盖该域名 → 不冒充已配置',
+  );
+  assert(
+    domainCertFromCloud(info([cloudItem({ san: ['*.b.com'] })]), 'www.b.com', now).cert === 'valid',
+    '通配符证书覆盖同一级子域名',
+  );
+  assert(
+    domainCertFromCloud(info([cloudItem({ san: ['*.b.com'] })]), 'a.www.b.com', now).cert === 'none',
+    '通配符不覆盖多级子域名',
+  );
+  assert(
+    domainCertFromCloud(info([], { mode: 'eofreecert', source: 'platform' }), 'b.com', now).cert === 'valid',
+    '平台免费证书只返回 httpsEnabled、无证书明细 → 仍识别为已配置（days 为 null）',
+  );
+  assert(
+    domainCertFromCloud({ httpsEnabled: false, mode: 'disable', source: 'none', sourceLabel: '', certs: [] }, 'b.com', now).cert === 'none',
+    '云端明确未启用 HTTPS → none',
+  );
+  const siteCert = siteCertFromCloud([info([cloudItem({ notAfter: iso(8), issuer: 'CloudCA' })])], now);
+  assert(!!siteCert && siteCert.status === 'expiring' && siteCert.days !== null && siteCert.days <= 9, '站点级云端证书取最快到期那张');
+  assert(siteCert!.issuer === 'CloudCA', '站点级云端证书带颁发机构');
+  const unknownSite = siteCertFromCloud([info([], { mode: 'eofreecert', source: 'platform' })], now);
+  assert(!!unknownSite && unknownSite.status === 'valid' && unknownSite.days === null, '云端已配置但无有效期时站点级返回 valid + days null');
+  assert(siteCertFromCloud([], now) === null, '拿不到云端证书时返回 null，回退本地 cert_order');
+
+  const loader = async (names: string[]) => {
+    const out: Record<string, any> = {};
+    if (names.includes('b.com')) out['b.com'] = info([cloudItem({ san: ['b.com'], notAfter: iso(60) })]);
+    if (names.includes('api.b.com')) out['api.b.com'] = info([], { mode: 'eofreecert', source: 'platform' });
+    return out;
+  };
+  const d = await buildSiteDetail(admin, siteKeyOf(1, 'zB'), { cloudCertLoader: loader });
+  assert(d.domains.find((x: any) => x.name === 'b.com').cert === 'valid', '详情：本地订单未签发（b.com）但云端已配置 → valid');
+  assert(d.domains.find((x: any) => x.name === 'api.b.com').cert === 'valid', '详情：云端平台免费证书 → valid');
+  assert(d.cert.status === 'valid', '详情：站点级证书同步采用云端配置');
+
+  // 云端状态优先于本地旧记录：本地 zA 是 5/20 天后到期，云端给出 10 天与平台证书
+  const loaderA = async () => ({
+    'a.com': info([cloudItem({ san: ['a.com'], notAfter: iso(10), issuer: 'CloudCA' })]),
+    'www.a.com': info([], { mode: 'eofreecert', source: 'platform' }),
+  });
+  const da = await buildSiteDetail(admin, siteKeyOf(1, 'zA'), { cloudCertLoader: loaderA });
+  assert(da.domains.find((x: any) => x.name === 'a.com').cert === 'expiring', '详情：云端证书覆盖本地记录，10 天后到期 → expiring');
+  assert(da.cert.days !== null && da.cert.days <= 11, `详情：站点级证书取云端最快到期的（约 10 天，实际 ${da.cert.days ?? 'null'}）`);
+}
+
+// ---------------- 10. 站点级流量指标 ----------------
+{
+  const arr24 = (v: number | ((i: number) => number)) =>
+    Array.from({ length: 24 }, (_, i) => (typeof v === 'function' ? v(i) : v));
+  const t0 = Date.UTC(2026, 11, 20, 0, 0, 0);
+  const t1 = t0 + 24 * 3600_000;
+
+  // EdgeOne：有请求、流量、命中流量与回源流量 → 命中率与回源带宽按真实数据算
+  const edge = buildSiteMetrics(
+    'tencent_edgeone',
+    {
+      labels: [],
+      resource: {
+        resource_detail: {
+          bw: arr24(0), bs_bw: arr24(0), flux: arr24(1024 ** 3), bs_flux: arr24(100 * 1024 ** 2),
+          out_flux: arr24(1024 ** 3),
+        },
+        resource_summary: {
+          bw: 0, bs_bw: 0, flux: 24 * 1024 ** 3, bs_flux: 24 * 100 * 1024 ** 2, out_flux: 24 * 1024 ** 3,
+        },
+      },
+      visits: {
+        visits_detail: {
+          req_num: arr24((i) => (i < 18 ? 100 : 200)),
+          hit_flux: arr24(0.8 * 1024 ** 3), hit_num: arr24(0), bs_num: arr24(0),
+        },
+        visits_summary: { req_num: 3000, hit_flux: 24 * 0.8 * 1024 ** 3, hit_num: 0, bs_num: 0 },
+      },
+    },
+    t0,
+    t1,
+  );
+  assert(!!edge, 'EdgeOne 站点有统计数据时返回指标对象');
+  assert(edge!.requests === 3000, `站点请求数取汇总值（实际 ${edge!.requests}）`);
+  assert(edge!.series.length === 24, '站点趋势按 24 个小时点展开');
+  assert(edge!.spark.length === 24 && edge!.series[0].t === '08:00', '趋势点带小时标签（本地时区）');
+  assert(edge!.hitRate === 80, `命中率按命中流量 / 响应流量计算（实际 ${edge!.hitRate}）`);
+  assert(edge!.originMbps !== null && edge!.originMbps > 0, '有回源流量时回源带宽按回源流量折算');
+  assert(edge!.trend === 100, `近 6 小时请求较前 6 小时翻倍 → 趋势 +100%（实际 ${edge!.trend}）`);
+
+  // ESA：不提供命中数据 → hitRate 为 null，不编成 0%
+  const esa = buildSiteMetrics(
+    'aliyun_esa',
+    {
+      labels: [],
+      resource: {
+        resource_detail: { bw: arr24(0), bs_bw: arr24(0), flux: arr24(1024 ** 3), bs_flux: arr24(0) },
+        resource_summary: { bw: 0, bs_bw: 0, flux: 24 * 1024 ** 3, bs_flux: 0 },
+      },
+      visits: {
+        visits_detail: { req_num: arr24(10), hit_flux: arr24(0), hit_num: arr24(0), bs_num: arr24(0) },
+        visits_summary: { req_num: 240, hit_flux: 0, hit_num: 0, bs_num: 0 },
+      },
+    },
+    t0,
+    t1,
+  );
+  assert(!!esa && esa.requests === 240, 'ESA 站点请求数正常返回');
+  assert(esa!.hitRate === null, 'ESA 无命中数据时 hitRate 为 null，不显示 0%');
+  assert(esa!.originMbps === null, 'ESA 无回源数据且无命中率时回源带宽为 null');
+
+  assert(buildSiteMetrics('aliyun_esa', null, t0, t1) === null, '上游无数据时返回 null，页面显示暂无统计');
 }
 
 console.log('\n站点聚合自检全部通过。');

@@ -247,6 +247,54 @@ function parseLine(line: string): CertLogRow {
   return { time: '', message: s };
 }
 
+/**
+ * 解析 /api/cert/orders/:id/log 的完整响应。
+ * 后端在订单从未处理或历史日志已清理时会返回 code=-1、msg=「无日志」，
+ * 这是正常的空记录而不是读取失败，不能把详情页打成错误态。
+ */
+export function parseCertLogResponse(res: any): { empty: boolean; error: string | null; rows: CertLogRow[] } {
+  if (res && typeof res === 'object' && !Array.isArray(res) && res.code !== undefined && Number(res.code) !== 0) {
+    const msg = String(res.msg || '').trim();
+    if (msg === '无日志') return { empty: true, error: null, rows: [] };
+    return { empty: false, error: msg || '操作记录读取失败', rows: [] };
+  }
+  const data = res && typeof res === 'object' && !Array.isArray(res) && 'data' in res ? res.data : res;
+  const raw =
+    data && !Array.isArray(data) && typeof data === 'object' && Array.isArray((data as any).list)
+      ? (data as any).list
+      : data;
+  const rows = parseCertLog(raw);
+  return { empty: false, error: null, rows };
+}
+
+/* ---------------- 证书文件与 PFX ---------------- */
+
+/** 生成浏览器本地 PFX 口令（24 位十六进制，等价 96 bit 随机） */
+export function randomPfxPass(): string {
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * 浏览器本地生成 PKCS#12：服务端缺少 openssl 或生成失败时的兜底，
+ * 保证 cert.pfx 在任何环境都能下载。node-forge 按需加载，不进入首屏包。
+ */
+export async function buildClientPfx(crt: string, key: string, password: string): Promise<string | null> {
+  const certPems = String(crt || '').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+  if (!certPems.length || !key) return null;
+  const mod: any = await import('node-forge');
+  const forge = mod.default || mod;
+  const certs = certPems.map((pem) => forge.pki.certificateFromPem(pem));
+  const privateKey = forge.pki.privateKeyFromPem(key);
+  const asn1 = forge.pkcs12.toPkcs12Asn1(privateKey, certs, password, { algorithm: '3des' });
+  return forge.util.encode64(forge.asn1.toDer(asn1).getBytes());
+}
+
 /* ---------------- 导出 ---------------- */
 
 export function toCsv(rows: any[]): string {

@@ -724,7 +724,9 @@ check('单张续签对已签发订单传 reset=1，失败订单保留现场重�
 check('吊销后按真实状态刷新，不再本地写成 -1', !/target\.status = -1/.test(ctView) && /res\?\.msg \|\| '吊销失败'/.test(ctView) && /await load\(true\)/.test(ctView));
 check('批量结果展示真实 applied / skipped 原因 / job_id，不再编 auditId', !/auditId/.test(ctView) && /d\?\.skipped/.test(ctView) && /Number\(d\?\.job_id \|\| 0\)/.test(ctView) && /skippedMap/.test(ctView));
 check('DNS 抽屉逐条展示期望值与当前解析，不再编查询解析器单值', /期望值/.test(ctView) && /当前解析/.test(ctView) && /detectedText\(r\)/.test(ctView) && /后台已重试/.test(ctView));
-check('操作日志按后端文本日志逐行解析', /parseCertLog\(raw\)/.test(ctView) && /function parseCertLog/.test(ctModel) && /function parseLine/.test(ctModel));
+check('操作日志按后端文本日志逐行解析，「无日志」归一为空记录而不落到读取失败', /parseCertLogResponse\(res\)/.test(ctView) && /function parseCertLog/.test(ctModel) && /function parseLine/.test(ctModel) && /function parseCertLogResponse/.test(ctModel) && /msg === '无日志'/.test(ctModel) && /操作记录读取失败/.test(ctView));
+const ctFilesModal = read(join(SRC, 'aurora/components/CertFilesModal.vue'));
+check('证书文件弹窗：验证密码后可在线预览证书链/私钥并复制，服务端无 PFX 时浏览器本地生成兜底，下载链接挂载后延迟释放', ctFilesModal.includes('size="lg"') && ctFilesModal.includes('在线预览') && ctFilesModal.includes('复制证书') && ctFilesModal.includes('复制私钥') && ctFilesModal.includes('copyPreview') && ctFilesModal.includes('证书链已复制') && ctFilesModal.includes('私钥已复制') && ctFilesModal.includes('execCommand(\'copy\')') && ctFilesModal.includes('buildClientPfx') && ctFilesModal.includes('randomPfxPass') && ctFilesModal.includes('void ensurePfx()') && ctFilesModal.includes('document.body.appendChild(a)') && ctFilesModal.includes('setTimeout(() => URL.revokeObjectURL(url), 60_000)') && /async function buildClientPfx/.test(ctModel) && /import\('node-forge'\)/.test(ctModel));
 check('后端 DNS 校验只读，非待验证状态不拿残留 dns 去查', /checkable = status === 1 \|\| status === -3 \|\| status === -4/.test(ctRoute) && /checkDnsRecords\(records, localResolve\)/.test(ctRoute) && /flattenDnsList\(decryptConfig\(row\.dns\)/.test(ctRoute) && !/UPDATE[\s\S]{0,80}dns-check/.test(ctRoute));
 check('后端判定区分 ok / stale / missing / none 且归一大小写引号尾点', /state: 'ok'/.test(ctLib) && /state: 'stale'/.test(ctLib) && /state: 'missing'/.test(ctLib) && /state: 'none'/.test(ctLib) && /replace\(\/\^"\(\.\*\)"\$\/, '\$1'\)/.test(ctLib) && /replace\(\/\\\.\+\$\/, ''\)/.test(ctLib));
 check('批量续签跳过原因覆盖手动导入、已吊销、待验证、待提交、锁定与无权', ['手动导入的证书没有 ACME 通道', '证书已吊销，请重新申请', '仍在等待 DNS 验证', '已在待处理队列中', '订单正在处理中', '证书订单不存在或无权访问'].every((t) => ctRoute.includes(t)));
@@ -1000,7 +1002,7 @@ check('DomainWorkspace：解析记录表列头 / 表单 / 权重面板 / Tab / C
 check('Domains 在完整术语下仍不横向溢出：colgroup 固定列宽 + 操作列压缩 + 账户名 hover 可见', p3dDomains.includes('<colgroup>') && p3dDomains.includes('table-layout: fixed') && p3dDomains.includes('max-width: 104px') && p3dDomains.includes('.dtable td.c-actions .linkbtn') && p3dDomains.includes(':title="d.account_name') && p3dDomains.includes('<col class="hide-m hide-s" style="width: 80px" />'));
 check('动态渲染的短标签同样补全：告警/事故 note→备注、告警目标账户→解析账户、审批/审计/运行/MCP 的 dns→解析记录、凭据来源 DNS 解析 / CDN 加速', p3dIncidentModel.includes("note: { label: '备注'") && p3dAlertsModel.includes("account: { label: '解析账户'") && p3dAlertsModel.includes("note: { label: '备注'") && p3dApprovalsModel.includes("short: '解析记录'") && p3dAuditModel.includes("dns: { label: '解析记录'") && p3dRunsModel.includes("label: '解析记录'") && p3dCredentialsView.includes("dns: 'DNS 解析', cdn: 'CDN 加速'") && p3dRevokeView.includes("dns: 'DNS 解析', cdn: 'CDN 加速'") && p3dMcpView.includes("dns: '解析记录'"));
 check('值班页动态告警类型走 kindLabel 映射；调度列表/复制页/优选 IP 的组合文案补全为解析记录 / 解析权重 / 解析线路', p3dOncall.includes('{{ kindLabel(a.kind) }}') && p3dOncall.includes("if (k === '解析') return '解析记录'") && p3dOncall.includes("if (k === '账户') return '解析账户'") && p3dSchedules.includes('解析记录 #{{ p.recordId }}') && p3dRecordCopy.includes('解析权重 {{ v.rec.Weight }}') && p3dPrefer.includes('解析线路模式') && p3dSchedulesModel.includes('解析记录信息（Line / TTL）') && mockSrc.includes("group: '域名与解析'"));
-check('其余页面补全：证书到期时间 / 部署账户 / 图谱到期时间 / 总览解析账户 / 偏好解析记录 / 导入解析线路 / 调度解析记录 / 站点 CDN 账户与管理站点', p3dCerts.includes('<th style="width: 186px">到期时间</th>') && p3dCerts.includes('data-l="到期时间"') && p3dCerts.includes('>查看详情</button>') && p3dDeployAcc.includes('<KeyOutline />部署账户</div>') && p3dGraph.includes("label: '到期时间'") && p3dOverview.includes("label: '解析账户'") && p3dPrefer.includes('<span class="op-line-k">解析记录</span>') && p3dImport.includes("label: '解析线路'") && p3dImport.includes('选择解析线路') && p3dSchedules.includes('<span>解析记录</span>') && p3dSites.includes('按<b>CDN 账户</b>采集') && p3dSites.includes('>管理站点</button>'));
+check('其余页面补全：证书到期时间 / 部署账户 / 图谱到期时间 / 总览解析账户 / 偏好解析记录 / 导入解析线路 / 调度解析记录 / 站点 CDN 账户与管理站点', p3dCerts.includes('<th style="width: 186px">到期时间</th>') && p3dCerts.includes('data-l="到期时间"') && p3dCerts.includes('>查看详情</button>') && p3dDeployAcc.includes('<KeyOutline />部署账户</div>') && p3dGraph.includes("label: '到期时间'") && p3dOverview.includes("label: '解析账户'") && p3dPrefer.includes('<span class="op-line-k">解析记录</span>') && p3dImport.includes("label: '解析线路'") && p3dImport.includes('选择解析线路') && p3dSchedules.includes('<span>解析记录</span>') && p3dSites.includes('暂未获取到站点级流量统计') && p3dSites.includes('>管理站点</button>'));
 check('值班静默范围只改显示文案，提交值保留后端匹配用的「解析」「账户」', p3dOncall.includes('<option value="解析">解析记录</option>') && p3dOncall.includes('<option value="账户">解析账户</option>') && p3dOncall.includes('<option>全部告警</option>'));
 let p3dPolishOut = '';
 let p3dPolishOk = true;
@@ -1124,6 +1126,8 @@ check('SiteWorkspace Tab 切换保留壳层；刷新保留旧数据 + 进度条 
   p7Workspace.includes('<AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新站点</AButton>') && p7Workspace.includes('async function load(force = false)') && p7Workspace.includes('if (inflight.value) return') && p7Workspace.includes("toast.error('刷新失败，当前显示的是上一次的站点数据')") && p7Workspace.includes('站点加载失败') && p7Workspace.includes('>重新加载</AButton>') && p7Workspace.includes('else if (loadedOnce.value)') && p7Workspace.includes('站点不存在或已移除') && p7SitesModel.includes('export async function fetchSite(id: string, force = false)') && p7SitesModel.includes('throw directErr || e;'));
 check('SiteWorkspace 面板按钮统一反馈：复制转圈禁用、暂停 / 回源保存 / 刷新缓存 / 移除防重 loading 并 toast；站点级不支持时 WAF 模式按钮禁用',
   p7Workspace.includes("const copyingKey = ref('')") && p7Workspace.includes('async function copy(text: string, key = \'copy\')') && p7Workspace.includes('navigator.clipboard.writeText(text)') && p7Workspace.includes(':class="{ \'is-busy\': copyingKey === `ns:${ns}` }"') && p7Workspace.includes('function flipHttps(d: SiteDomain)') && p7Workspace.includes('function flipCacheRule(r: { enabled: boolean })') && p7Workspace.includes('const ruleBusy = ref(\'\')') && p7Workspace.includes('const wafBusy = ref(\'\')') && p7Workspace.includes('const originBusy = ref(false)') && p7Workspace.includes('const pauseBusy = ref(false)') && p7Workspace.includes('const removing = ref(false)') && p7Workspace.includes('async function flipPause()') && p7Workspace.includes('async function saveOrigin()') && p7Workspace.includes(':loading="purging"') && p7Workspace.includes(':busy="originBusy"') && p7Workspace.includes(':busy="removing"') && p7Workspace.includes(':disabled="!canProtect || !!wafBusy"') && p7Workspace.includes('if (adding.value || !site.value') && p7Workspace.includes('if (purging.value || !site.value)') && ['刷新失败，当前显示的是上一次的站点数据', '站点加载失败', '回源配置已更新', '站点已暂停'].every((t) => p7Workspace.includes(t)));
+check('SiteWorkspace 云端证书拿不到有效期时显示「有效期未知」，不显示「— 天后到期」',
+  p7Workspace.includes("if (days === null) return { days: '—', caption: '有效期未知', text: c.label") && p7Workspace.includes("if (d.cert === 'valid') return '有效'"));
 check('SiteRules 首屏 6 行规则镜像骨架 + KPI 4 格 + 覆盖矩阵骨架（同表头 5 行），刷新按钮 AButton loading；真实行键盘可达、开关独立 busy',
   p7Rules.includes('const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value)') && p7Rules.includes('class="sr-list" aria-busy="true"') && p7Rules.includes('v-for="i in 6"') && p7Rules.includes('sr-rule sr-m-row') && ['sr-m-ico', 'sr-m-title', 'sr-m-cond', 'sr-m-dot', 'sr-m-sw'].every((c) => p7Rules.includes(c)) && p7Rules.includes('class="sk-b sr-m-kpi"') && p7Rules.includes('sr-matrix-mirror') && p7Rules.includes('v-for="r in 5"') && p7Rules.includes('v-for="c in 4"') && p7Rules.includes('<AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新列表</AButton>') && p7Rules.includes('TopProgress :active="loading && loadedOnce"') && p7Rules.includes('role="button"') && p7Rules.includes('@keydown.space.prevent="openDetail(pol)"'));
 check('SiteRules 重新下发 AButton loading 并 toast「已下发 N 个站点」；启停 / 删除 / 保存防重，详情改「影响范围」，移除本地 toast，首次失败与刷新失败分开',
@@ -2048,10 +2052,13 @@ check('AuroraShell：汇总计数读取中显示 sk-b 骨架，命令面板补 d
   p13Shell.includes('function closePalette()') && p13Shell.includes('nextTick(() => searchBtn.value?.focus())') &&
   p13Shell.includes("{ label: '', key: 'divider', type: 'divider' }") && p13Shell.includes("{ label: '退出登录', key: 'logout', danger: true }"));
 
-check('AuroraMenu：触发器支持 aria-label，菜单项支持 danger 警示色，切换外部点击 / Esc 关闭逻辑保留',
+check('AuroraMenu：触发器支持 aria-label，菜单项支持 danger 警示色，切换外部点击 / Esc 关闭逻辑保留；菜单挂到主题根容器并 fixed 定位，按视口夹取且可滚动，不会在弹窗里溢出',
   p13Menu.includes(':aria-label="label || undefined"') && p13Menu.includes('label?: string') &&
   p13Menu.includes("'is-danger': opt.danger") && p13Menu.includes('danger?: boolean') &&
-  p13Menu.includes('.am-item.is-danger') && p13Menu.includes('onDocDown') && p13Menu.includes('onDocKey'));
+  p13Menu.includes('.am-item.is-danger') && p13Menu.includes('onDocDown') && p13Menu.includes('onDocKey') &&
+  p13Menu.includes('<Teleport :to="teleportTo">') && p13Menu.includes("querySelector<HTMLElement>('.aurora-root')") &&
+  p13Menu.includes('function updatePos()') && p13Menu.includes('Math.min(Math.max(left, margin), Math.max(margin, vw - mw - margin))') &&
+  p13Menu.includes('position: fixed;') && p13Menu.includes('overflow-y: auto;') && p13Menu.includes('overscroll-behavior: contain;'));
 
 check('全局样式收口：认证页统一错误块 / 骨架 / 行内文字按钮，窄屏单列只保留一个滚动容器，文件选择器可键盘聚焦',
   p13AuthCss.includes('.auth-err {') && p13AuthCss.includes('.auth-err + .btn-block') &&
@@ -2222,10 +2229,79 @@ check('MobileNav：搜索按页面名 / 分区 / 路径即时过滤并给空态�
 check('MobileNav 布局：头部 + 固定搜索 + 可滚内容 + 底部账号条，快捷区 auto-fit（320 落 2 列 / 390 三列），输入 16px 防 iOS 缩放，容器 >760 隐藏；品牌键补齐按钮复位样式',
   mnavVue.includes('grid-template-columns: repeat(auto-fit, minmax(102px, 1fr));') &&
   mnavVue.includes('font-size: 16px;') && mnavVue.includes('overscroll-behavior: contain;') &&
+  mnavVue.includes('height: 52px;') && mnavVue.includes('/* 固定不参与纵向收缩：目录很长时搜索框也不能被挤扁 */') &&
   mnavVue.includes('@container (min-width: 761px)') && mnavVue.includes('padding-top: env(safe-area-inset-top);') &&
   mnavVue.includes('calc(10px + env(safe-area-inset-bottom))') &&
   auroraCss.includes('.mtop-brand{display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;') &&
   auroraCss.includes('cursor:pointer;appearance:none}'));
+
+console.log('\n\x1b[1m38. 规则引擎全新迭代：官方控制台形态接入站点工作台\x1b[0m');
+const p38Panel = read(join(SRC, 'aurora/rules/RulesPanel.vue'));
+const p38Editor = read(join(SRC, 'aurora/rules/RuleEditor.vue'));
+const p38Pick = read(join(SRC, 'aurora/rules/PickCards.vue'));
+const p38Sheet = read(join(SRC, 'aurora/sheet.ts'));
+const p38Preset = read(join(SRC, 'aurora/rules/eoPresetRules.ts'));
+const p38Esa = read(join(SRC, 'aurora/rules/esaRuleMeta.ts'));
+const p38RulesCss = read(join(SRC, 'aurora/rules/rules.css'));
+const p38Act = read(join(SRC, 'aurora/rules/EsaActionConfig.vue'));
+const p38Tag = read(join(SRC, 'aurora/rules/TagInput.vue'));
+
+check('站点工作台新增规则引擎标签：仅腾讯云 EdgeOne / 阿里云 ESA 展示，保留站点查询参数定位，首次加载显示镜像骨架',
+  p7Workspace.includes('const canRules = computed(() => [\'tencent_edgeone\', \'aliyun_esa\'].includes(String(site.value?.route || \'\')));') &&
+  p7Workspace.includes('<button v-if="canRules" class="tab" :class="{ on: tab === \'rules\' }" @click="tab = \'rules\'">规则引擎</button>') &&
+  p7Workspace.includes('<RulesPanel :aid="site.accountId ?? 0" :zone-id="siteZoneId" :route="site.route"') &&
+  p7Workspace.includes('q === \'rules\'') &&
+  p38Panel.includes('class="rp-mirror" aria-busy="true" aria-label="正在加载规则"') &&
+  p38Panel.includes('class="sk-b rp-m-name"') && p38Panel.includes('<AddOutline />新建规则'));
+
+check('规则引擎列表对接原后端接口：EO 分页取 /rules，ESA 按官方分类与规则类型取 /rule-configs 与 /rule-schema，启停 / 删除 / 编辑保留审计路径',
+  p38Panel.includes('`/cdn/accounts/${props.aid}/rules`') && p38Panel.includes('`/cdn/accounts/${props.aid}/rule-configs`') &&
+  p38Panel.includes('`/cdn/accounts/${props.aid}/rule-schema`') &&
+  p38Panel.includes('page: page.value') && p38Panel.includes('size: pageSize') &&
+  p38Panel.includes('EO_PRESET_RULES') && p38Panel.includes('EO_RULE_TEMPLATES') &&
+  p38Panel.includes('ESA_RULE_CATEGORIES') && p38Panel.includes('esaKindsOfCategory') &&
+  p38Panel.includes('ruleIds: [String(row.ruleId)]') && p38Panel.includes('`/cdn/accounts/${props.aid}/rules/${encodeURIComponent(String(row.ruleId))}`') &&
+  p38Panel.includes('`/cdn/accounts/${props.aid}/rule-configs/${encodeURIComponent(String(row.configId))}`') &&
+  p38Panel.includes(':loading="toggleBusy === rowKey(row)"') && p38Panel.includes(':busy="deleting"'));
+
+check('规则编辑器保留旧逻辑：EO IF/ELSE IF/ELSE 分支、组间或组内且、官方匹配类型与操作参数表、时间单位换算、JSON 双向同步与保存裁剪',
+  p38Editor.includes('function buildEoRuleItem(display = false)') && p38Editor.includes('root.SubRules = subs') &&
+  p38Editor.includes('buildCondition(br.orGroups)') && p38Editor.includes('parseCondition(cond)') &&
+  p38Editor.includes('ignoreCaseAble(it.target)') && p38Editor.includes('restoreSeconds(eoActionFields(a.name)') &&
+  p38Editor.includes('pruneParams') && p38Editor.includes('timeTransform(fields, a.params, \'toDisplay\')') &&
+  p38Editor.includes("const EO_EXPR_SAMPLE = \"${http.request.host} in ['example.com']\"") &&
+  p38Editor.includes('ELSE 只允许存在一个且位于最后') && p38Editor.includes('syncFromJson') &&
+  p38Preset.includes('function stripHostValues') && p38Preset.includes("const PRESET_TIME_UNIT: TimeUnit = 'h'") &&
+  p38Esa.includes("kind: 'HttpsApplicationConfiguration'") && p38Esa.includes("kind: 'CacheRule'"));
+
+check('ESA 规则编辑器按官方控制台：字段/运算符卡片、可视化与表达式双向、动作卡片开关回填、官方字段 schema 驱动',
+  p38Editor.includes('<EsaConditionBuilder') && p38Editor.includes('<EsaActionConfig :kind="kind || \'\'" :schema="esaFields" v-model="form.data" />') &&
+  p38Editor.includes("out.Rule = 'true'") && p38Editor.includes('buildEsaPayload') &&
+  p38Panel.includes('const required = editorSchema.value.fields') === false &&
+  p38Panel.includes('请填写必填项：') && p38Editor.includes('defineExpose({ getPayload })'));
+
+check('卡片选择器与浮层：Teleport 到主题根容器、fixed 定位夹取视口、Esc 只关浮层不连带关闭弹窗，支持搜索与分组',
+  p38Pick.includes('class="rp-pick-panel" data-floating-menu') && p38Pick.includes("const width = Math.min(Math.max(r.width, 240), Math.max(220, vw - margin * 2), 420);") &&
+  p38Pick.includes('e.stopImmediatePropagation()') && p38Pick.includes('searchable') &&
+  p38Sheet.includes("target.closest('[data-floating-menu]')") && p38Sheet.includes('卡片选择器等浮层自己处理 Esc'));
+
+check('规则引擎视觉打磨：列表标题不重复「规则」、类型网格少项铺满、搜索框与分组留白、动作卡片不被拉高、执行顺序跨列对齐、辅助文字提高对比度、浮层限高、移动端触控目标',
+  p38Panel.includes('<h4 v-if="vendor === \'esa\'">{{ currentKindLabel }}</h4>') && !p38Panel.includes('{{ currentKindLabel }}规则') &&
+  p38Panel.includes(':class="kindGridClass(kindsOfCategory.length)"') && p38Panel.includes(':class="kindGridClass(cat.kinds.length)"') &&
+  p38RulesCss.includes('.rp-kind-sec {\n  margin-top: 14px;\n}') &&
+  p38RulesCss.includes('.rp-kind-grid--two') && p38RulesCss.includes('.rp-kind-grid--one') &&
+  p38RulesCss.includes('align-items: start;') &&
+  p38RulesCss.includes('.rp-seq {\n  max-width: 220px;\n}') && p38Editor.includes('rp-field rp-field--wide') &&
+  p38RulesCss.includes('.rp-field__body > .seg') &&
+  !p38RulesCss.includes('var(--text-4)') &&
+  p38RulesCss.includes('.rp-tagbox:focus-within .rp-tags-sug') &&
+  p38Tag.includes(':aria-label="placeholder || \'输入值后按回车或逗号添加\'"') &&
+  p38Pick.includes('const cap = Math.min(440, Math.max(220, Math.round(vh * 0.52)));') &&
+  p38Pick.includes('Math.min(Math.floor(below), cap)') &&
+  p38Act.includes('.filter((n) => n !== a.toggleField)') && p38Act.includes('function fieldLabel(') &&
+  p38RulesCss.includes('.rp-cats::after') && p38RulesCss.includes('scroll-snap-type: x proximity') &&
+  p38RulesCss.includes('.rp-cat {\n    height: 36px;\n    padding: 0 14px;\n    font-size: 12.5px;\n  }') &&
+  p38RulesCss.includes('.rp-editor .seg button {\n    height: 32px;\n  }'));
 
 console.log(`\n\x1b[1m结果：${pass} 项通过，${fails.length} 项失败\x1b[0m\n`);
 if (fails.length) {

@@ -658,6 +658,13 @@ eq('日志解析：倒序、带时间戳的还原时间、无时间戳的保留�
 eq('日志解析：ISO 时间转本地样式', logRows[2].time, '2026-12-15 03:00:00');
 eq('日志解析：空文本返回空数组', CT.parseCertLog(''), []);
 eq('日志解析：兼容数组形态', CT.parseCertLog([{ time: '2026-12-15 03:00:00', message: 'a' }])[0].message, 'a');
+const logEmptyRes = CT.parseCertLogResponse({ code: -1, msg: '无日志' });
+eq('日志解析：无日志归一为空记录', [logEmptyRes.empty, logEmptyRes.error, logEmptyRes.rows.length], [true, null, 0]);
+eq('日志解析：真实错误保留信息', CT.parseCertLogResponse({ code: -1, msg: '数据库错误' }).error, '数据库错误');
+eq('日志解析：缺错误信息给默认文案', CT.parseCertLogResponse({ code: -1 }).error, '操作记录读取失败');
+eq('日志解析：成功文本响应', CT.parseCertLogResponse({ code: 0, data: '2026-12-15T03:00:00Z - 处理完成' }).rows[0].message, '处理完成');
+eq('日志解析：mock {list} 响应', CT.parseCertLogResponse({ list: [{ time: '2026-12-15 03:00:00', message: 'a' }] }).rows[0].message, 'a');
+ok('PFX 本地口令为 24 位十六进制', /^[0-9a-f]{24}$/.test(CT.randomPfxPass()));
 
 const dnsRaw = CT.normalizeDnsCheck({ state: 'stale', records: [{ host: '_acme-challenge.example.com', type: 'txt', value: 'v2', actual: ['v1'], matched: false }], note: 'n', checkedAt: '2026-12-15 03:00:00', retry: 2 }, 7);
 eq('DNS 归一：订单号回退', dnsRaw.orderId, 7);
@@ -822,6 +829,29 @@ const DIR = load('src/aurora/directory.ts');
 eq('目录同步来源元数据含 SCIM', DIR.SOURCE_META.scim.label, 'SCIM');
 eq('目录同步差异类型文案', [DIR.KIND_META.add.label, DIR.KIND_META.disable.label, DIR.KIND_META.group.label, DIR.KIND_META.conflict.label], ['新增', '停用', '组变更', '冲突']);
 eq('目录同步概览 kpi.pending 与差异数一致', (() => { const d = DIR.buildOverview(); return d.kpi.pending === d.changes.length; })(), true);
+
+/* ---------------- 规则引擎：条件表达式与参数结构 ---------------- */
+const EO = load('src/aurora/rules/eoRuleExpr.ts');
+const EOS = load('src/aurora/rules/eoRuleSchema.ts');
+const EOT = load('src/aurora/rules/eoTime.ts');
+const ESAR = load('src/aurora/rules/esaRuleExpr.ts');
+const eoGroups = [{ items: [{ target: 'host', operator: 'equal', values: ['a.com', 'www.a.com'], ignoreCase: false }] }, { items: [{ target: 'extension', operator: 'equal', values: ['jpg'], ignoreCase: true }, { target: 'request_header', operator: 'exist', name: 'X-Test', values: [], ignoreCase: false }] }];
+const eoExpr = EO.buildCondition(eoGroups);
+eq('EO 条件：组间 Or / 组内 And，HOST 多值', eoExpr, "${http.request.host} in ['a.com', 'www.a.com'] or (lower(\${http.request.file_extension}) in ['jpg'] and exists(\${http.request.headers['X-Test']}))".replace(/\\/g, ''));
+eq('EO 条件解析往返：匹配类型 / 运算符 / 参数名 / 忽略大小写', EO.parseCondition(eoExpr)[1].items[0].ignoreCase, true);
+eq('EO 条件解析：存在运算符不取值', EO.parseCondition(eoExpr)[1].items[1].operator, 'exist');
+eq('EO 不可结构化表达式返回 null（编辑器切到表达式模式保留原文）', EO.parseCondition('unknown custom syntax'), null);
+eq('EO 动作参数键使用官方规则', EOS.eoParamKey('Cache'), 'CacheParameters');
+eq('EO 缓存参数含自定义时间与不缓存分支', EOS.eoActionFields('Cache').some((f) => f.variants?.some((v) => v.key === 'CustomTime')) && EOS.eoActionFields('Cache').some((f) => f.variants?.some((v) => v.key === 'NoCache')), true);
+eq('EO 时间单位：86400 秒自动识别为天', EOT.pickTimeUnit(86400), 'd');
+const eoTimeField = [{ name: 'CacheTime', type: 'number', time: true, label: { zh: '时间', en: 'Time' } }];
+const eoDisplay = EOT.timeTransform(eoTimeField, { CacheTime: 86400, __units: { CacheTime: 'h' } }, 'toDisplay');
+const eoSeconds = EOT.timeTransform(eoTimeField, { CacheTime: 24, __units: { CacheTime: 'h' } }, 'toSeconds');
+eq('EO 时间转换：展示按所选单位换算、写回时仍换算为秒', [eoDisplay.CacheTime, eoSeconds.CacheTime], [24, 86400]);
+const esaGroups = [{ items: [{ field: 'http.host', operator: 'in', values: ['www.example.com'], name: '' }, { field: 'http.request.headers', operator: 'contains', name: 'x-test', values: ['bot'] }] }];
+const esaExpr = ESAR.buildEsaExpression(esaGroups);
+eq('ESA 条件表达式：组内 and、多值集合、Header 名称参数', esaExpr, '(http.host in {"www.example.com"} and http.request.headers["x-test"] contains "bot")');
+eq('ESA 表达式解析往返', [ESAR.parseEsaExpression(esaExpr)[0].items[0].operator, ESAR.parseEsaExpression(esaExpr)[0].items[1].name], ['in', 'x-test']);
 
 /* ---------------- 输出 ---------------- */
 if (failed) {
