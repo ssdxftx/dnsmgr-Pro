@@ -403,7 +403,15 @@ assert(!r.sites.some((s: any) => s.name === 'loose.com'), '没有 zone 的域名
   assert(!!edge, 'EdgeOne 站点有统计数据时返回指标对象');
   assert(edge!.requests === 3000, `站点请求数取汇总值（实际 ${edge!.requests}）`);
   assert(edge!.series.length === 24, '站点趋势按 24 个小时点展开');
-  assert(edge!.spark.length === 24 && edge!.series[0].t === '08:00', '趋势点带小时标签（本地时区）');
+  const hourLabel = (ms: number) => `${String(new Date(ms).getHours()).padStart(2, '0')}:00`;
+  assert(
+    edge!.spark.length === 24 && edge!.series[0].t === hourLabel(t0),
+    '趋势点带小时标签（本地时区）',
+  );
+  assert(
+    edge!.series.every((p, i) => p.t === hourLabel(t0 + i * 3600_000)),
+    '趋势点按小时递增并在跨天时回绕',
+  );
   assert(edge!.hitRate === 80, `命中率按命中流量 / 响应流量计算（实际 ${edge!.hitRate}）`);
   assert(edge!.originMbps !== null && edge!.originMbps > 0, '有回源流量时回源带宽按回源流量折算');
   assert(edge!.trend === 100, `近 6 小时请求较前 6 小时翻倍 → 趋势 +100%（实际 ${edge!.trend}）`);
