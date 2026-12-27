@@ -313,7 +313,10 @@ assert(shiftBadUser.code === -1, '排班校验用户存在');
 const shiftOk = (await post('/api/oncall/shift', { offset: 0, role: 'primary', username: 'admin' })).json();
 assert(shiftOk.code === 0, '排班落库成功');
 ocov = (await get('/api/oncall/overview')).json();
-const todaySlots = ocov.data.days[0].slots;
+// 排班日以本地 09:00 为界：09:00 前概览会多返回 offset=-1 的上一班次，当前值班日始终是 offset=0，
+// 不能固定取 days[0]（UTC 等时区的 CI 在早上运行时会取到上一班次）
+const curDayOf = (ov: any) => ov.data.days.find((d: any) => d.offset === 0) || ov.data.days[0];
+const todaySlots = curDayOf(ocov).slots;
 assert(todaySlots.some((s: any) => s.role === 'primary' && s.person.name === 'admin'), '概览今日一线为 admin');
 const viewerShift = await (async () => {
   asViewer();
@@ -332,7 +335,7 @@ assert(swapNone.code === -1 && /班次/.test(swapNone.msg) && /没有/.test(swap
 const swapOk = (await post('/api/oncall/swap', { offset: 0, withWho: 'viewer_p2', reason: '临时有事，麻烦顶一下' })).json();
 assert(swapOk.code === 0 && swapOk.data.to === 'viewer_p2', '换班成功');
 ocov = (await get('/api/oncall/overview')).json();
-const newPrimary = ocov.data.days[0].slots.find((s: any) => s.role === 'primary');
+const newPrimary = curDayOf(ocov).slots.find((s: any) => s.role === 'primary');
 assert(newPrimary.person.name === 'viewer_p2' && newPrimary.swapped === true && newPrimary.coverFor === 'admin', '换班后值班人跟到接手人并保留替班记录');
 const swapRow: any = await db.queryOne(`SELECT * FROM ${T('oncall_shift')} WHERE shift_date = ? AND role = 'primary'`, [ocov.data.days[0] ? (() => { const d = new Date(); if (d.getHours() < 9) d.setDate(d.getDate() - 1); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })() : '']);
 assert(!!swapRow && Number(swapRow.uid) === viewerId && swapRow.swapped === 1, '班表数据库记录新值班人');
