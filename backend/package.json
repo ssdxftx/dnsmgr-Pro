@@ -1,6 +1,6 @@
 {
   "name": "dnsmgr-backend",
-  "version": "1.39.4",
+  "version": "1.39.5",
   "private": true,
   "type": "module",
   "scripts": {
@@ -25,6 +25,7 @@
     "check:devices": "tsx scripts/check-devices.ts",
     "check:totp": "tsx scripts/check-totp.ts",
     "check:backup-api": "tsx scripts/check-backup-api.ts",
+    "check:backup-full": "tsx scripts/check-backup-full.ts",
     "check:cert-api": "tsx scripts/check-cert-api.ts",
     "check:deploy-api": "tsx scripts/check-deploy-api.ts",
     "check:p0-api": "tsx scripts/check-p0-api.ts",

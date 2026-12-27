@@ -1,21 +1,73 @@
 import { decryptText, encryptText } from '../secret.js';
 import { U1_PREFIX } from '../vault/keys.js';
 
-/** 参与备份的表，顺序即导入顺序（父表先于子表） */
+/**
+ * 参与备份的表，顺序即导入顺序（父表先于子表）。
+ * 与数据库全部表的差集必须恰好等于 RUNTIME_TABLES，否则 check:backup-api 会失败。
+ */
 export const TABLES = [
   'config', 'announcement', 'event_subscription',
   'user', 'user_vault', 'api_key', 'permission', 'cdn_permission', 'domain_category',
+  'user_pref', 'user_invite', 'recovery_code',
   'account', 'domain', 'domain_alias',
   'cdn_account', 'cdn_domain', 'cdn_cache_rule',
   'cert_account', 'cert_order', 'cert_domain', 'cert_cname', 'cert_deploy', 'cert_link_log',
   'cf_rule_credential',
   'dmtask', 'dmlog', 'optimizeip', 'sctask', 'dns_check_task',
   'cdn_preheat_task', 'cdn_cache_task',
-  'reg_code', 'audit_log',
+  'site_security', 'site_rule', 'site_rule_apply',
+  'sso_provider', 'user_identity',
+  'directory_source', 'directory_run',
+  'approval_rule', 'approval_request', 'approval_decision',
+  'retry_policy',
+  'notify_route', 'notify_silence',
+  'oncall_shift', 'oncall_escalation',
+  'cred_meta', 'cred_plan', 'cred_rollback', 'cred_rotation', 'cred_probe', 'cred_probe_log', 'cred_revoke',
+  'deploy_account_meta', 'deploy_account_history', 'deploy_account_log',
+  'incident', 'incident_action', 'incident_event',
+  'reg_code', 'log', 'audit_log',
   'backup_destination', 'backup_schedule',
 ] as const;
 
 export type BackupTable = (typeof TABLES)[number];
+
+/**
+ * 明确不进整站归档的运行态 / 派生数据表，恢复（replace）时会清空而非从归档写回：
+ * - 会话与登录态：user_session、trusted_device、sso_auth_state、sso_ticket、token_revocation、totp_replay、
+ *   legacy_nonce、reg_verify、rate_limit、idempotency_key
+ * - 队列与计数器：async_job、notice_queue、retry_task、task_day、backup_job
+ * - 告警/通知运行态：alert_state、inbox_state、oncall_silence、oncall_alert_notify、oncall_nag、
+ *   notification_log、event_delivery
+ * - 可重新拉取的统计与探测结果：cdn_stat_data、domain_subcount、dns_probe_result
+ * 新增表若既不在 TABLES 也不在本列表，check:backup-full 会直接报错，避免备份静默漏表。
+ */
+export const RUNTIME_TABLES = [
+  'alert_state',
+  'async_job',
+  'backup_job',
+  'cdn_stat_data',
+  'dns_probe_result',
+  'domain_subcount',
+  'event_delivery',
+  'idempotency_key',
+  'inbox_state',
+  'legacy_nonce',
+  'notice_queue',
+  'notification_log',
+  'oncall_alert_notify',
+  'oncall_nag',
+  'oncall_silence',
+  'rate_limit',
+  'reg_verify',
+  'retry_task',
+  'sso_auth_state',
+  'sso_ticket',
+  'task_day',
+  'token_revocation',
+  'totp_replay',
+  'trusted_device',
+  'user_session',
+] as const;
 
 /** 永不写入归档的列（config 的 sys_key/maintenance 在 export.ts 中按行过滤） */
 export const EXCLUDE_COLUMNS: Record<string, string[]> = {

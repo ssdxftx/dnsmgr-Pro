@@ -68,21 +68,34 @@ const USER_IMPORT_TABLES = new Set<string>([
 ]);
 
 // replace 模式除业务表外还必须清理的运行态数据；否则旧站点的日志、统计、
-// 验证码和 TOTP 防重放记录会残留到新站点。
+// 验证码、登录会话与告警静默会残留到新站点。
+// 与 manifest.RUNTIME_TABLES 保持一致；backup_job 不在此清理（恢复前的安全快照必须保留，
+// 恢复结束后由 restore 单独清理旧任务）。
 const REPLACE_EXTRA_TABLES = [
-  'log',
-  'cdn_stat_data',
-  'reg_verify',
-  'totp_replay',
-  'notification_log',
-  'event_delivery',
-  'domain_subcount',
+  'alert_state',
   'async_job',
+  'cdn_stat_data',
+  'dns_probe_result',
+  'domain_subcount',
+  'event_delivery',
   'idempotency_key',
-  'token_revocation',
-  'rate_limit',
+  'inbox_state',
   'legacy_nonce',
-  // backup_job 不能在此清理：恢复前的安全快照记录必须保留，恢复结束后由 restore 单独清理旧任务
+  'notice_queue',
+  'notification_log',
+  'oncall_alert_notify',
+  'oncall_nag',
+  'oncall_silence',
+  'rate_limit',
+  'reg_verify',
+  'retry_task',
+  'sso_auth_state',
+  'sso_ticket',
+  'task_day',
+  'token_revocation',
+  'totp_replay',
+  'trusted_device',
+  'user_session',
 ];
 
 function sanitizePlainConfig(raw: any, allowed: Set<string>): any {
@@ -340,6 +353,28 @@ export async function importArchive(file: string, opts: ImportOptions): Promise<
       const cidMap = new Map<number, number>();
       const taskMap = new Map<number, number>();
       const destMap = new Map<number, number>();
+      // 站点策略 / 审批 / SSO / 事件等表的自增 ID 映射，避免合并或替换后子表指向旧 ID
+      const ruleMap = new Map<number, number>();
+      const approvalRuleMap = new Map<number, number>();
+      const approvalReqMap = new Map<number, number>();
+      const incidentMap = new Map<number, number>();
+      const ssoMap = new Map<number, number>();
+      const uidRef = (v: any): number => uidMap.get(Number(v)) ?? 0;
+      // cred_key 形如 dns:12 / cdn:3 / cert:8，账户 ID 会被重新分配，必须跟着映射
+      const credKeyMap = (key: string): string => {
+        const m = /^(dns|cdn|cert):(\d+)$/.exec(String(key || ''));
+        if (!m) return '';
+        const orig = Number(m[2]);
+        const mapped = m[1] === 'dns' ? aidMap.get(orig) : m[1] === 'cdn' ? caidMap.get(orig) : xaidMap.get(orig);
+        return mapped ? `${m[1]}:${mapped}` : '';
+      };
+      // 站点键形如 cdnAccountId:zoneId
+      const siteKeyMap = (key: string): string => {
+        const m = /^(\d+):(.+)$/.exec(String(key || ''));
+        if (!m) return '';
+        const mapped = caidMap.get(Number(m[1]));
+        return mapped ? `${mapped}:${m[2]}` : '';
+      };
       const userCount = await q(`SELECT COUNT(*) AS c FROM ${table('user')}`);
       const isEmptySite = Number((userCount as any[])[0]?.c || 0) === 0;
       let privateBlocked = false;
@@ -1064,6 +1099,374 @@ export async function importArchive(file: string, opts: ImportOptions): Promise<
               const inserted = await insertOrReuse(q, name, row, columns, findExisting);
               if (inserted.reused) rep.reused++;
               else rep.inserted++;
+              continue;
+            }
+            case 'user_pref': {
+              const uid = uidRef(row.uid);
+              if (!uid) {
+                rep.skipped++;
+                continue;
+              }
+              row.uid = uid;
+              delete row.id;
+              if (mode === 'merge') {
+                const hit = await q(`SELECT uid FROM ${table('user_pref')} WHERE uid = ? LIMIT 1`, [uid]);
+                if (hit.length) {
+                  rep.reused++;
+                  continue;
+                }
+              }
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'user_invite': {
+              if (Number(row.invited_by)) row.invited_by = uidRef(row.invited_by);
+              if (Number(row.accepted_uid)) row.accepted_uid = uidRef(row.accepted_uid);
+              delete row.id;
+              const findExisting = mode === 'merge' && row.token_hash
+                ? async (): Promise<number> => {
+                    const hit = await q(`SELECT id FROM ${table('user_invite')} WHERE token_hash = ? LIMIT 1`, [row.token_hash]);
+                    return Number((hit as any[])[0]?.id || 0);
+                  }
+                : undefined;
+              const inserted = await insertOrReuse(q, name, row, columns, findExisting);
+              if (inserted.reused) rep.reused++;
+              else rep.inserted++;
+              continue;
+            }
+            case 'recovery_code': {
+              const uid = uidRef(row.uid);
+              if (!uid) {
+                rep.skipped++;
+                continue;
+              }
+              row.uid = uid;
+              delete row.id;
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'sso_provider': {
+              const orig = Number(row.id);
+              delete row.id;
+              const findExisting = mode === 'merge'
+                ? async (): Promise<number> => {
+                    const hit = await q(
+                      `SELECT id FROM ${table('sso_provider')} WHERE protocol = ? AND issuer = ? AND IFNULL(client_id, '') = ? LIMIT 1`,
+                      [row.protocol, row.issuer, String(row.client_id || '')],
+                    );
+                    return Number((hit as any[])[0]?.id || 0);
+                  }
+                : undefined;
+              const inserted = await insertOrReuse(q, name, row, columns, findExisting);
+              if (inserted.id) ssoMap.set(orig, inserted.id);
+              if (inserted.reused) rep.reused++;
+              else rep.inserted++;
+              continue;
+            }
+            case 'user_identity': {
+              const uid = uidRef(row.uid);
+              const pid = ssoMap.get(Number(row.provider_id));
+              if (!uid || !pid) {
+                rep.skipped++;
+                continue;
+              }
+              row.uid = uid;
+              row.provider_id = pid;
+              delete row.id;
+              const findExisting = mode === 'merge'
+                ? async (): Promise<number> => {
+                    const hit = await q(
+                      `SELECT id FROM ${table('user_identity')} WHERE provider_id = ? AND (subject = ? OR uid = ?) LIMIT 1`,
+                      [pid, String(row.subject || ''), uid],
+                    );
+                    return Number((hit as any[])[0]?.id || 0);
+                  }
+                : undefined;
+              const inserted = await insertOrReuse(q, name, row, columns, findExisting);
+              if (inserted.reused) rep.reused++;
+              else rep.inserted++;
+              continue;
+            }
+            case 'directory_source': {
+              delete row.id;
+              const findExisting = mode === 'merge'
+                ? async (): Promise<number> => {
+                    const hit = await q(
+                      `SELECT id FROM ${table('directory_source')} WHERE name = ? AND kind = ? LIMIT 1`,
+                      [String(row.name || ''), String(row.kind || '')],
+                    );
+                    return Number((hit as any[])[0]?.id || 0);
+                  }
+                : undefined;
+              const inserted = await insertOrReuse(q, name, row, columns, findExisting);
+              if (inserted.reused) rep.reused++;
+              else rep.inserted++;
+              continue;
+            }
+            case 'directory_run': {
+              delete row.id;
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'site_security': {
+              const key = siteKeyMap(String(row.site_key || ''));
+              if (!key) {
+                rep.skipped++;
+                continue;
+              }
+              row.site_key = key;
+              if (Number(row.updated_by)) row.updated_by = uidRef(row.updated_by);
+              delete row.id;
+              if (mode === 'merge') {
+                const hit = await q(`SELECT site_key FROM ${table('site_security')} WHERE site_key = ? LIMIT 1`, [key]);
+                if (hit.length) {
+                  rep.reused++;
+                  continue;
+                }
+              }
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'site_rule': {
+              const orig = Number(row.id);
+              delete row.id;
+              if (Number(row.updated_by)) row.updated_by = uidRef(row.updated_by);
+              try {
+                const ids = JSON.parse(String(row.site_ids_json || '[]'));
+                if (Array.isArray(ids)) {
+                  const mapped: string[] = [];
+                  for (const s of ids) {
+                    const k = siteKeyMap(String(s));
+                    if (k && !mapped.includes(k)) mapped.push(k);
+                  }
+                  row.site_ids_json = JSON.stringify(mapped);
+                }
+              } catch {
+                row.site_ids_json = '[]';
+              }
+              if (mode === 'merge' && row.name) {
+                const hit = await q(`SELECT id FROM ${table('site_rule')} WHERE name = ? LIMIT 1`, [String(row.name)]);
+                if (hit.length) {
+                  ruleMap.set(orig, Number((hit as any[])[0].id));
+                  rep.reused++;
+                  continue;
+                }
+              }
+              const id = await insertRow(q, name, row, columns);
+              ruleMap.set(orig, id);
+              rep.inserted++;
+              continue;
+            }
+            case 'site_rule_apply': {
+              const ruleId = ruleMap.get(Number(row.rule_id));
+              const siteId = siteKeyMap(String(row.site_id || ''));
+              if (!ruleId || !siteId) {
+                rep.skipped++;
+                continue;
+              }
+              row.rule_id = ruleId;
+              row.site_id = siteId;
+              if (Number(row.applied_by)) row.applied_by = uidRef(row.applied_by);
+              delete row.id;
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'approval_rule': {
+              const orig = Number(row.id);
+              delete row.id;
+              if (mode === 'merge' && row.name) {
+                const hit = await q(`SELECT id FROM ${table('approval_rule')} WHERE name = ? LIMIT 1`, [String(row.name)]);
+                if (hit.length) {
+                  approvalRuleMap.set(orig, Number((hit as any[])[0].id));
+                  rep.reused++;
+                  continue;
+                }
+              }
+              const id = await insertRow(q, name, row, columns);
+              approvalRuleMap.set(orig, id);
+              rep.inserted++;
+              continue;
+            }
+            case 'approval_request': {
+              const orig = Number(row.id);
+              delete row.id;
+              if (Number(row.requester_uid)) row.requester_uid = uidRef(row.requester_uid);
+              row.rule_id = approvalRuleMap.get(Number(row.rule_id)) ?? 0;
+              if (mode === 'merge' && row.no) {
+                const hit = await q(`SELECT id FROM ${table('approval_request')} WHERE no = ? LIMIT 1`, [String(row.no)]);
+                if (hit.length) {
+                  approvalReqMap.set(orig, Number((hit as any[])[0].id));
+                  rep.reused++;
+                  continue;
+                }
+              }
+              const id = await insertRow(q, name, row, columns);
+              approvalReqMap.set(orig, id);
+              rep.inserted++;
+              continue;
+            }
+            case 'approval_decision': {
+              const rid = approvalReqMap.get(Number(row.request_id));
+              if (!rid) {
+                rep.skipped++;
+                continue;
+              }
+              row.request_id = rid;
+              delete row.id;
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'retry_policy': {
+              delete row.id;
+              if (Number(row.updated_by)) row.updated_by = uidRef(row.updated_by);
+              if (mode === 'merge' && row.name) {
+                const hit = await q(`SELECT id FROM ${table('retry_policy')} WHERE name = ? LIMIT 1`, [String(row.name)]);
+                if (hit.length) {
+                  rep.reused++;
+                  continue;
+                }
+              }
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'oncall_shift': {
+              if (Number(row.uid) && !uidRef(row.uid)) {
+                rep.skipped++;
+                continue;
+              }
+              if (Number(row.uid)) row.uid = uidRef(row.uid);
+              if (Number(row.updated_by)) row.updated_by = uidRef(row.updated_by);
+              delete row.id;
+              const findExisting = mode === 'merge'
+                ? async (): Promise<number> => {
+                    const hit = await q(
+                      `SELECT id FROM ${table('oncall_shift')} WHERE shift_date = ? AND role = ? LIMIT 1`,
+                      [String(row.shift_date || ''), String(row.role || '')],
+                    );
+                    return Number((hit as any[])[0]?.id || 0);
+                  }
+                : undefined;
+              const inserted = await insertOrReuse(q, name, row, columns, findExisting);
+              if (inserted.reused) rep.reused++;
+              else rep.inserted++;
+              continue;
+            }
+            case 'cred_meta':
+            case 'cred_plan':
+            case 'cred_rollback':
+            case 'cred_probe': {
+              const key = credKeyMap(String(row.cred_key || ''));
+              if (!key) {
+                rep.skipped++;
+                continue;
+              }
+              row.cred_key = key;
+              if ('by_uid' in row && Number(row.by_uid)) row.by_uid = uidRef(row.by_uid);
+              delete row.id;
+              if (mode === 'merge') {
+                const hit = await q(`SELECT cred_key FROM ${table(name)} WHERE cred_key = ? LIMIT 1`, [key]);
+                if (hit.length) {
+                  rep.reused++;
+                  continue;
+                }
+              }
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'cred_rotation':
+            case 'cred_probe_log':
+            case 'cred_revoke': {
+              const key = credKeyMap(String(row.cred_key || ''));
+              if (!key) {
+                rep.skipped++;
+                continue;
+              }
+              row.cred_key = key;
+              if ('by_uid' in row && Number(row.by_uid)) row.by_uid = uidRef(row.by_uid);
+              delete row.id;
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'deploy_account_meta':
+            case 'deploy_account_history':
+            case 'deploy_account_log': {
+              const accId = xaidMap.get(Number(row.acc_id));
+              if (!accId) {
+                rep.skipped++;
+                continue;
+              }
+              row.acc_id = accId;
+              delete row.id;
+              if (name === 'deploy_account_meta' && mode === 'merge') {
+                const hit = await q(`SELECT acc_id FROM ${table(name)} WHERE acc_id = ? LIMIT 1`, [accId]);
+                if (hit.length) {
+                  rep.reused++;
+                  continue;
+                }
+              }
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'incident': {
+              const orig = Number(row.id);
+              delete row.id;
+              if (Number(row.owner_uid)) row.owner_uid = uidRef(row.owner_uid);
+              if (Number(row.created_by)) row.created_by = uidRef(row.created_by);
+              if (mode === 'merge' && row.code) {
+                const hit = await q(`SELECT id FROM ${table('incident')} WHERE code = ? LIMIT 1`, [String(row.code)]);
+                if (hit.length) {
+                  incidentMap.set(orig, Number((hit as any[])[0].id));
+                  rep.reused++;
+                  continue;
+                }
+              }
+              const id = await insertRow(q, name, row, columns);
+              incidentMap.set(orig, id);
+              rep.inserted++;
+              continue;
+            }
+            case 'incident_action':
+            case 'incident_event': {
+              const iid = incidentMap.get(Number(row.incident_id));
+              if (!iid) {
+                rep.skipped++;
+                continue;
+              }
+              row.incident_id = iid;
+              if (name === 'incident_action' && Number(row.created_by)) row.created_by = uidRef(row.created_by);
+              delete row.id;
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
+              continue;
+            }
+            case 'log': {
+              row.uid = uidRef(row.uid);
+              delete row.id;
+              pendingRows.push(row);
+              if (pendingRows.length >= 500) rep.inserted += await flushRows();
+              continue;
+            }
+            case 'notify_silence': {
+              // 单行设置表：id 不是自增列，保留原值写回；合并时已有设置不覆盖
+              if (mode === 'merge') {
+                const hit = await q(`SELECT id FROM ${table('notify_silence')} WHERE id = ? LIMIT 1`, [row.id]);
+                if (hit.length) {
+                  rep.reused++;
+                  continue;
+                }
+              }
+              await insertRow(q, name, row, columns);
+              rep.inserted++;
               continue;
             }
             case 'reg_code': {

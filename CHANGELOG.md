@@ -2,6 +2,17 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.5] - 2026-12-27
+
+### 修复
+
+- **整站备份覆盖范围不完整（仅 33 / 90 张表）**：核验发现 `manifest.TABLES` 只包含 33 张表，站点安全设置（`site_security`）、站点策略与下发记录（`site_rule` / `site_rule_apply`）、单点登录配置与绑定（`sso_provider` / `user_identity`）、目录同步源与记录（`directory_source` / `directory_run`）、审批规则与单据（`approval_rule` / `approval_request` / `approval_decision`）、重试策略（`retry_policy`）、通知路由与静默时段（`notify_route` / `notify_silence`）、值班表与升级链（`oncall_shift` / `oncall_escalation`）、凭据治理与回滚副本（`cred_meta` / `cred_plan` / `cred_rollback` / `cred_rotation` / `cred_probe` / `cred_probe_log` / `cred_revoke`）、部署账户设置/变更/日志（`deploy_account_meta` / `deploy_account_history` / `deploy_account_log`）、事故记录/待办/时间线（`incident` / `incident_action` / `incident_event`）、用户偏好（`user_pref`）、用户邀请（`user_invite`）、恢复码（`recovery_code`）与旧操作日志（`log`）均不在归档内，整站恢复后会丢失。现全部纳入 `TABLES`（共 65 张业务表），25 张会话/队列/告警运行态与派生缓存表显式登记为 `RUNTIME_TABLES`，替换恢复时一并清空。
+  - 导入时按新账户 / 用户 / 规则 / 审批单 / 事故 ID 重映射关联键：站点键 `账户ID:zoneId`（`site_security`、`site_rule.site_ids_json`、`site_rule_apply`）、凭据键 `dns|cdn|cert:账户ID`（`cred_*`）、`deploy_account_*.acc_id`、SSO `user_identity.provider_id`、审批单 `rule_id` 与审批记录 `request_id`、事故待办/时间线 `incident_id`；SSO 客户端密钥、目录同步令牌、凭据回滚副本等密文字段随导出解密、导入按目标 `sys_key` 重新加密；`notify_silence` 非自增主键保留原值写回；合并模式下配置类表按唯一键复用现有记录不覆盖。
+  - 「包含审计日志」开关同时控制旧 `log` 操作日志；整站归档跳过 `exclude_from_site_backup` 用户的偏好、恢复码、邀请与日志记录。
+  - 新增 `check:backup-full` 并接入 CI：断言数据库全部表恰好等于 `TABLES` + `RUNTIME_TABLES` 且无交集（后续新增表漏登记会直接失败），并用真实 SQLite 对全部新增表执行导出 → 替换恢复往返，校验行数、密文解密与关联 ID 重映射；前端 `TABLE_ORDER` / `TABLE_LABEL` 与文档「备份与恢复」「核心概念」同步更新。
+- **备份任务全部失败（`EACCES: permission denied, mkdir '/app/data/tmp/export-…'`）**：备份临时目录原先固定为 `${DNSMGR_DATA_DIR}/tmp`，容器以非 root 运行时若该目录由历史版本/其他用户创建且不可写，手动备份与计划备份都会在导出暂存阶段失败。现 `tmpDir()` 会探测目录可写性，不可写时自动退回系统临时目录（按运行 UID 隔离，可用 `DNSMGR_TMP_DIR` 显式指定），临时文件清理同步覆盖新目录，导入、上传、恢复与导出暂存共享同一解析逻辑；`ensureDataDirs()` 对备份目录与临时目录做实际写入探测，权限不足时返回明确中文错误而非底层 `EACCES`。
+- `check:backup` 增加临时区不可写时回退系统临时目录、仍可写出归档、备份目录不可写时给出明确提示三组断言。
+
 ## [1.39.4] - 2026-12-26
 
 ### 修复
@@ -150,6 +161,7 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.5]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.5
 [1.39.4]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.4
 [1.39.3]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.3
 [1.39.2]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.2

@@ -299,6 +299,7 @@ Vue 运行时与 ECharts 拆为独立 chunk，升级业务代码时依赖 chunk 
 | `DNSMGR_CF_API_BASE` | 覆盖 Cloudflare API 基址，仅本地联调或自建代理使用 | 官方地址 |
 | `DNSMGR_WEB_DIR` | 前端构建产物目录 | 自动探测 |
 | `DNSMGR_DATA_DIR` | 安装配置、SQLite 数据文件、备份与审计缓冲目录 | `./data` |
+| `DNSMGR_TMP_DIR` | 备份导出 / 导入临时目录；留空优先用 `${DNSMGR_DATA_DIR}/tmp`，不可写时自动退回系统临时目录 | 自动 |
 | `DNSMGR_DATA_PERSISTENT` | 设为 `1`/`0` 显式覆盖持久化检测；用于无法读取容器挂载信息的平台 | 自动检测 |
 
 代理层注意：CDN 需保留 `Cache-Control` 与 `X-Forwarded-For` / `X-Forwarded-Proto`，并遵循源站下发的 `/api/*` 不缓存策略。`DNSMGR_TRUST_PROXY` 应填写实际代理 IP/CIDR，不要使用 `true`，否则客户端可伪造来源 IP 绕过限流。

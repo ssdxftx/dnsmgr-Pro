@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
 import { markTempActive, markTempDone, isTempActive } from './tmpRegistry.js';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { accessSync, constants, createReadStream, createWriteStream, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdir, open, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
@@ -29,13 +30,72 @@ export function backupsDir(): string {
   return path.join(dataRoot(), 'backups');
 }
 
+let tmpFallbackNotified = '';
+
+function usableDirSync(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    accessSync(dir, constants.W_OK | constants.X_OK);
+    const probe = path.join(dir, `.probe-${process.pid}-${randomBytes(4).toString('hex')}`);
+    writeFileSync(probe, '', { mode: 0o600 });
+    unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 备份临时目录：优先使用数据卷下的 tmp（容量通常更大）；
+ * 若该目录不可写（以非 root 运行时旧版本留下 root 属主的 tmp 等），
+ * 退回系统临时目录，避免整个备份功能因一个子目录权限失效。可用 DNSMGR_TMP_DIR 显式指定。
+ */
 export function tmpDir(): string {
-  return path.join(dataRoot(), 'tmp');
+  const override = String(process.env.DNSMGR_TMP_DIR || '').trim();
+  if (override) {
+    try {
+      mkdirSync(override, { recursive: true, mode: 0o700 });
+    } catch {
+      /* 交给调用方按实际路径报错 */
+    }
+    return override;
+  }
+  const preferred = path.join(dataRoot(), 'tmp');
+  if (usableDirSync(preferred)) return preferred;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'user';
+  const fallback = path.join(os.tmpdir(), `dnsmgr-tmp-${uid}`);
+  if (tmpFallbackNotified !== preferred) {
+    tmpFallbackNotified = preferred;
+    console.warn(`[backup] 数据目录临时区不可写（${preferred}），改用系统临时目录 ${fallback}`);
+  }
+  try {
+    mkdirSync(fallback, { recursive: true, mode: 0o700 });
+  } catch {
+    /* 交给调用方报错 */
+  }
+  return fallback;
+}
+
+async function ensureWritableDir(dir: string, label: string): Promise<void> {
+  try {
+    await mkdir(dir, { recursive: true });
+    const probe = path.join(dir, `.write-${process.pid}-${randomBytes(4).toString('hex')}.tmp`);
+    await writeFile(probe, '', { mode: 0o600 });
+    await unlink(probe).catch(() => undefined);
+  } catch (e: any) {
+    const reason = e?.code || e?.message || '权限不足';
+    throw new Error(`${label}不可写：${dir}（${reason}）。请检查容器运行用户对数据目录的权限`);
+  }
 }
 
 export async function ensureDataDirs(): Promise<void> {
-  await mkdir(backupsDir(), { recursive: true });
-  await mkdir(tmpDir(), { recursive: true });
+  await ensureWritableDir(backupsDir(), '备份目录');
+  const dir = tmpDir();
+  try {
+    await mkdir(dir, { recursive: true });
+  } catch (e: any) {
+    throw new Error(`备份临时目录不可写：${dir}（${e?.code || e?.message || '权限不足'}）`);
+  }
 }
 
 export interface ArchiveTableChunk {

@@ -42,6 +42,10 @@ jobs:
       - name: Backup API self-check
         run: cd backend && npm run check:backup-api
 
+      # 整站备份完整性：数据库表覆盖 + 导出/替换恢复往返（含账户 ID 重映射）
+      - name: Backup full-scope self-check
+        run: cd backend && npm run check:backup-full
+
       # 证书批量续签与 DNS 校验：重置条件、跳过原因、后台任务、挑战记录公网比对
       - name: Certificate API self-check
         run: cd backend && npm run check:cert-api

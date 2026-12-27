@@ -198,6 +198,13 @@ function siteFilter(name: string, ex: SiteExclusions) {
     if (name === 'user') return !ex.users.has(Number(row.id));
     if (name === 'user_vault') return !ex.users.has(Number(row.uid));
     if (name === 'api_key') return !ex.users.has(Number(row.uid));
+    if (name === 'user_pref' || name === 'recovery_code' || name === 'user_identity') {
+      return !ex.users.has(Number(row.uid));
+    }
+    if (name === 'user_invite') {
+      return !ex.users.has(Number(row.invited_by)) && !ex.users.has(Number(row.accepted_uid));
+    }
+    if (name === 'log') return !ex.users.has(Number(row.uid));
     if (name === 'account') return !ex.accounts.has(Number(row.id));
     if (name === 'cdn_account') return !ex.cdnAccounts.has(Number(row.id));
     if (name === 'cert_account') return !ex.certAccounts.has(Number(row.id));
@@ -519,7 +526,7 @@ async function exportBackupInner(opts: ExportOptions): Promise<ExportResult> {
           const sysKey = await getSysKey();
           for (const name of TABLES) {
             if (scope === 'user' && !USER_EXPORT_TABLES.has(name)) continue;
-            if (name === 'audit_log' && !includeLogs) continue;
+            if ((name === 'audit_log' || name === 'log') && !includeLogs) continue;
             const keep =
               scope === 'site'
                 ? siteFilter(name, siteExclusions as SiteExclusions)
@@ -591,7 +598,7 @@ async function exportBackupInner(opts: ExportOptions): Promise<ExportResult> {
 /** 启动时清理 1 小时前的上传/导出中间文件 */
 export async function cleanTmpFiles(): Promise<void> {
   const { readdir, stat, unlink, rm } = await import('node:fs/promises');
-  const dir = path.join(process.env.DNSMGR_DATA_DIR || path.resolve(process.cwd(), 'data'), 'tmp');
+  const dir = tmpDir();
   const dirs: Array<{ dir: string; onlyTmp: boolean }> = [
     { dir, onlyTmp: false },
     { dir: backupsDir(), onlyTmp: true },

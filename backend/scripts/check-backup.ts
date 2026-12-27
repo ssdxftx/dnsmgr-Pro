@@ -1,8 +1,8 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { openArchive, readArchiveHeader, writeArchive } from '../src/lib/backup/archive.js';
+import { ensureDataDirs, openArchive, readArchiveHeader, tmpDir, writeArchive } from '../src/lib/backup/archive.js';
 import { importArchive } from '../src/lib/backup/import.js';
 import { decodeStoredValue, encodeRow } from '../src/lib/backup/manifest.js';
 import { decryptWithDek, deriveKek, encryptWithDek, newDek, unwrapDek, wrapDek } from '../src/lib/vault/keys.js';
@@ -134,5 +134,41 @@ assert(unwrapDek(kek, wrapped, 8) === null, 'uid 不匹配时解包失败');
 const cipherText = encryptWithDek(dek, '{"token":"x"}');
 assert(decryptWithDek(dek, cipherText) === '{"token":"x"}', 'enc:u1: 往返');
 assert(decryptWithDek(newDek(), cipherText) === null, '错误 DEK 无法解密');
+
+// 数据卷 tmp 不可写时（如非 root 运行遇到旧版本 root 属主的 tmp）退回系统临时目录，备份仍应成功
+const blocked = await mkdtemp(path.join(os.tmpdir(), 'dnsmgr-backup-blocked-'));
+await writeFile(path.join(blocked, 'tmp'), 'occupied');
+process.env.DNSMGR_DATA_DIR = blocked;
+const fallbackTmp = tmpDir();
+assert(fallbackTmp !== path.join(blocked, 'tmp') && fallbackTmp.startsWith(os.tmpdir()), `临时区不可写时改用系统临时目录（${fallbackTmp}）`);
+const exportDir = path.join(fallbackTmp, `export-check-${randomBytes(4).toString('hex')}`);
+await mkdir(exportDir, { recursive: true, mode: 0o700 });
+await rm(exportDir, { recursive: true, force: true });
+assert(true, '备用临时目录可创建导出工作目录');
+const blockedOut = path.join(blocked, 'backups', 'blocked-tmp-test.dnsmgrbk');
+await writeArchive(
+  {
+    header: { scope: 'site', createdAt: '2026-12-27 00:00:00' },
+    tables: async function* () {
+      yield { name: 'user', columns: ['id', 'username'], rows: [{ id: 1, username: 'admin' }] };
+    },
+  },
+  key,
+  blockedOut,
+);
+assert((await readArchiveHeader(blockedOut)).header.scope === 'site', '数据卷 tmp 不可写时仍可写出归档');
+const blockedBackups = await mkdtemp(path.join(os.tmpdir(), 'dnsmgr-backup-ro-'));
+await writeFile(path.join(blockedBackups, 'backups'), 'occupied');
+process.env.DNSMGR_DATA_DIR = blockedBackups;
+let backupDirMsg = '';
+try {
+  await ensureDataDirs();
+} catch (e: any) {
+  backupDirMsg = String(e?.message || '');
+}
+assert(backupDirMsg.includes('备份目录不可写'), `备份目录不可写时给出明确提示（${backupDirMsg}）`);
+process.env.DNSMGR_DATA_DIR = dir;
+await rm(blocked, { recursive: true, force: true });
+await rm(blockedBackups, { recursive: true, force: true });
 
 console.log('\n备份与保险库自检全部通过');
