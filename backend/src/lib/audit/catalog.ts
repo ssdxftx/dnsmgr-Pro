@@ -75,6 +75,7 @@ export const AUDIT_ROUTES: Record<string, RouteMeta> = {
   'POST /api/backup/restore': { module: 'backup', action: 'backup.restore' },
   'DELETE /api/backup/jobs/:id': { module: 'backup', action: 'backup.delete', targetType: 'backup' },
   'POST /api/backup/key': { module: 'backup', action: 'backup.key.rotate' },
+  'POST /api/backup/key/reveal': { module: 'backup', action: 'backup.key.reveal' },
   'POST /api/backup/destinations': { module: 'backup', action: 'backup.destination.create' },
   'PUT /api/backup/destinations/:id': { module: 'backup', action: 'backup.destination.update' },
   'DELETE /api/backup/destinations/:id': { module: 'backup', action: 'backup.destination.delete' },

@@ -697,6 +697,7 @@ check('校验按后端 dryRun 逐表列行数', /verifyTables/.test(bkModel) && 
 check('执行需要确认文本与登录密码（RESTORE / REPLACE）', /requiredConfirm/.test(bkModel) && /'RESTORE'/.test(bkModel) && /'REPLACE'/.test(bkModel) && /confirmTxt\.value !== needConfirm/.test(bkView) && /password: pwd\.value/.test(bkView));
 check('替换恢复后提示会话失效，不自动发请求跳走', /sessionInvalid/.test(bkView) && /重新登录/.test(bkView) && /m !== 'replace'/.test(bkView));
 check('密钥只显示 configured / managedByEnv', /configured: boolean; managedByEnv: boolean/.test(bkModel) && /key\.managedByEnv/.test(bkView) && !/rotatedAt|\.algo\b/.test(bkModel));
+check('跨站点恢复：可查看源站点密钥并在恢复文件时填写归档密钥', /api\('POST', '\/backup\/key\/reveal'/.test(bkView) && /fields\.backup_key = archiveKey\.value/.test(bkView) && /reverifyFile/.test(bkView) && /keyNeeded/.test(bkView) && /keys?ForArchive[\s\S]*explicitKeys|parseBackupKeys/.test(bkRoute) && /parseBackupKeys/.test(read(join(ROOT, '..', 'backend/src/lib/backup/key.ts'))) && /'\/api\/backup\/key\/reveal'/.test(mockSrc88));
 check('计划用真实字段，启停走 PUT 带 enabled 与密码', /hour: number;\s*minute: number;\s*weekday: number/.test(bkModel) && /keep_count/.test(bkView) && /keep_days/.test(bkView) && /enabled: next/.test(bkView) && /password: pw/.test(bkView));
 check('目的地用 webdav / s3 字段与 last_test_ok / last_test_msg', /DestType = 'webdav' \| 's3'/.test(bkModel) && /last_test_ok/.test(bkModel) && /last_test_msg/.test(bkView) && /password: pw/.test(bkView));
 const mBlocks = (/export const TABLES = \[([\s\S]*?)\] as const;/.exec(manifestSrc) || ['', ''])[1];

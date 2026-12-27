@@ -9,7 +9,7 @@ import { getSysKey } from '../config.js';
 import { setSecretKey } from '../lib/secret.js';
 import { importArchive } from '../lib/backup/import.js';
 import { setMaintenance } from '../lib/backup/maintenance.js';
-import { keyForArchive } from '../lib/backup/key.js';
+import { keyForArchive, parseBackupKey } from '../lib/backup/key.js';
 import { fieldValue, saveUpload, releaseTemp } from '../lib/backup/upload.js';
 import { revokeSetupToken, verifySetupToken } from '../lib/setupToken.js';
 import { publicError } from '../lib/util.js';
@@ -175,8 +175,9 @@ export default async function setupRoutes(app: FastifyInstance) {
       const rawKey = fieldValue(up.fields, 'backup_key');
       let key: Buffer;
       if (rawKey) {
-        key = Buffer.from(String(rawKey), 'base64url');
-        if (key.length !== 32) return { code: -1, msg: '备份密钥格式不正确（需为 32 字节 Base64URL）' };
+        const parsed = parseBackupKey(String(rawKey));
+        if (!parsed) return { code: -1, msg: '备份密钥格式不正确（需为 32 字节 Base64URL）' };
+        key = parsed;
       } else {
         // 安装向导本身是一次性令牌保护的受信任通道，允许导入口令加密的整站归档
         key = await keyForArchive(tmp, pass ? String(pass) : undefined, { allowPassphraseForSite: true });

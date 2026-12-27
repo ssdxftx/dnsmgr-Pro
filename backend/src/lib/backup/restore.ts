@@ -15,6 +15,8 @@ export interface RestoreOptions {
   fileName: string;
   mode: 'replace' | 'merge';
   actor: { uid: number; username: string };
+  /** 跨站点恢复时由调用方提供的归档密钥；不传则按当前/历史备份密钥匹配 */
+  key?: Buffer;
 }
 
 interface RunOptions {
@@ -33,6 +35,7 @@ export async function restoreBackup(opts: RestoreOptions): Promise<any> {
     fileName: opts.fileName,
     mode: opts.mode,
     actor: opts.actor,
+    key: opts.key,
   });
 }
 
@@ -94,8 +97,9 @@ async function runRestore(opts: RunOptions): Promise<any> {
     const snapshot = await exportBackup({ scope: 'site', kind: 'pre_restore', includeLogs: true, forceFull: true });
     setRestoreStatus({ stage: 'import', message: `快照 ${snapshot.file} 已生成，正在导入` });
 
-    // 使用归档头匹配当前/历史密钥，避免轮换后旧备份无法在线恢复并卡在维护模式
-    const key = opts.key ?? (await keyForArchive(archivePath));
+    // 使用归档头匹配当前/历史密钥，避免轮换后旧备份无法在线恢复并卡在维护模式；
+    // 跨站点恢复时用调用方提供的密钥，并同样先校验归档头 check
+    const key = await keyForArchive(archivePath, undefined, opts.key ? { explicitKeys: [opts.key] } : {});
     if (!key) throw new Error('未设置备份密钥，无法恢复');
     const report = await importArchive(archivePath, {
       key,

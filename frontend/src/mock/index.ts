@@ -10932,7 +10932,12 @@ export function installMock() {
         const mode = String(fd.get('mode') || 'merge');
         const password = String(fd.get('password') || '');
         const confirm = String(fd.get('confirm') || '');
+        const backupKey = String(fd.get('backup_key') || '').trim();
         const scope = fname.startsWith('user-') ? 'user' : 'site';
+        // 模拟跨站点归档：文件名带 remote 且未填写导出站点的备份密钥时无法解密
+        if (/remote/i.test(fname) && !backupKey) {
+          return json({}, -1, '备份密钥不匹配：该归档由其他站点导出，请在恢复文件时填写导出站点的备份密钥（源站点：「备份与恢复 → 加密密钥 → 查看密钥」）');
+        }
         const report = {
           scope, mode, dryRun, tables: backupVerifyTables(), config: { updated: 0, skipped: 0 },
           warnings: scope === 'user' ? ['个人备份中的全局数据已忽略：domain、cert_order'] : [],
@@ -10988,6 +10993,12 @@ export function installMock() {
           addtime: bpAt(new Date()),
         });
         return json({ id }, 0, '已保存');
+      }
+
+      if (path === '/api/backup/key/reveal') {
+        if (!body?.password) return json({}, -1, '请输入登录密码，或先调用 /api/auth/reauth 获取 X-Reauth-Token');
+        if (!BACKUP_KEY.configured) return json({}, -1, '还没有备份密钥，请先生成备份密钥或导出一次备份');
+        return json({ key: 'bW9jay1iYWNrdXAta2V5LWRlbW8tMzItYnl0ZXMtMDE', history: ['bW9jay1iYWNrdXAta2V5LW9sZC0zMi1ieXRlcy0wMg'] }, 0, '已读取');
       }
 
       if (path === '/api/backup/key') {

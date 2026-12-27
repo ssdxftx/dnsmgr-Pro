@@ -2,6 +2,16 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.6] - 2026-12-27
+
+### 修复
+
+- **整站备份无法在其他站点恢复**：整站归档用导出站点的备份密钥加密，而密钥不随归档保存；此前页面既不提供查看/导出密钥的入口，目标站点上传归档时也没有填写源站点密钥的地方，只能靠相同的当前/历史密钥匹配，换站点必然报「备份密钥不匹配」。现补齐跨站点恢复链路：
+  - 新增 `POST /api/backup/key/reveal`（仅超级管理员、需再次输入登录密码、分布式限频并写审计），返回当前密钥与最近轮换的历史密钥；「加密密钥」卡片新增「查看密钥」弹窗，支持逐项复制、复制全部历史密钥、下载 `dnsmgr-backup-key.txt`。
+  - `/api/backup/import`、`/api/backup/restore`、`/api/backup/restore/verify` 支持显式传入 `backup_key`（兼容 Base64URL / 标准 Base64 与多行多把密钥），与归档头校验值匹配后即可解密；目标站点原有备份密钥不会被归档覆盖；错误提示直接指引到源站点「备份与恢复 → 加密密钥 → 查看密钥」；安装向导同步兼容标准 Base64。
+  - 上传归档预检遇到其他站点的归档时保留已选文件并展开「归档密钥」输入区，粘贴密钥后点「用此密钥校验」即可继续替换/合并恢复。
+  - `check:backup-full` 增加跨站点密钥匹配与解析断言，`check:backup-api` 增加上传导入携带源密钥预检、密钥查看权限/密码校验断言，`check-shell` 增加界面与接口断言；文档《备份与恢复》补充跨站点恢复步骤。
+
 ## [1.39.5] - 2026-12-27
 
 ### 修复
@@ -161,6 +171,7 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.6]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.6
 [1.39.5]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.5
 [1.39.4]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.4
 [1.39.3]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.3

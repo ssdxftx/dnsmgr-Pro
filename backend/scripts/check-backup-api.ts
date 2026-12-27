@@ -10,6 +10,7 @@
 // 断言在真实 SQLite + 真实归档文件上跑，全程 app.inject。
 
 import { mkdtemp, writeFile, stat } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -117,8 +118,10 @@ await db.query(
 const Fastify = (await import('fastify')).default;
 const jwt = (await import('@fastify/jwt')).default;
 const backupRoutes = (await import('../src/routes/backup.js')).default;
+const multipart = (await import('@fastify/multipart')).default;
 const app = Fastify();
 await app.register(jwt, { secret: 'test-secret-'.padEnd(40, 'x') });
+await app.register(multipart, { limits: { fileSize: 200 * 1024 * 1024 } });
 let currentUser: any = { uid: adminId, username: 'admin', level: 2, is_super: 1 };
 app.decorate('authenticate', async (req: any) => {
   req.user = { ...currentUser };
@@ -174,9 +177,55 @@ const corrupt = (await post('/api/backup/restore/verify', { jobId: 904 })).json(
 assert(corrupt.code === -1 && !!corrupt.msg, `损坏文件被拒绝：${corrupt.msg}`);
 
 // 密钥不匹配：换掉当前密钥后旧归档不能用（历史密钥里没有保留这把）
-await config.configSet('backup_key', randomBytes(32).toString('base64url'));
+const otherKey = randomBytes(32);
+await config.configSet('backup_key', otherKey.toString('base64url'));
 const wrongKey = (await post('/api/backup/restore/verify', { jobId: 900 })).json();
 assert(wrongKey.code === -1 && wrongKey.msg.includes('密钥'), `密钥不匹配被拒绝：${wrongKey.msg}`);
+// 跨站点恢复：在目标站点（密钥不同）填入源站点备份密钥即可校验
+const crossOk = (await post('/api/backup/restore/verify', { jobId: 900, backup_key: key.toString('base64url') })).json();
+assert(crossOk.code === 0 && crossOk.data.totalRows === 3, '填写源站点备份密钥后可跨站点校验归档');
+const crossStd = (await post('/api/backup/restore/verify', { jobId: 900, backup_key: key.toString('base64') })).json();
+assert(crossStd.code === 0, '标准 Base64 格式的备份密钥同样可用');
+const crossBadFormat = (await post('/api/backup/restore/verify', { jobId: 900, backup_key: 'not-a-key' })).json();
+assert(crossBadFormat.code === -1 && crossBadFormat.msg.includes('格式'), `非法密钥格式被拒绝：${crossBadFormat.msg}`);
+const crossWrong = (await post('/api/backup/restore/verify', { jobId: 900, backup_key: randomBytes(32).toString('base64url') })).json();
+assert(crossWrong.code === -1 && crossWrong.msg.includes('不匹配'), `填错密钥被拒绝并提示：${crossWrong.msg}`);
+
+// 上传文件导入：跨站点归档在目标站点密钥不同时，填写源站点备份密钥即可通过预检
+function multipartImport(fields: Record<string, string>, fileName: string, body: Buffer): Promise<any> {
+  const boundary = '----dnsmgrcheck' + randomBytes(6).toString('hex');
+  const parts: Buffer[] = [];
+  for (const [k, v] of Object.entries(fields)) {
+    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`));
+  }
+  parts.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    ),
+  );
+  parts.push(body);
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`));
+  return app
+    .inject({
+      method: 'POST',
+      url: '/api/backup/import',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: Buffer.concat(parts),
+    })
+    .then((r) => r.json());
+}
+const archiveBody = readFileSync(file);
+const upNoKey = await multipartImport({ dry_run: 'true', mode: 'merge' }, 'site-cross.dnsmgrbk', archiveBody);
+assert(upNoKey.code === -1 && upNoKey.msg.includes('其他站点'), `上传跨站点归档未填密钥被拒绝：${upNoKey.msg}`);
+const upPath = upNoKey.msg || '';
+assert(upPath.includes('查看密钥'), '上传跨站点归档的报错提示去哪里取密钥');
+const upOk = await multipartImport(
+  { dry_run: 'true', mode: 'merge', backup_key: key.toString('base64url') },
+  'site-cross.dnsmgrbk',
+  archiveBody,
+);
+assert(upOk.code === 0 && upOk.data?.dryRun === true && upOk.data?.tables?.user?.inserted === 2, '上传跨站点归档填写源密钥后通过预检');
+assert(upOk.data?.tables?.domain?.inserted === 1, '预检结果包含归档表行数');
 await config.configSet('backup_key', key.toString('base64url'));
 const restored = (await post('/api/backup/restore/verify', { jobId: 900 })).json();
 assert(restored.code === 0, '换回原密钥后校验恢复通过');
@@ -184,6 +233,19 @@ assert(restored.code === 0, '换回原密钥后校验恢复通过');
 currentUser = { uid: 2, username: 'viewer', level: 1, is_super: 0 };
 const vDenied = await post('/api/backup/restore/verify', { jobId: 900 });
 assert(vDenied.statusCode === 403 && vDenied.json().code === -1, '普通用户校验被 403 拒绝');
+
+// ================= 3. 查看备份密钥（跨站点恢复用） =================
+currentUser = { uid: adminId, username: 'admin', level: 2, is_super: 0 };
+const rvNonSuper = await post('/api/backup/key/reveal', { password: 'password123' });
+assert(rvNonSuper.statusCode === 403 && rvNonSuper.json().code === -1, '非超级管理员不能查看备份密钥');
+currentUser = { uid: adminId, username: 'admin', level: 2, is_super: 1 };
+const rvNoPw = (await post('/api/backup/key/reveal', {})).json();
+assert(rvNoPw.code === -1 && /密码|确认/.test(rvNoPw.msg), '查看备份密钥必须再次确认登录密码');
+const rvBadPw = (await post('/api/backup/key/reveal', { password: 'wrong-password' })).json();
+assert(rvBadPw.code === -1, '登录密码错误不能查看备份密钥');
+const rvOk = (await post('/api/backup/key/reveal', { password: 'password123' })).json();
+assert(rvOk.code === 0 && rvOk.data.key === key.toString('base64url'), '超级管理员确认密码后可读取当前备份密钥');
+assert(Array.isArray(rvOk.data.history) && !rvOk.data.history.includes(rvOk.data.key), '返回历史密钥且不与当前密钥重复');
 
 await app.close();
 console.log('\n备份页面接口自检全部通过');

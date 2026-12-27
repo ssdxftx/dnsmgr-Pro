@@ -275,6 +275,32 @@
                 <em>{{ fmtSize(upFile.size) }}</em>
                 <button class="linkbtn" @click="clearUpload">移除</button>
               </div>
+              <div v-if="upFile" class="rs-key" :class="{ need: keyNeeded }">
+                <div class="rs-key-h">
+                  <KeyOutline />
+                  <b>归档密钥</b>
+                  <em v-if="keyNeeded">该归档来自其他站点，请填写导出站点的备份密钥</em>
+                  <em v-else>只恢复其他站点导出的归档时需要填写</em>
+                </div>
+                <div class="rs-key-row">
+                  <input
+                    v-model.trim="archiveKey"
+                    type="password"
+                    autocomplete="off"
+                    placeholder="源站点「备份与恢复 → 加密密钥 → 查看密钥」中的密钥"
+                    @keyup.enter="reverifyFile"
+                  />
+                  <AButton
+                    size="sm"
+                    :loading="phase === 'verifying'"
+                    :disabled="phase === 'verifying' || !archiveKey"
+                    @click="reverifyFile"
+                  >
+                    用此密钥校验
+                  </AButton>
+                </div>
+                <p v-if="keyErr" class="rs-key-err"><WarningOutline />{{ keyErr }}</p>
+              </div>
             </div>
           </div>
 
@@ -478,14 +504,19 @@
             <span v-else class="chip neutral">站点密钥</span>
           </div>
           <div class="key-meta">归档用 AES-256-GCM 加密；轮换后旧密钥保留最近 5 把，用于解密历史备份。</div>
-          <AButton class="key-act" :disabled="!data || data.key.managedByEnv" @click="ask({ kind: 'rotateKey' })">
-            <RefreshOutline />{{ data?.key.configured ? '轮换密钥' : '生成密钥' }}
-          </AButton>
+          <div class="key-acts">
+            <AButton class="key-act" :disabled="!data?.key.configured || data.key.managedByEnv" @click="openReveal">
+              <EyeOutline />查看密钥
+            </AButton>
+            <AButton class="key-act" :disabled="!data || data.key.managedByEnv" @click="ask({ kind: 'rotateKey' })">
+              <RefreshOutline />{{ data?.key.configured ? '轮换密钥' : '生成密钥' }}
+            </AButton>
+          </div>
           <p v-if="data?.key.managedByEnv" class="key-note">
-            当前密钥由环境变量 <code>DNSMGR_BACKUP_KEY</code> 托管，只能在服务端更换该变量并重启。
+            当前密钥由环境变量 <code>DNSMGR_BACKUP_KEY</code> 托管，只能在服务端更换该变量并重启；跨站点恢复请从部署配置中取出该值。
           </p>
           <p v-else class="key-note">
-            密钥单独存在配置表里，不写进备份文件；轮换仅超级管理员可执行，且需要再次输入登录密码。
+            密钥单独存在配置表里，不写进备份文件。跨站点恢复时，需要在目标站点上传归档后填入这里的密钥；查看与轮换仅超级管理员可执行，且需要再次输入登录密码。
           </p>
         </div>
       </aside>
@@ -557,6 +588,61 @@
         >
           {{ actBusy ? '处理中…' : actMeta.confirmText }}
         </AButton>
+      </template>
+    </AppModal>
+
+    <!-- 查看备份密钥 -->
+    <AppModal
+      v-if="revealOpen"
+      title="备份密钥"
+      subtitle="跨站点恢复时填入目标站点的归档密钥"
+      :icon="KeyOutline"
+      size="md"
+      :busy="revealBusy"
+      @close="closeReveal"
+    >
+      <div v-if="!revealed" class="bk-form">
+        <p class="bk-hint">备份密钥等同于整站归档的解密口令。查看仅超级管理员可执行，并需要再次输入登录密码；操作会写入审计日志。</p>
+        <label class="bk-fld">
+          <span>登录密码</span>
+          <input
+            v-model="revealPwd"
+            type="password"
+            autocomplete="current-password"
+            placeholder="再次输入登录密码以确认"
+            @keyup.enter="doReveal"
+          />
+        </label>
+        <div v-if="revealErr" class="fld-err">{{ revealErr }}</div>
+      </div>
+      <div v-else class="kr">
+        <div class="kr-warn">
+          <WarningOutline />
+          <span>只拿到备份文件、没有这把密钥，其他站点无法解密。跨站点恢复时，在目标站点上传归档后把密钥填进「归档密钥」并重新校验。</span>
+        </div>
+        <div class="kr-item">
+          <div class="kr-head">
+            <b>当前密钥</b>
+            <button class="linkbtn" @click="copySecret(revealed.key, '当前备份密钥')"><CopyOutline />复制</button>
+          </div>
+          <code class="kr-code">{{ revealed.key }}</code>
+        </div>
+        <div v-if="revealed.history.length" class="kr-item">
+          <div class="kr-head">
+            <b>历史密钥 <em>轮换前的旧归档使用</em></b>
+            <button class="linkbtn" @click="copySecret(revealed.history.join('\n'), '历史备份密钥')"><CopyOutline />复制全部</button>
+          </div>
+          <code v-for="(k, i) in revealed.history" :key="k" class="kr-code">{{ k }}</code>
+        </div>
+        <div class="kr-actions">
+          <button class="linkbtn" @click="downloadKeyFile"><DownloadOutline />下载密钥文件</button>
+        </div>
+      </div>
+      <template #foot>
+        <span style="flex: 1" />
+        <AButton v-if="!revealed" :disabled="revealBusy" @click="closeReveal">取消</AButton>
+        <AButton v-if="!revealed" variant="primary" :loading="revealBusy" :disabled="revealBusy" @click="doReveal">查看</AButton>
+        <AButton v-else variant="primary" @click="closeReveal">关闭</AButton>
       </template>
     </AppModal>
 
@@ -708,8 +794,11 @@ import {
   CheckmarkCircleOutline,
   CheckmarkOutline,
   CloudUploadOutline,
+  CopyOutline,
   DocumentTextOutline,
   DownloadOutline,
+  EyeOutline,
+  KeyOutline,
   LockClosedOutline,
   PlayOutline,
   RefreshOutline,
@@ -922,6 +1011,9 @@ type Phase = 'idle' | 'verifying' | 'ready' | 'running' | 'done';
 const phase = ref<Phase>('idle');
 const selJobId = ref<number | null>(null);
 const upFile = ref<File | null>(null);
+const archiveKey = ref('');
+const keyNeeded = ref(false);
+const keyErr = ref('');
 const checkRes = ref<VerifyResult | null>(null);
 const mode = ref<RestoreMode>('replace');
 const confirmTxt = ref('');
@@ -986,6 +1078,9 @@ function resetRestore() {
   stopStatusPoll();
   phase.value = 'idle';
   selJobId.value = null;
+  archiveKey.value = '';
+  keyNeeded.value = false;
+  keyErr.value = '';
   checkRes.value = null;
   mode.value = 'replace';
   confirmTxt.value = '';
@@ -1017,6 +1112,9 @@ async function callVerify(job: BackupJob) {
 
 function selectJob(j: BackupJob) {
   upFile.value = null;
+  archiveKey.value = '';
+  keyNeeded.value = false;
+  keyErr.value = '';
   selJobId.value = j.id;
   mode.value = 'replace';
   confirmTxt.value = '';
@@ -1048,19 +1146,35 @@ async function callVerifyFile(file: File) {
   phase.value = 'verifying';
   checkRes.value = null;
   errMsg.value = '';
+  keyErr.value = '';
   done.value = null;
   try {
-    const res: any = await uploadImport(file, { dry_run: 'true', mode: 'merge' });
+    const fields: Record<string, string> = { dry_run: 'true', mode: 'merge' };
+    if (archiveKey.value) fields.backup_key = archiveKey.value;
+    const res: any = await uploadImport(file, fields);
     if (res?.code !== 0) throw new Error(res?.msg || '预检失败');
     const vr = verifyFromImport(res.data, file.name, file.size);
     checkRes.value = normalizeVerify(vr);
     phase.value = 'ready';
+    keyNeeded.value = false;
     if (vr.scope !== 'site') appToast.warn('该文件不是整站备份，本页只支持恢复整站（site）归档');
   } catch (e: any) {
     phase.value = 'idle';
+    const msg = String(e?.message || '请检查文件后重试');
+    if (/密钥/.test(msg)) {
+      // 跨站点归档：保留已选文件，等待填写导出站点的备份密钥后重新校验
+      keyNeeded.value = true;
+      keyErr.value = msg;
+      return;
+    }
     upFile.value = null;
-    appToast.error(`预检失败：${e?.message || '请检查文件后重试'}`);
+    appToast.error(`预检失败：${msg}`);
   }
+}
+
+function reverifyFile() {
+  if (!upFile.value || phase.value === 'verifying') return;
+  callVerifyFile(upFile.value);
 }
 
 function onFile(e: Event) {
@@ -1073,6 +1187,9 @@ function onFile(e: Event) {
     return;
   }
   upFile.value = f;
+  archiveKey.value = '';
+  keyNeeded.value = false;
+  keyErr.value = '';
   selJobId.value = null;
   mode.value = 'replace';
   confirmTxt.value = '';
@@ -1085,6 +1202,9 @@ function onFile(e: Event) {
 
 function clearUpload() {
   upFile.value = null;
+  archiveKey.value = '';
+  keyNeeded.value = false;
+  keyErr.value = '';
   resetRestore();
 }
 
@@ -1134,6 +1254,7 @@ async function doRestore() {
     if (fromFile && file) {
       const fields: Record<string, string> = { mode: m, password: pwd.value };
       if (m === 'replace') fields.confirm = confirmTxt.value;
+      if (archiveKey.value) fields.backup_key = archiveKey.value;
       res = await uploadImport(file, fields);
     } else {
       res = await api('POST', '/backup/restore', {
@@ -1361,6 +1482,102 @@ async function runAct() {
   } finally {
     actBusy.value = false;
   }
+}
+
+/* ---------------- 查看 / 导出备份密钥 ---------------- */
+const revealOpen = ref(false);
+const revealPwd = ref('');
+const revealErr = ref('');
+const revealBusy = ref(false);
+const revealed = ref<{ key: string; history: string[] } | null>(null);
+
+function openReveal() {
+  if (!data.value?.key.configured || data.value.key.managedByEnv) return;
+  revealPwd.value = '';
+  revealErr.value = '';
+  revealed.value = null;
+  revealOpen.value = true;
+}
+
+function closeReveal() {
+  revealOpen.value = false;
+  revealPwd.value = '';
+  revealErr.value = '';
+  revealed.value = null;
+  revealBusy.value = false;
+}
+
+async function doReveal() {
+  if (revealBusy.value) return;
+  if (!revealPwd.value) {
+    revealErr.value = '请输入登录密码以确认此操作';
+    return;
+  }
+  revealBusy.value = true;
+  revealErr.value = '';
+  try {
+    const res: any = await api('POST', '/backup/key/reveal', { password: revealPwd.value });
+    if (res?.code !== 0) {
+      revealErr.value = res?.msg || '查看失败';
+      return;
+    }
+    revealed.value = {
+      key: String(res.data?.key || ''),
+      history: Array.isArray(res.data?.history) ? res.data.history.map(String) : [],
+    };
+    revealPwd.value = '';
+  } catch (e: any) {
+    revealErr.value = String(e?.message || '查看失败');
+  } finally {
+    revealBusy.value = false;
+  }
+}
+
+async function copySecret(text: string, label: string) {
+  if (!text) return;
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+    await navigator.clipboard.writeText(text);
+    toast(`${label}已复制`);
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) throw new Error('copy failed');
+      toast(`${label}已复制`);
+    } catch {
+      appToast.warn('浏览器未授权剪贴板，请手动选中密钥复制');
+    }
+  }
+}
+
+function downloadKeyFile() {
+  const v = revealed.value;
+  if (!v) return;
+  const lines = [
+    '# DNSMGR 备份密钥',
+    `# 导出时间：${new Date().toLocaleString('zh-CN')}`,
+    '# 跨站点恢复时，在目标站点上传归档后把下面的密钥填入「归档密钥」',
+    `当前密钥：${v.key}`,
+  ];
+  for (const k of v.history) lines.push(`历史密钥：${k}`);
+  const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'dnsmgr-backup-key.txt';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('密钥文件已开始下载');
 }
 
 /* ---------------- 存储目标表单 ---------------- */
@@ -1991,6 +2208,150 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
 }
 
+.rs-key {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.rs-key.need {
+  border-color: color-mix(in srgb, var(--warn) 46%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+.rs-key-h {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+.rs-key-h svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  stroke: var(--accent);
+  fill: none;
+  stroke-width: 1.7;
+}
+.rs-key-h b {
+  font-weight: 600;
+  color: var(--text);
+}
+.rs-key-h em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-3);
+}
+.rs-key.need .rs-key-h em {
+  color: var(--warn);
+}
+.rs-key-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+.rs-key-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.rs-key-row input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+}
+.rs-key-err {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 7px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--danger);
+}
+.rs-key-err svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  margin-top: 2px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+}
+
+.kr {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kr-warn {
+  display: flex;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 34%, transparent);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+.kr-warn svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  margin-top: 2px;
+  stroke: var(--warn);
+  fill: none;
+  stroke-width: 1.8;
+}
+.kr-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kr-head b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.kr-head b em {
+  margin-left: 6px;
+  font-style: normal;
+  font-weight: 400;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.kr-code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.kr-actions {
+  display: flex;
+  gap: 12px;
+}
+
 .rs-loading {
   display: flex;
   align-items: center;
@@ -2526,11 +2887,18 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   color: var(--text-4);
 }
-.key-act {
+.key-acts {
+  display: flex;
+  gap: 8px;
   margin: 11px 18px 0;
+}
+.key-act {
+  margin: 0;
   height: 28px;
   font-size: 11px;
   gap: 5px;
+  flex: 1 1 0;
+  min-width: 0;
 }
 .key-note {
   margin: 9px 18px 14px;

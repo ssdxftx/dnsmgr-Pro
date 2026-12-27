@@ -6,6 +6,7 @@
 //      导出 → 替换恢复往返，校验行数、密文字段与账户 ID 重映射。
 
 import { mkdtemp } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -27,7 +28,12 @@ const db = await import('../src/db.js');
 const { migrate } = await import('../src/migrate.js');
 const { exportBackup } = await import('../src/lib/backup/export.js');
 const { importArchive } = await import('../src/lib/backup/import.js');
-const { getBackupKey } = await import('../src/lib/backup/key.js');
+const {
+  getBackupKey,
+  keyForArchive,
+  parseBackupKey,
+  parseBackupKeys,
+} = await import('../src/lib/backup/key.js');
 const { backupsDir } = await import('../src/lib/backup/archive.js');
 const { encryptText, decryptText } = await import('../src/lib/secret.js');
 const { configSet, configGet } = await import('../src/config.js');
@@ -128,11 +134,45 @@ for (const t of expected) assert(exported.stats.tables[t]?.rows >= 1, `归档包
 assert(exported.stats.tables.log.rows === 1, '归档包含操作日志');
 assert(exported.stats.tables.site_security.rows === 1 && exported.stats.tables.notify_silence.rows === 1, '站点安全设置与静默时段按行写入');
 
-// ================= 4. 替换恢复并校验 =================
-const key = await getBackupKey();
-assert(!!key, '备份密钥可用');
+// ================= 4. 跨站点密钥匹配 =================
+const sourceKey = await getBackupKey();
+assert(!!sourceKey, '源站点备份密钥可用');
 const file = path.join(backupsDir(), exported.file);
-const report = await importArchive(file, { key: key!, mode: 'replace', trusted: true, actor: { uid, username: 'admin' }, invalidateSessions: true });
+assert(parseBackupKey(sourceKey!.toString('base64url'))?.equals(sourceKey!) === true, 'parseBackupKey 解析 Base64URL');
+assert(parseBackupKey(sourceKey!.toString('base64'))?.equals(sourceKey!) === true, 'parseBackupKey 解析标准 Base64');
+assert(parseBackupKey(`  ${sourceKey!.toString('base64url')}  `)?.equals(sourceKey!) === true, 'parseBackupKey 忽略首尾空白');
+assert(parseBackupKey(sourceKey!.toString('hex')) === null, 'parseBackupKey 拒绝非 32 字节格式');
+const otherKey = randomBytes(32);
+assert(
+  parseBackupKeys(`${otherKey.toString('base64url')}\n${sourceKey!.toString('base64url')}`).length === 2,
+  'parseBackupKeys 支持多行粘贴多把密钥',
+);
+assert(
+  parseBackupKeys(`# DNSMGR 备份密钥\n当前密钥：${sourceKey!.toString('base64url')}\n历史密钥：${otherKey.toString('base64url')}`).length === 2,
+  'parseBackupKeys 可直接粘贴密钥文件文本',
+);
+// 目标站点用自己的备份密钥时，默认无法解密其他站点的归档
+await configSet('backup_key', otherKey.toString('base64url'));
+let mismatch = '';
+try {
+  await keyForArchive(file);
+} catch (e: any) {
+  mismatch = String(e?.message || '');
+}
+assert(/备份密钥不匹配/.test(mismatch) && /查看密钥/.test(mismatch), `默认匹配失败时提示跨站点填写源密钥（${mismatch}）`);
+let wrongExplicit = '';
+try {
+  await keyForArchive(file, undefined, { explicitKeys: [otherKey] });
+} catch (e: any) {
+  wrongExplicit = String(e?.message || '');
+}
+assert(/备份密钥不匹配/.test(wrongExplicit), '显式填写错误密钥时明确报不匹配');
+const matched = await keyForArchive(file, undefined, { explicitKeys: [otherKey, sourceKey!] });
+assert(matched.equals(sourceKey!), '显式提供源站点密钥后成功匹配归档');
+
+// ================= 5. 替换恢复并校验 =================
+const key = sourceKey!;
+const report = await importArchive(file, { key, mode: 'replace', trusted: true, actor: { uid, username: 'admin' }, invalidateSessions: true });
 assert(report.warnings.length === 0, `恢复无警告（${report.warnings.join('；') || '无'}）`);
 
 async function count(name: string): Promise<number> {
@@ -142,6 +182,7 @@ for (const t of expected) assert((await count(t)) >= 1, `恢复后 ${t} 有数�
 assert((await count('log')) === 1, '操作日志恢复');
 assert((await count('rate_limit')) === 0, '运行态 rate_limit 被清空');
 assert((await configGet('site_name', '', true)) === '哨兵站点标题', '自定义系统配置恢复');
+assert((await getBackupKey())?.equals(otherKey) === true, '目标站点自己的备份密钥不被归档覆盖');
 
 const newDns = Number(((await db.query(`SELECT id FROM ${T('account')} WHERE name = 'dns-sentinel'`)) as any[])[0]?.id || 0);
 const newCdn = Number(((await db.query(`SELECT id FROM ${T('cdn_account')} WHERE name = 'cdn-sentinel'`)) as any[])[0]?.id || 0);

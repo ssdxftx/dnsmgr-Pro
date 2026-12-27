@@ -16,7 +16,15 @@ import {
 import { exportBackup } from '../lib/backup/export.js';
 import { importArchive } from '../lib/backup/import.js';
 import { applyBackupRetention, applyScheduleRetention } from '../lib/backup/retention.js';
-import { hasBackupKey, rotateBackupKey, keyForArchive } from '../lib/backup/key.js';
+import {
+  backupKeyManagedByEnv,
+  getBackupKey,
+  getBackupKeyHistory,
+  hasBackupKey,
+  keyForArchive,
+  parseBackupKeys,
+  rotateBackupKey,
+} from '../lib/backup/key.js';
 import { getRestoreStatus, isMaintenance, setMaintenance } from '../lib/backup/maintenance.js';
 import { restoreBackup, restoreFromArchive } from '../lib/backup/restore.js';
 import { withDistributedLockResult } from '../lib/scheduler/distLock.js';
@@ -204,7 +212,12 @@ export default async function backupRoutes(app: FastifyInstance) {
     try {
       const { header, fileSize } = await readArchiveHeader(file);
       if (String(header.scope || '') !== 'site') return { code: -1, msg: '仅支持校验整站备份' };
-      const key = await keyForArchive(file);
+      const rawKey = String(b.backup_key || '').trim();
+      const explicitKeys = rawKey ? parseBackupKeys(rawKey) : [];
+      if (rawKey && !explicitKeys.length) {
+        return { code: -1, msg: '备份密钥格式不正确（需为 32 字节 Base64URL）' };
+      }
+      const key = await keyForArchive(file, undefined, explicitKeys.length ? { explicitKeys } : {});
       const report = await importArchive(file, {
         key,
         mode: 'merge',
@@ -422,7 +435,16 @@ export default async function backupRoutes(app: FastifyInstance) {
       if (archiveScope === 'site' && header.kdf?.algo === 'scrypt') {
         return reply.code(400).send({ code: -1, msg: '整站归档不支持口令加密，请使用站点备份密钥导出的归档' });
       }
-      const key = await keyForArchive(tmp, fields.passphrase ? String(fields.passphrase) : undefined);
+      const rawArchiveKey = String(fields.backup_key || '').trim();
+      const explicitKeys = rawArchiveKey ? parseBackupKeys(rawArchiveKey) : [];
+      if (rawArchiveKey && !explicitKeys.length) {
+        return reply.code(400).send({ code: -1, msg: '备份密钥格式不正确（需为 32 字节 Base64URL）' });
+      }
+      const key = await keyForArchive(
+        tmp,
+        fields.passphrase ? String(fields.passphrase) : undefined,
+        explicitKeys.length ? { explicitKeys } : {},
+      );
       if (mode === 'replace' && archiveScope !== 'site') {
         return reply.code(400).send({ code: -1, msg: 'replace 模式仅支持整站备份' });
       }
@@ -586,11 +608,15 @@ export default async function backupRoutes(app: FastifyInstance) {
     if (!job?.file_name) return { code: -1, msg: '请选择要恢复的备份' };
     if (String(job.scope) !== 'site') return { code: -1, msg: '仅支持恢复整站备份' };
 
+    const rawRtKey = String(b.backup_key || '').trim();
+    const rtKeys = rawRtKey ? parseBackupKeys(rawRtKey) : [];
+    if (rawRtKey && !rtKeys.length) return { code: -1, msg: '备份密钥格式不正确（需为 32 字节 Base64URL）' };
     try {
       const r = await restoreBackup({
         fileName: String(job.file_name),
         mode: restoreMode,
         actor: { uid: Number(req.user.uid), username: String(req.user.username || '') },
+        key: rtKeys[0],
       });
       audit(req, { module: 'backup', action: 'backup.restore', summary: `在线恢复：${job.file_name}` });
       return { code: 0, msg: '恢复完成', data: r };
@@ -630,6 +656,30 @@ export default async function backupRoutes(app: FastifyInstance) {
   app.get('/api/backup/key/status', auth, async (req: any, reply: any) => {
     if (!isAdmin(req.user)) return reply.code(403).send({ code: -1, msg: '无权限' });
     return { code: 0, data: { configured: await hasBackupKey() } };
+  });
+
+  // 查看当前 / 历史备份密钥：跨站点恢复时需要在目标站点填写导出站点的密钥。
+  // 密钥等同于整站数据的解密口令，仅超级管理员并再次输入登录密码后可读，且写审计。
+  app.post('/api/backup/key/reveal', auth, async (req: any, reply: any) => {
+    if (!isAdmin(req.user)) return reply.code(403).send({ code: -1, msg: '无权限' });
+    if (Number(req.user.is_super || 0) !== 1) {
+      return reply.code(403).send({ code: -1, msg: '查看备份密钥仅允许超级管理员执行' });
+    }
+    const uid = Number(req.user.uid);
+    const pwErr = await requireLoginPassword(uid, req.body?.password, req, 'backup.key.reveal');
+    if (pwErr) return reply.code(400).send({ code: -1, msg: pwErr });
+    if (!(await hitRateLimitDistributed(`backup:key-reveal:${uid}`, 5, 10 * 60_000))) {
+      return reply.code(429).send({ code: -1, msg: '查看密钥过于频繁，请稍后再试' });
+    }
+    if (backupKeyManagedByEnv()) {
+      return { code: -1, msg: '备份密钥由环境变量 DNSMGR_BACKUP_KEY 托管，请从部署配置中获取' };
+    }
+    const cur = await getBackupKey();
+    if (!cur) return { code: -1, msg: '还没有备份密钥，请先生成备份密钥或导出一次备份' };
+    const all = await getBackupKeyHistory();
+    const history = all.filter((k) => !k.equals(cur)).map((k) => k.toString('base64url'));
+    audit(req, { module: 'backup', action: 'backup.key.reveal', summary: '查看备份密钥' });
+    return { code: 0, msg: '已读取', data: { key: cur.toString('base64url'), history } };
   });
 
   app.post('/api/backup/key', auth, async (req: any, reply: any) => {
