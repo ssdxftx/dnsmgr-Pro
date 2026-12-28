@@ -73,7 +73,7 @@ export class AliyunESA implements CdnProvider {
         });
       }
       const total = Number(data.TotalCount || 0);
-      if ((data.Sites || []).length < size || list.length >= total) break;
+      if ((data.Sites || []).length < size || (total > 0 && list.length >= total)) break;
       page++;
     }
     return list;

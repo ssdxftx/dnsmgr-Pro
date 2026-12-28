@@ -141,7 +141,7 @@
             </div>
             <div class="p">{{ providerMeta(a.type).name }} · {{ visibilityLabel(a.visibility) }}<template v-if="a.members.length > 1"> · 已合并 {{ a.members.length }} 个来源</template></div>
           </div>
-          <span class="icon-btn kebab" title="更多"><EllipsisHorizontalOutline /></span>
+          <button class="icon-btn kebab" title="编辑账户" @click.stop="editFromCard(a)"><EllipsisHorizontalOutline /></button>
         </div>
         <div class="caps">
           <span v-for="cap in a.caps" :key="cap" class="chip" :class="CAP_META[cap].cls">{{ CAP_META[cap].label }}</span>
@@ -548,6 +548,11 @@ function onEditFromWorkbench(member: AccountMember) {
   const vm = selected.value;
   if (!vm) return;
   openEdit(vm, member);
+}
+
+function editFromCard(a: AccountVM) {
+  const member = a.members[0];
+  if (member) openEdit(a, member);
 }
 
 async function onAccountChanged() {

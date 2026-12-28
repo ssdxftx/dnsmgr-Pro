@@ -1,5 +1,15 @@
 import { query, table } from '../db.js';
 
+function notifyRow(module: string, event: string, ok: boolean, message: string, detail: any): any[] {
+  return [
+    String(module || '').slice(0, 32),
+    String(event || '').slice(0, 64),
+    ok ? 1 : 0,
+    String(message || '').slice(0, 500),
+    detail == null ? null : JSON.stringify(detail).slice(0, 8000),
+  ];
+}
+
 export function logNotify(
   module: string,
   event: string,
@@ -10,13 +20,26 @@ export function logNotify(
   query(
     `INSERT INTO ${table('notification_log')} (module, event, status, message, detail, created_at)
      VALUES (?, ?, ?, ?, ?, NOW())`,
-    [
-      String(module || '').slice(0, 32),
-      String(event || '').slice(0, 64),
-      ok ? 1 : 0,
-      String(message || '').slice(0, 500),
-      detail == null ? null : JSON.stringify(detail).slice(0, 8000),
-    ],
+    notifyRow(module, event, ok, message, detail),
+  ).catch(() => undefined);
+}
+
+/** 多渠道路由的投递结果合并成一条 INSERT，避免一次通知每个渠道各写一次库 */
+export function logNotifyChannels(
+  module: string,
+  event: string,
+  entries: Array<{ channel: string; ok: boolean; message: string; detail?: any }>,
+): void {
+  if (!entries.length) return;
+  const placeholders = entries.map(() => '(?, ?, ?, ?, ?, NOW())').join(', ');
+  const params = entries.flatMap((entry) => {
+    const payload = { channel: entry.channel, ok: entry.ok ? 1 : 0, ...(entry.detail && typeof entry.detail === 'object' ? entry.detail : {}) };
+    return notifyRow(module, event, entry.ok, entry.message, payload);
+  });
+  query(
+    `INSERT INTO ${table('notification_log')} (module, event, status, message, detail, created_at)
+     VALUES ${placeholders}`,
+    params,
   ).catch(() => undefined);
 }
 
@@ -29,16 +52,5 @@ export function logNotifyChannel(
   message: string,
   detail?: any,
 ): void {
-  const payload = { channel, ok: ok ? 1 : 0, ...(detail && typeof detail === 'object' ? detail : {}) };
-  query(
-    `INSERT INTO ${table('notification_log')} (module, event, status, message, detail, created_at)
-     VALUES (?, ?, ?, ?, ?, NOW())`,
-    [
-      String(module || '').slice(0, 32),
-      String(event || '').slice(0, 64),
-      ok ? 1 : 0,
-      String(message || '').slice(0, 500),
-      JSON.stringify(payload).slice(0, 8000),
-    ],
-  ).catch(() => undefined);
+  logNotifyChannels(module, event, [{ channel, ok, message, detail }]);
 }

@@ -77,6 +77,7 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
   app.get('/api/oncall/overview', auth, async (req: any) => {
     const now = new Date();
     const nowMs = now.getTime();
+    const admin = isAdmin(req.user);
     const curOffset = now.getHours() < SHIFT_START ? -1 : 0;
     const offsets = Array.from({ length: 7 }, (_, i) => curOffset + i);
     const dates = offsets.map((o) => shiftDateOfOffset(o, now));
@@ -84,7 +85,7 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
       ? await query(`SELECT * FROM ${table('oncall_shift')} WHERE shift_date >= ? AND shift_date <= ?`, [dates[0], dates[dates.length - 1]])
       : [];
 
-    const users: any[] = await query(`SELECT id, username, level, status FROM ${table('user')} WHERE status = 1 ORDER BY id ASC LIMIT 200`);
+    const users: any[] = admin ? await query(`SELECT id, username, level, status FROM ${table('user')} WHERE status = 1 ORDER BY id ASC LIMIT 200`) : [];
     const userMap = new Map(users.map((u) => [Number(u.id), u]));
     const byDate = new Map<string, any[]>();
     for (const r of rows) {
@@ -97,6 +98,7 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
       for (const role of ROLES) {
         const r = list.find((x) => x.role === role);
         if (!r) continue;
+        if (!admin && Number(r.uid) !== Number(req.user.uid)) continue;
         const u = userMap.get(Number(r.uid)) || { id: Number(r.uid), username: r.username, level: 0 };
         slots.push({
           role,
@@ -112,7 +114,7 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
     const overview = await buildAlertOverview(req.user);
     const nagRows: any[] = await query(`SELECT * FROM ${table('oncall_nag')}`);
     const nagMap = new Map(nagRows.map((r) => [Number(r.alert_id), r]));
-    const escRows: any[] = await query(`SELECT * FROM ${table('oncall_escalation')} ORDER BY level ASC`);
+    const escRows: any[] = admin ? await query(`SELECT * FROM ${table('oncall_escalation')} ORDER BY level ASC`) : [];
     const escalations = escRows.map((e) => ({
       level: Number(e.level),
       afterMin: Number(e.after_min),
@@ -324,6 +326,9 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
     // 若放开给普通用户，任何一个登录用户都能让全站一线告警静默最长 24 小时。
     if (!isAdmin(req.user) && (target === '全部告警' || target === '*')) {
       return { code: -1, msg: '仅管理员可设置「全部告警」的全局静默，请选择具体范围（证书/解析记录/站点/账户）' };
+    }
+    if (!isAdmin(req.user) && !['证书', '解析', '解析记录', '站点', '任务', '账户'].includes(target)) {
+      return { code: -1, msg: '普通用户只能按类别静默，不能指定任意对象名' };
     }
     const minutes = Number(req.body?.minutes || 0);
     const reason = String(req.body?.reason || '').trim();

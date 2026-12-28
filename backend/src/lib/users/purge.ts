@@ -148,6 +148,26 @@ export async function purgeUserData(uid: number): Promise<void> {
     // 旧 Key 会直接认证成新用户（若新用户是管理员则等于提权）。
     await q(`DELETE FROM ${table('api_key')} WHERE uid = ?`, [uid]);
     await q(`DELETE FROM ${table('token_revocation')} WHERE uid = ?`, [uid]);
+    // 身份绑定、会话、恢复码、信任设备等都会在 uid 复用时直接变成新账号的凭据，必须一并清掉。
+    await q(`DELETE FROM ${table('user_identity')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('user_session')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('trusted_device')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('recovery_code')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('user_pref')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('inbox_state')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('sso_ticket')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('idempotency_key')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('retry_task')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('oncall_alert_notify')} WHERE uid = ?`, [uid]);
+    await q(`UPDATE ${table('oncall_shift')} SET uid = 0, username = '' WHERE uid = ?`, [uid]);
+    await q(`UPDATE ${table('oncall_silence')} SET by_uid = 0, by_name = '' WHERE by_uid = ?`, [uid]);
+    await q(`UPDATE ${table('alert_state')} SET by_uid = 0, ack_by = NULL WHERE by_uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('approval_decision')} WHERE request_id IN (SELECT id FROM ${table('approval_request')} WHERE requester_uid = ?)`, [uid]);
+    await q(`DELETE FROM ${table('approval_request')} WHERE requester_uid = ?`, [uid]);
+    await q(`UPDATE ${table('incident')} SET owner_uid = 0, owner_name = '' WHERE owner_uid = ?`, [uid]);
+    await q(`UPDATE ${table('incident_action')} SET created_by = 0 WHERE created_by = ?`, [uid]);
+    await q(`DELETE FROM ${table('user_invite')} WHERE invited_by = ?`, [uid]);
+    await q(`UPDATE ${table('user_invite')} SET accepted_uid = 0 WHERE accepted_uid = ?`, [uid]);
     await q(`DELETE FROM ${table('user')} WHERE id = ?`, [uid]);
     return files;
   });

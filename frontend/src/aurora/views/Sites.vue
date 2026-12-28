@@ -9,7 +9,7 @@
       </div>
       <div class="page-actions">
         <AButton :loading="loading" @click="reload"><RefreshOutline />同步状态</AButton>
-        <AButton variant="primary" @click="openCreate"><AddOutline />接入站点</AButton>
+        <AButton variant="primary" @click="openCreate()"><AddOutline />接入站点</AButton>
       </div>
     </div>
 
@@ -310,7 +310,7 @@
           <div>{{ sites.length ? '没有匹配的站点' : '还没有加速站点' }}</div>
           <span>{{ sites.length ? '换个账户或状态筛选试试' : '接入站点后，流量、证书与缓存配置都会汇总到这里' }}</span>
           <AButton v-if="sites.length" size="sm" @click="clearFilter">清空筛选条件</AButton>
-          <AButton v-else size="sm" variant="primary" @click="openCreate">接入第一个站点</AButton>
+          <AButton v-else size="sm" variant="primary" @click="openCreate()">接入第一个站点</AButton>
         </div>
       </div>
     </div>
@@ -379,7 +379,7 @@
 <script setup lang="ts">
 import { toast } from '../toast';
 import { computed, onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   AddOutline,
   ArrowForwardOutline,
@@ -411,6 +411,7 @@ import {
 
 import { vRow } from '../a11y';
 const router = useRouter();
+const route = useRoute();
 
 const loading = ref(true);
 const loadedOnce = ref(false);
@@ -531,8 +532,8 @@ const focus = ref('');
 const plans = ['基础版', '标准版', '专业版', '企业版'];
 const form = ref({ aid: 0, name: '', access: 'NS', area: 'domestic', plan: '标准版' });
 
-function openCreate() {
-  form.value = { aid: accounts.value[0]?.id || 0, name: '', access: 'NS', area: 'domestic', plan: '标准版' };
+function openCreate(domainName = '') {
+  form.value = { aid: accounts.value[0]?.id || 0, name: String(domainName || ''), access: 'NS', area: 'domestic', plan: '标准版' };
   createOpen.value = true;
 }
 
@@ -595,6 +596,7 @@ onMounted(async () => {
   } catch {
     accounts.value = [];
   }
+  if (String(route.query.new || '') === '1') openCreate(String(route.query.domain || ''));
 });
 </script>
 

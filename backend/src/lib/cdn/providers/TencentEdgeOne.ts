@@ -492,7 +492,7 @@ export class TencentEdgeOne implements CdnProvider {
   private async findEdgeOneL7Rule(zoneId: string, ruleName: string): Promise<any | null> {
     let offset = 0;
     const limit = 200;
-    for (;;) {
+    for (let page = 0; page < 1000; page++) {
       const resp = await this.client.request('DescribeL7AccRules', { ZoneId: zoneId, Offset: offset, Limit: limit });
       const rules = resp.Rules || [];
       if (!rules.length) return null;
@@ -502,6 +502,7 @@ export class TencentEdgeOne implements CdnProvider {
       if (rules.length < limit || (resp.TotalCount != null && offset + rules.length >= resp.TotalCount)) return null;
       offset += rules.length;
     }
+    throw new Error('L7 规则分页超过上限，无法确认规则是否存在');
   }
 
   private escapeConditionValue(value: string): string {

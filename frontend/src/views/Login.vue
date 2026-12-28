@@ -9,14 +9,14 @@
       <AButton variant="primary" block :loading="ssoBusy" :disabled="ssoBusy || loadBusy" @click="goSso">
         使用企业账号登录{{ sso.provider ? `（${sso.provider}）` : '' }}
       </AButton>
-      <p v-if="sso.forceSso && !localFallback" class="sso-entry-hint">
-        已启用强制单点登录；
+      <p v-if="!showLocal" class="sso-entry-hint">
+        本地密码登录已关闭；
         <button type="button" class="btn-link" :disabled="ssoBusy" @click="useLocalFallback">本地超级管理员应急登录</button>
       </p>
-      <div v-if="!sso.forceSso || localFallback" class="sso-divider"><span>或使用本地账号</span></div>
+      <div v-if="showLocal" class="sso-divider"><span>或使用本地账号</span></div>
     </div>
 
-    <form v-if="!needTotp && (!sso.forceSso || localFallback)" novalidate @submit.prevent="onLogin">
+    <form v-if="!needTotp && showLocal" novalidate @submit.prevent="onLogin">
       <div class="afield">
         <label for="lg-user">{{ t('login.username') }}</label>
         <input
@@ -94,7 +94,7 @@
     </form>
 
     <button
-      v-if="!needTotp && (!sso.forceSso || localFallback)"
+      v-if="!needTotp && showLocal"
       class="alink"
       type="button"
       :disabled="loadBusy || ssoBusy"
@@ -107,7 +107,7 @@
 
 <script setup lang="ts">
 import { toast } from '../aurora/toast';
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { EyeOffOutline, EyeOutline } from '@vicons/ionicons5';
@@ -119,8 +119,9 @@ import AButton from '../aurora/components/AButton.vue';
 const { t } = useI18n();
 const router = useRouter();
 const route = useRoute();
-const sso = reactive({ enabled: false, forceSso: false, provider: '' });
+const sso = reactive({ enabled: false, forceSso: false, passwordFallback: true, provider: '' });
 const localFallback = ref(false);
+const showLocal = computed(() => !sso.enabled || (!sso.forceSso && sso.passwordFallback) || localFallback.value);
 const auth = useAuthStore();
 
 const loadBusy = ref(false);
@@ -145,6 +146,7 @@ onMounted(async () => {
     if (d) {
       sso.enabled = !!d.enabled;
       sso.forceSso = !!d.forceSso;
+      sso.passwordFallback = d.passwordFallback !== false;
       sso.provider = String(d.provider || '');
     }
   } catch {

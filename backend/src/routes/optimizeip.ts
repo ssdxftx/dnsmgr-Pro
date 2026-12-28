@@ -5,7 +5,7 @@ import { fmtDateTime, hasOwn, escapeLike, clampLimit, clampOffset } from '../lib
 import { getLicense, executeOne } from '../lib/optimize/optimizeService.js';
 import { withDistributedLock } from '../lib/scheduler/distLock.js';
 import { checkLevel } from '../auth.js';
-import { canAccessDomainAccount } from '../lib/accounts/visibility.js';
+import { canAccessDomainAccount, canWriteDomainAccount } from '../lib/accounts/visibility.js';
 import { SECRET_MASK } from '../lib/secret.js';
 
 // 优选IP接口仅管理员可用
@@ -182,7 +182,7 @@ export default async function optimizeRoutes(app: FastifyInstance) {
     if (!Number.isInteger(task.ttl) || task.ttl < 1 || task.ttl > 604800) {
       return { code: -1, msg: 'TTL 必须是 1-604800 之间的整数' };
     }
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     if (task.recordnum < 1) return { code: -1, msg: '解析数量不能少于1个' };
     if (task.recordnum > 50) return { code: -1, msg: '解析数量不能超过50个' };
     const exists = await queryOne(`SELECT id FROM ${table('optimizeip')} WHERE did = ? AND rr = ?`, [task.did, task.rr]);
@@ -200,7 +200,7 @@ export default async function optimizeRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const current: any = await queryOne(`SELECT did FROM ${table('optimizeip')} WHERE id = ?`, [id]);
     if (!current) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(current.did, req.user))) return { code: -1, msg: '无权限操作该任务的域名账户' };
+    if (!(await canWriteDomainAccount(current.did, req.user))) return { code: -1, msg: '无权限操作该任务的域名账户' };
     const b = req.body || {};
     const task = {
       did: Number(b.did),
@@ -218,7 +218,7 @@ export default async function optimizeRoutes(app: FastifyInstance) {
     if (!Number.isInteger(task.ttl) || task.ttl < 1 || task.ttl > 604800) {
       return { code: -1, msg: 'TTL 必须是 1-604800 之间的整数' };
     }
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     if (task.recordnum < 1) return { code: -1, msg: '解析数量不能少于1个' };
     if (task.recordnum > 50) return { code: -1, msg: '解析数量不能超过50个' };
     const exists = await queryOne(`SELECT id FROM ${table('optimizeip')} WHERE did = ? AND rr = ? AND id <> ?`, [task.did, task.rr, id]);
@@ -236,7 +236,7 @@ export default async function optimizeRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task: any = await queryOne(`SELECT did FROM ${table('optimizeip')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     const active = Number((req.body || {}).active) === 1 ? 1 : 0;
     await query(`UPDATE ${table('optimizeip')} SET active = ? WHERE id = ?`, [active, id]);
     return { code: 0, msg: '设置成功' };
@@ -247,7 +247,7 @@ export default async function optimizeRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task: any = await queryOne(`SELECT did FROM ${table('optimizeip')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     await query(`DELETE FROM ${table('optimizeip')} WHERE id = ?`, [id]);
     return { code: 0, msg: '删除成功' };
   });
@@ -257,7 +257,7 @@ export default async function optimizeRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task = await queryOne(`SELECT * FROM ${table('optimizeip')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     // 与周期任务共享同一把分布式锁：多副本下手动执行也不会与调度器并发写同一份记录
     let ok = false;
     let message = '';

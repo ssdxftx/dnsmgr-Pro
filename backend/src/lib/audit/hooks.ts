@@ -155,8 +155,9 @@ function buildDetail(req: any, extra?: Record<string, any>, scrubBody = false): 
     body: scrubBody ? { _scrubbed: 'sensitive' } : maskBody(req.body),
     ...(extra ? { extra: maskBody(extra) } : {}),
   };
-  const size = Buffer.byteLength(JSON.stringify(detail));
-  return size > 8000 ? JSON.stringify({ _tooLarge: size }) : JSON.stringify(detail);
+  const text = JSON.stringify(detail);
+  const size = Buffer.byteLength(text);
+  return size > 8000 ? JSON.stringify({ _tooLarge: size }) : text;
 }
 
 const MODULE_LABEL: Record<string, string> = {

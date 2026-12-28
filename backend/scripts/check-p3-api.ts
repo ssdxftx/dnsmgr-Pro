@@ -385,7 +385,7 @@ assert(sub.json.code === 0 && sub.json.data.state === 'pending' && /^CHG-\d{4}-\
 const reqId = Number(sub.json.data.id);
 r = await get(adminToken, '/api/approvals/overview');
 let req = r.json.data.approvals.find((a: any) => a.id === reqId);
-assert(req.risk.level === 'high' && req.risk.score === 63 && req.need.count === 2 && req.need.excludeRequester === true, '风险评分与规则命中：删除 45 + 生产 18 = 63 高风险，双人且排除申请人');
+assert(req.risk.level === 'high' && req.risk.score === 69 && req.need.count === 2 && req.need.excludeRequester === true, '风险评分与规则命中：删除 45 + 生产 18 + 对外服务 6 = 69 高风险，双人且排除申请人');
 assert(req.expireInSec > 0 && req.state === 'pending', '有效期与状态字段真实计算');
 
 let d = await post(adminToken, '/api/approvals/decision', { id: reqId, decision: 'approve' });

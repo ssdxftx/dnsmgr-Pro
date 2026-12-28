@@ -4,8 +4,7 @@
 
 import { query, queryOne, table } from '../../db.js';
 import { decryptText, encryptText } from '../secret.js';
-import { assertUrlAllowed } from '../netGuard.js';
-import { fetchWithProxy } from '../http.js';
+import { assertUrlAllowed, safeFetch } from '../netGuard.js';
 import { parseJson, sqlTime } from '../sqlTime.js';
 
 export const DIR_ROLES = ['owner', 'ops', 'viewer'] as const;
@@ -92,7 +91,7 @@ export async function pullScim(source: any): Promise<ScimPull> {
     for (let page = 1; page <= 10; page++) {
       const url = `${base}/${resource}?startIndex=${out.length + 1}&count=100`;
       await assertUrlAllowed(url);
-      const res = await fetchWithProxy(url, { headers, signal: AbortSignal.timeout(8000) });
+      const res = await safeFetch(url, { headers, signal: AbortSignal.timeout(8000) }, 5, { requirePinnedDns: true });
       const text = await res.text();
       let json: any = null;
       try {

@@ -348,20 +348,6 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
     const kind = String(d.kind || '');
     const action = String(d.action || '');
     if (!KINDS.includes(kind) || !ACTIONS.includes(action)) return { code: -1, msg: '变更类型或动作不合法' };
-    const scope = {
-      records: Number(d.records || 0) || 0,
-      domains: kind === 'domain' ? Number(d.records || 0) || 0 : 0,
-      nodes: kind === 'cert' ? Number(d.records || 0) || 0 : 0,
-      sites: Number(d.sites || 0) || 0,
-      production: d.production !== false,
-      paid: !!d.paid,
-    };
-    const risk = scoreChange(kind, action, scope);
-    const rules = await readRules();
-    const rule = matchRule(rules, kind, risk.score);
-    if (!rule) {
-      return { code: -1, msg: '没有启用的审批规则覆盖这类变更，未命中规则不进入审批，请直接在对应页面操作' };
-    }
     let payload: any = null;
     if (d.payload && typeof d.payload === 'object') payload = d.payload;
     else if (typeof d.payload === 'string' && d.payload.trim()) {
@@ -370,6 +356,23 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
       } catch {
         return { code: -1, msg: '执行参数不是合法 JSON' };
       }
+    }
+    const payloadIds = Array.isArray(payload?.ids) ? payload.ids.length : payload?.id ? 1 : 0;
+    const affected = Math.max(Number(d.records || 0) || 0, payloadIds);
+    const scope = {
+      records: affected,
+      domains: kind === 'domain' ? affected : 0,
+      nodes: kind === 'cert' ? affected : 0,
+      sites: Math.max(Number(d.sites || 0) || 0, Array.isArray(payload?.sites) ? payload.sites.length : 0),
+      // 生产/付费标记由申请人在浏览器里填写，不能作为风险评分的可信输入；无法核实就按更高风险计。
+      production: true,
+      paid: true,
+    };
+    const risk = scoreChange(kind, action, scope);
+    const rules = await readRules();
+    const rule = matchRule(rules, kind, risk.score);
+    if (!rule) {
+      return { code: -1, msg: '没有启用的审批规则覆盖这类变更，未命中规则不进入审批，请直接在对应页面操作' };
     }
     const now = new Date();
     const nowMs = now.getTime();
@@ -454,12 +457,14 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
     if (decision === 'reject') {
       if (!note) return { code: -1, msg: '驳回要写理由' };
       approvers.push({ name: meName, role: roleOf(req.user), state: 'no', at, note });
-      await query(`UPDATE ${table('approval_request')} SET state = 'rejected', approvers_json = ?, rejected_at = ?, updated_at = ? WHERE id = ?`, [
+      const res: any = await query(`UPDATE ${table('approval_request')} SET state = 'rejected', approvers_json = ?, rejected_at = ?, updated_at = ? WHERE id = ? AND state = 'pending' AND COALESCE(approvers_json, '[]') = ?`, [
         JSON.stringify(approvers),
         at,
         at,
         id,
+        String(row.approvers_json || '[]'),
       ]);
+      if (!res || !res.affectedRows) return { code: -1, msg: '审批单状态已变化，请刷新后重试' };
       await addDecision(id, meName, '驳回', note, costMin);
       audit(req, { module: 'approvals', action: 'approval.reject', targetType: 'approval_request', targetId: id, targetName: row.no, summary: `驳回 ${row.no}：${row.title}`, detail: { note } });
       return { code: 0, msg: '已驳回', data: { state: 'rejected' } };
@@ -476,10 +481,11 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
       approvedAt = at;
       windowUntil = sqlTime(new Date(now + Number(row.window_min || 30) * 60_000));
     }
-    await query(
-      `UPDATE ${table('approval_request')} SET state = ?, approvers_json = ?, approved_at = COALESCE(?, approved_at), window_until = ?, updated_at = ? WHERE id = ?`,
-      [state, JSON.stringify(approvers), approvedAt, windowUntil, at, id],
+    const res: any = await query(
+      `UPDATE ${table('approval_request')} SET state = ?, approvers_json = ?, approved_at = COALESCE(?, approved_at), window_until = ?, updated_at = ? WHERE id = ? AND state = 'pending' AND COALESCE(approvers_json, '[]') = ?`,
+      [state, JSON.stringify(approvers), approvedAt, windowUntil, at, id, String(row.approvers_json || '[]')],
     );
+    if (!res || !res.affectedRows) return { code: -1, msg: '审批单状态已变化，请刷新后重试' };
     await addDecision(id, meName, '通过', note, costMin);
     audit(req, { module: 'approvals', action: 'approval.approve', targetType: 'approval_request', targetId: id, targetName: row.no, summary: `通过 ${row.no}：${row.title}（${okCount}/${needCount}）`, detail: { okCount, needCount } });
     return { code: 0, msg: state === 'approved' ? '已通过，进入执行窗口' : '已记录你的批准', data: { state, ok: okCount, need: needCount } };
@@ -491,7 +497,15 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
     if (!row) return { code: -1, msg: '审批单不存在' };
     if (!isAdmin(req.user)) return { code: -1, msg: '只有管理员可以执行变更' };
     const now = Date.now();
-    if (row.state !== 'approved') return { code: -1, msg: row.state === 'done' ? '这张单已经执行过了' : '还没批准完，不能执行' };
+    let state = String(row.state || '');
+    if (state === 'executing') {
+      const started = row.updated_at ? parseSqlTime(row.updated_at) : 0;
+      if (started && now - started < 10 * 60_000) return { code: -1, msg: '这张单正在执行，请稍后刷新' };
+      const recovered: any = await query(`UPDATE ${table('approval_request')} SET state = 'approved', updated_at = ? WHERE id = ? AND state = 'executing'`, [sqlTime(new Date(now)), id]);
+      if (!recovered || !recovered.affectedRows) return { code: -1, msg: '审批单状态已变化，请刷新后重试' };
+      state = 'approved';
+    }
+    if (state !== 'approved') return { code: -1, msg: state === 'done' ? '这张单已经执行过了' : '还没批准完，不能执行' };
     const expireMs = row.expire_at ? parseSqlTime(row.expire_at) : 0;
     if (expireMs && expireMs <= now) {
       await query(`UPDATE ${table('approval_request')} SET state = 'expired', updated_at = ? WHERE id = ?`, [sqlTime(new Date(now)), id]);
@@ -501,15 +515,23 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
     if (windowUntil && windowUntil <= now) return { code: -1, msg: '执行窗口已过期，需要重新申请' };
     const pwdErr = await requireLoginPassword(Number(req.user.uid), req.body?.password, req, 'approval.execute');
     if (pwdErr) return { code: -1, msg: pwdErr };
+    const claimAt = sqlTime(new Date(now));
+    const claim: any = await query(`UPDATE ${table('approval_request')} SET state = 'executing', updated_at = ? WHERE id = ? AND state = 'approved'`, [claimAt, id]);
+    if (!claim || !claim.affectedRows) return { code: -1, msg: '审批单状态已变化，请刷新后重试' };
     const payload = parseJson<any>(row.payload_json, {});
-    const result = await runExecutor(app, req, row, payload);
+    let result: { ok: boolean; note: string };
+    try {
+      result = await runExecutor(app, req, row, payload);
+    } catch (e: any) {
+      result = { ok: false, note: String(e?.message || e) };
+    }
     const at = sqlTime(new Date());
     const execution = { at, result: result.ok ? 'ok' : 'failed', note: result.note };
     if (result.ok) {
-      await query(`UPDATE ${table('approval_request')} SET state = 'done', executed_at = ?, execution_json = ?, updated_at = ? WHERE id = ?`, [at, JSON.stringify(execution), at, id]);
+      await query(`UPDATE ${table('approval_request')} SET state = 'done', executed_at = ?, execution_json = ?, updated_at = ? WHERE id = ? AND state = 'executing'`, [at, JSON.stringify(execution), at, id]);
       await addDecision(id, String(req.user.username || ''), '执行', result.note, Math.max(0, Math.round((now - parseSqlTime(String(row.created_at))) / 60000)));
     } else {
-      await query(`UPDATE ${table('approval_request')} SET execution_json = ?, updated_at = ? WHERE id = ?`, [JSON.stringify(execution), at, id]);
+      await query(`UPDATE ${table('approval_request')} SET state = 'approved', execution_json = ?, updated_at = ? WHERE id = ? AND state = 'executing'`, [JSON.stringify(execution), at, id]);
     }
     audit(req, {
       module: 'approvals',
@@ -531,7 +553,8 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
     if (Number(row.requester_uid) !== Number(req.user.uid)) return { code: -1, msg: '只能撤回自己发起的申请' };
     if (row.state !== 'pending') return { code: -1, msg: '只有待批状态的申请可以撤回' };
     const at = sqlTime(new Date());
-    await query(`UPDATE ${table('approval_request')} SET state = 'withdrawn', withdrawn_at = ?, updated_at = ? WHERE id = ?`, [at, at, id]);
+    const res: any = await query(`UPDATE ${table('approval_request')} SET state = 'withdrawn', withdrawn_at = ?, updated_at = ? WHERE id = ? AND state = 'pending'`, [at, at, id]);
+    if (!res || !res.affectedRows) return { code: -1, msg: '只有待批状态的申请可以撤回' };
     await addDecision(id, String(req.user.username || ''), '撤回', '', Math.max(0, Math.round((Date.now() - parseSqlTime(String(row.created_at))) / 60000)));
     audit(req, { module: 'approvals', action: 'approval.withdraw', targetType: 'approval_request', targetId: id, targetName: row.no, summary: `撤回申请 ${row.no}：${row.title}` });
     return { code: 0, msg: '已撤回', data: { state: 'withdrawn' } };
@@ -545,7 +568,8 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
     if (Number(row.urgent || 0) !== 1) return { code: -1, msg: '这张单不是紧急执行，没有待复核事项' };
     if (Number(row.review_done || 0) === 1) return { code: -1, msg: '已经复核过了' };
     const note = String(req.body?.note || '').trim().slice(0, 255);
-    await query(`UPDATE ${table('approval_request')} SET review_done = 1, review_note = ?, review_by = ?, updated_at = ? WHERE id = ?`, [note, String(req.user.username || ''), sqlTime(new Date()), id]);
+    const res: any = await query(`UPDATE ${table('approval_request')} SET review_done = 1, review_note = ?, review_by = ?, updated_at = ? WHERE id = ? AND review_done = 0`, [note, String(req.user.username || ''), sqlTime(new Date()), id]);
+    if (!res || !res.affectedRows) return { code: -1, msg: '已经复核过了' };
     await addDecision(id, String(req.user.username || ''), '复核', note, 0);
     audit(req, { module: 'approvals', action: 'approval.review', targetType: 'approval_request', targetId: id, targetName: row.no, summary: `复核紧急执行 ${row.no}`, detail: { note } });
     return { code: 0, msg: '已标记复核完成', data: { reviewDone: true } };

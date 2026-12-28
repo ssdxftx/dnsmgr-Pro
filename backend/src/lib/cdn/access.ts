@@ -123,6 +123,32 @@ export async function resolveCdnCreationAccess(user: any, aid: number, name: str
   return cdnAccessForName(user, acct, name, perms);
 }
 
+/**
+ * 站点级接口的账户访问级别。
+ * 账户级接口仍只对管理员/私有账户所有者开放；站点级接口允许共享账户的域名授权，
+ * 但必须覆盖该 zone 下的全部加速域名，避免借站点接口越过域名级最小权限。
+ */
+export async function resolveCdnZoneAccess(
+  user: any,
+  account: any,
+  zoneId: string,
+): Promise<CdnAccess | null> {
+  if (!account || !zoneId) return null;
+  if (account.visibility === 'private') {
+    return Number(account.owner_uid) === Number(user?.uid) ? 'owner' : null;
+  }
+  if (checkLevel(user, 2)) return 'admin';
+  const rows: any[] = await query(
+    `SELECT id, aid, name FROM ${table('cdn_domain')} WHERE aid = ? AND zone_id = ?`,
+    [Number(account.id), zoneId],
+  );
+  if (!rows.length) return null;
+  const accesses = await Promise.all(rows.map((row) => resolveCdnDomainAccess(user, row, account)));
+  if (accesses.some((access) => !access)) return null;
+  // 站点级写操作会作用于 zone 下全部域名，只要有一个域名只读就整体降级为只读。
+  return accesses.every((access) => isCdnWriteAccess(access)) ? 'write' : 'readonly';
+}
+
 export async function canReadCdnAccount(user: any, account: any): Promise<boolean> {
   if (!account) return false;
   if (account.visibility === 'private') return Number(account.owner_uid) === Number(user?.uid);

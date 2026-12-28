@@ -1,6 +1,6 @@
 import { queryOne, table, withDistributedLockResult } from '../db.js';
 import { checkLevel } from '../auth.js';
-import { canAccessCertOrder, canAccessDomainAccount, getVisibleAccount } from './accounts/visibility.js';
+import { canAccessCertOrder, canWriteDomainAccount, getVisibleAccount } from './accounts/visibility.js';
 import { CertOrderService } from './certService.js';
 import { CertDeployService } from './deployService.js';
 import { processOrderLink } from './cdn/certLink.js';
@@ -147,7 +147,7 @@ export async function buildRetryWorker(type: string, detail: any, user: any): Pr
     const taskId = Number(type.split(':')[1] || detail?.task_id || 0);
     const task: any = await queryOne(`SELECT * FROM ${table('dmtask')} WHERE id = ?`, [taskId]);
     if (!task) return { error: '原任务对应的拨测任务已不存在' };
-    if (!(await canAccessDomainAccount(Number(task.did), user))) {
+    if (!(await canWriteDomainAccount(Number(task.did), user))) {
       return { error: '原任务涉及的域名已无权访问' };
     }
     return {

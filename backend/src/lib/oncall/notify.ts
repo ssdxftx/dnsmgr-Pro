@@ -17,7 +17,10 @@ function silenceMatches(target: string, alert: any): boolean {
   if (!t || t === '全部告警' || t === '*') return true;
   const name = String(alert?.target?.name || '');
   const title = String(alert?.title || '');
-  return (!!name && (t === name || t.includes(name) || name.includes(t))) || (!!t && title.includes(t));
+  const kind = String(alert?.target?.kind || '');
+  // 只允许按类别标签或完整对象名/标题匹配；子串匹配会让一个很短的静默目标吞掉大量无关告警。
+  if (kind && (t === kind || t === KIND_LABEL[kind])) return true;
+  return (!!name && t === name) || (!!title && t === title);
 }
 
 export async function scanOncallAlerts(now = new Date()): Promise<{ fresh: number; notified: number; silenced: number }> {

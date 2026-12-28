@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { query, queryOne, table, isDuplicateError } from '../db.js';
 import { configGet } from '../config.js';
 import { checkLevel, sameDomain } from '../auth.js';
-import { canAccessDomainAccount } from '../lib/accounts/visibility.js';
+import { canAccessDomainAccount, canWriteDomainAccount } from '../lib/accounts/visibility.js';
 import { getDnsProvider } from '../lib/dns/factory.js';
 import { loadAccountConfig } from '../lib/accounts/taskConfig.js';
 import { runMonitorTask } from '../lib/monitor/taskRunner.js';
@@ -194,7 +194,7 @@ export default async function dmonitorRoutes(app: FastifyInstance) {
     if (task.tcpport !== null && (!Number.isInteger(task.tcpport) || task.tcpport < 1 || task.tcpport > 65535)) {
       return { code: -1, msg: 'TCP 端口需为 1-65535' };
     }
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     if (task.timeout > task.frequency) {
       return { code: -1, msg: '为保障容灾切换任务正常运行，最大超时时间不能大于检测间隔' };
     }
@@ -223,7 +223,7 @@ export default async function dmonitorRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const current: any = await queryOne(`SELECT did FROM ${table('dmtask')} WHERE id = ?`, [id]);
     if (!current) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(current.did, req.user))) return { code: -1, msg: '无权限操作该任务的域名账户' };
+    if (!(await canWriteDomainAccount(current.did, req.user))) return { code: -1, msg: '无权限操作该任务的域名账户' };
     const b = req.body || {};
     const task = {
       did: Number(b.did),
@@ -259,7 +259,7 @@ export default async function dmonitorRoutes(app: FastifyInstance) {
     if (task.tcpport !== null && (!Number.isInteger(task.tcpport) || task.tcpport < 1 || task.tcpport > 65535)) {
       return { code: -1, msg: 'TCP 端口需为 1-65535' };
     }
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     if (task.timeout > task.frequency) {
       return { code: -1, msg: '为保障容灾切换任务正常运行，最大超时时间不能大于检测间隔' };
     }
@@ -282,7 +282,7 @@ export default async function dmonitorRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task: any = await queryOne(`SELECT * FROM ${table('dmtask')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     // 单次探测可能包含 DNS 查询、多轮确认和通知渠道超时，不能占用 HTTP 请求。
     // 按任务 ID 全局去重：同一任务被不同用户同时触发时也只保留一个后台执行。
     const jobId = await createJob(Number(req.user.uid), `dmonitor.run:${id}`, 1, { task_id: id }, { dedupeGlobal: true });
@@ -302,7 +302,7 @@ export default async function dmonitorRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task: any = await queryOne(`SELECT did FROM ${table('dmtask')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     const active = Number((req.body || {}).active) === 1 ? 1 : 0;
     await query(`UPDATE ${table('dmtask')} SET active = ? WHERE id = ?`, [active, id]);
     return { code: 0, msg: '设置成功' };
@@ -312,7 +312,7 @@ export default async function dmonitorRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task: any = await queryOne(`SELECT did FROM ${table('dmtask')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     await query(`DELETE FROM ${table('dmtask')} WHERE id = ?`, [id]);
     await query(`DELETE FROM ${table('dmlog')} WHERE taskid = ?`, [id]);
     return { code: 0, msg: '删除成功' };

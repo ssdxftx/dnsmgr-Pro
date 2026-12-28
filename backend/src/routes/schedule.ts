@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { query, queryOne, table, isDuplicateError } from '../db.js';
 import { fmtTimestamp, hasOwn, escapeLike, clampLimit, clampOffset } from '../lib/util.js';
 import { checkLevel, sameDomain } from '../auth.js';
-import { canAccessDomainAccount } from '../lib/accounts/visibility.js';
+import { canAccessDomainAccount, canWriteDomainAccount } from '../lib/accounts/visibility.js';
 import { getDnsProvider } from '../lib/dns/factory.js';
 import { loadAccountConfig } from '../lib/accounts/taskConfig.js';
 import { executeOne, updateNexttime } from '../lib/schedule/scheduleService.js';
@@ -135,7 +135,7 @@ export default async function scheduleRoutes(app: FastifyInstance) {
       return { code: -1, msg: e?.message || '参数错误' };
     }
     if (!val.did || !val.rr || !val.recordid) return { code: -1, msg: '必填项不能为空' };
-    if (!(await canAccessDomainAccount(val.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(val.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     const recordErr = await validateTaskRecord(val.did, val.recordid);
     if (recordErr) return { code: -1, msg: recordErr };
     const exists = await queryOne(
@@ -166,7 +166,7 @@ export default async function scheduleRoutes(app: FastifyInstance) {
     // 必须先校验任务原有的域名归属，否则可通过自增 id 覆盖他人的私有账户任务
     const current: any = await queryOne(`SELECT did FROM ${table('sctask')} WHERE id = ?`, [id]);
     if (!current) return { code: -1, msg: '任务不存在' };
-    if (!(await canAccessDomainAccount(current.did, req.user))) return { code: -1, msg: '无权限操作该任务的域名账户' };
+    if (!(await canWriteDomainAccount(current.did, req.user))) return { code: -1, msg: '无权限操作该任务的域名账户' };
     const b = req.body || {};
     let val: any;
     try {
@@ -175,7 +175,7 @@ export default async function scheduleRoutes(app: FastifyInstance) {
       return { code: -1, msg: e?.message || '参数错误' };
     }
     if (!val.did || !val.rr || !val.recordid) return { code: -1, msg: '必填项不能为空' };
-    if (!(await canAccessDomainAccount(val.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(val.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     const recordErr = await validateTaskRecord(val.did, val.recordid);
     if (recordErr) return { code: -1, msg: recordErr };
     const exists = await queryOne(
@@ -197,7 +197,7 @@ export default async function scheduleRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task: any = await queryOne(`SELECT * FROM ${table('sctask')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '切换策略不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     if (!Number(task.active)) return { code: -1, msg: '任务未启用，请先启用' };
     if (!Number(task.nexttime)) return { code: -1, msg: '任务未排期或已执行，请检查执行时间' };
     // 与调度 tick 共用 nexttime 认领：立即执行也不能绕过 CAS，否则会和定时执行并发打同一记录。
@@ -234,7 +234,7 @@ export default async function scheduleRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task: any = await queryOne(`SELECT did FROM ${table('sctask')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '切换策略不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     const active = Number((req.body || {}).active) === 1 ? 1 : 0;
     // 重新启用等同于给任务一次干净的重试机会；否则之前累计的失败次数会在下一次
     // 失败时立刻把它再次停用。
@@ -250,7 +250,7 @@ export default async function scheduleRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const task: any = await queryOne(`SELECT did FROM ${table('sctask')} WHERE id = ?`, [id]);
     if (!task) return { code: -1, msg: '切换策略不存在' };
-    if (!(await canAccessDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
+    if (!(await canWriteDomainAccount(task.did, req.user))) return { code: -1, msg: '无权限操作该域名的私有账户' };
     await query(`DELETE FROM ${table('sctask')} WHERE id = ?`, [id]);
     return { code: 0, msg: '删除成功' };
   });

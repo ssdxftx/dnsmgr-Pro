@@ -74,8 +74,14 @@ export async function deriveKek(passphrase: string, salt: Buffer, params: KdfPar
 }
 
 /** 便捷模式：与 enc:v1: 的密钥做域分离 */
+let cachedSysKey = '';
+let cachedSysKek: Buffer | null = null;
+
 export function deriveSysKek(sysKey: string): Buffer {
-  return Buffer.from(hkdfSync('sha256', Buffer.from(sysKey), Buffer.alloc(0), 'vault-escrow', 32));
+  if (cachedSysKek && cachedSysKey === sysKey) return cachedSysKek;
+  cachedSysKey = sysKey;
+  cachedSysKek = Buffer.from(hkdfSync('sha256', Buffer.from(sysKey), Buffer.alloc(0), 'vault-escrow', 32));
+  return cachedSysKek;
 }
 
 /** 包裹：iv(12) | tag(16) | ct(32) */

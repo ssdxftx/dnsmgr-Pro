@@ -49,7 +49,7 @@ import { getCachedDetail, setCachedDetail } from '../lib/cdn/statistics/detail/c
 import { parseGroups, parseFilters, parseTop, BASIC_KEYS, basicUnit } from '../lib/cdn/statistics/validate.js';
 import { checkLevel, matchPermission } from '../auth.js';
 import { ConfigDecryptError, decryptConfig, isEncryptedConfig, readAccountConfig, readConfigSafe } from '../lib/secret.js';
-import { canAccessCertOrder, canAccessDomainAccount, getEffectivePermissions, getVisibleAccount, listVisibleAccounts } from '../lib/accounts/visibility.js';
+import { canAccessCertOrder, canWriteDomainAccount, getEffectivePermissions, getVisibleAccount, listVisibleAccounts } from '../lib/accounts/visibility.js';
 import { resolveCdnDnsLink, cdnDnsHint } from '../lib/cdn/dnsLink.js';
 import {
   canReadCdnAccount,
@@ -60,6 +60,7 @@ import {
   listCdnAccountsForUser,
   resolveCdnCreationAccess,
   resolveCdnDomainAccess,
+  resolveCdnZoneAccess,
 } from '../lib/cdn/access.js';
 import { findVaultDekForRequest } from '../lib/vault/service.js';
 import { audit } from '../lib/audit/context.js';
@@ -672,8 +673,28 @@ export default async function cdnRoutes(app: FastifyInstance) {
       if (!req.user) return;
       if (!(await hitRateLimitDistributed(`cloud:cdn-account:${req.user.uid}`, 180, 60_000))) return reply.code(429).send({ code: -1, msg: '请求过于频繁，请稍后再试' });
       const acct = await getVisibleAccount('cdn_account', Number(req.params.aid), req.user);
-      if (!acct) return reply.code(404).send({ code: -1, msg: '账户不存在' });
-      req.account = acct;
+      if (acct) {
+        req.account = acct;
+        req.cdnAccess = checkLevel(req.user, 2) ? 'admin' : 'owner';
+        return;
+      }
+      // 账户级入口仍只给管理员/私有所有者；只有显式带站点标识的接口才回退到站点级域名授权。
+      const zoneId = String(
+        req.params?.zoneId ?? req.params?.siteId ?? req.query?.zoneId ?? req.query?.zone_id ?? req.body?.zoneId ?? req.body?.zone_id ?? '',
+      ).trim();
+      if (zoneId) {
+        const raw = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [Number(req.params.aid)]);
+        const access = await resolveCdnZoneAccess(req.user, raw, zoneId);
+        if (access) {
+          if (!isCdnWriteAccess(access) && !['GET', 'HEAD'].includes(String(req.method).toUpperCase())) {
+            return reply.code(403).send({ code: -1, msg: '只读授权，无法修改', reason: 'readonly' });
+          }
+          req.account = raw;
+          req.cdnAccess = access;
+          return;
+        }
+      }
+      return reply.code(404).send({ code: -1, msg: '账户不存在' });
     },
   };
 
@@ -1208,7 +1229,12 @@ export default async function cdnRoutes(app: FastifyInstance) {
     if (rawZones === false) return { code: -1, msg: '获取站点列表失败，' + provider.getError() };
     // 缓存里的站点对象不能在响应中原地写入暂停状态：否则 30s TTL 内其他请求会读到
     // 本次补齐的 paused 值（包括请求超时被记为 false 的值）。
-    const zones = (rawZones as any[]).map((z) => ({ ...z }));
+    let zones = (rawZones as any[]).map((z) => ({ ...z }));
+    // 共享账户的普通用户只能看到自己域名授权覆盖的站点，不能因任意一条授权枚举整个账户。
+    if (!checkLevel(req.user, 2) && req.account?.visibility !== 'private') {
+      const perms = await getCdnPermissions(Number(req.user.uid));
+      zones = zones.filter((z) => !!cdnAccessForName(req.user, req.account, z.zoneName || z.name, perms));
+    }
     // 尽力补齐暂停状态：provider 已在列表里返回布尔 paused 时直接沿用，避免逐站再查一次（N+1）。
     // 缺失状态时用 4 并发补齐，站点多时不再串行等待。
     if (typeof provider.getZonePaused === 'function') {
@@ -5239,7 +5265,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
     const row = await loadCdnDomain(domainId);
     if (!row) return { status: 'failed', message: '加速域名不存在' };
     // 证书验证会写入联动 DNS 域名：私有 DNS 账户仅所有者可用，避免管理员借 CDN 域名操作他人私有域
-    if (row.did && !(await canAccessDomainAccount(Number(row.did), user))) {
+    if (row.did && !(await canWriteDomainAccount(Number(row.did), user))) {
       return { status: 'failed', message: '无权限操作该加速域名关联的私有 DNS 账户' };
     }
     if (!provider || typeof provider.getCertScope !== 'function' || typeof provider.getCertDeployPlan !== 'function') {

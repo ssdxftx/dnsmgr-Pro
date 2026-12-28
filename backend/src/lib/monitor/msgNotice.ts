@@ -1,5 +1,5 @@
 import { configGet } from '../../config.js';
-import { logNotifyChannel } from '../notifyLog.js';
+import { logNotifyChannel, logNotifyChannels } from '../notifyLog.js';
 import { allowedNotifyChannels } from '../notifyPrefs.js';
 import { query, table } from '../../db.js';
 import { Aliyun } from '../clients/Aliyun.js';
@@ -405,15 +405,18 @@ export async function sendNotice(action: number, task: NoticeTask, result: Check
   // 渠道并行发送：单渠道超时不再串行叠加，最坏耗时从 6×15 秒降到单渠道量级。
   await Promise.all(jobs);
   // 没有任何渠道实际尝试时不写通知日志，避免每次探测都插入一条假的“已发送”。
-  for (const r of results) {
-    logNotifyChannel('monitor', eventKey, r.channel, r.ok, mailTitle, {
+  logNotifyChannels('monitor', eventKey, results.map((r) => ({
+    channel: r.channel,
+    ok: r.ok,
+    message: mailTitle,
+    detail: {
       domain: task.domain,
       action,
       attempted,
       ms: r.ms,
       error: r.error || undefined,
-    });
-  }
+    },
+  })));
 }
 
 
@@ -575,14 +578,17 @@ export async function sendExpireNotice(day: number, list: { name: string; expire
     await attempt('custom', sendCustomWebhook(title, content));
   }
   if (failed.length) console.warn('[notice] 到期提醒部分渠道发送失败：' + failed.join('；'));
-  for (const r of results) {
-    logNotifyChannel('expire', 'domain.expiring', r.channel, r.ok, title, {
+  logNotifyChannels('expire', 'domain.expiring', results.map((r) => ({
+    channel: r.channel,
+    ok: r.ok,
+    message: title,
+    detail: {
       day,
       count: list.length,
       ms: r.ms,
       error: r.error || undefined,
-    });
-  }
+    },
+  })));
   return ok;
 }
 
@@ -641,9 +647,12 @@ async function certSend(
   if ((await on('cert_notice_custom_webhook')) && allowed.has('custom')) {
     await attempt('custom', sendCustomWebhook(title, content));
   }
-  for (const r of results) {
-    logNotifyChannel('cert', eventKey, r.channel, r.ok, title, { ...extra, ms: r.ms, error: r.error || undefined });
-  }
+  logNotifyChannels('cert', eventKey, results.map((r) => ({
+    channel: r.channel,
+    ok: r.ok,
+    message: title,
+    detail: { ...extra, ms: r.ms, error: r.error || undefined },
+  })));
   if (failed.length) console.warn('[notice] 证书通知部分渠道发送失败：' + failed.join('；'));
   return { allOk: failed.length === 0, sent: attempted > 0 && failed.length === 0 };
 }

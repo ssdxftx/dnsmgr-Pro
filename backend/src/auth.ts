@@ -82,6 +82,21 @@ export function permissionMatchesDomain(p: SubPermission, domain: string, scope?
 
 const PERM_CACHE_TTL_MS = 5000;
 const permsCache = new Map<number, { at: number; rows: SubPermission[] }>();
+const permissionInvalidationListeners = new Set<(uid?: number) => void>();
+
+export function onPermissionInvalidated(listener: (uid?: number) => void): void {
+  permissionInvalidationListeners.add(listener);
+}
+
+function notifyPermissionInvalidated(uid?: number): void {
+  for (const listener of permissionInvalidationListeners) {
+    try {
+      listener(uid);
+    } catch {
+      // 单个缓存失效监听器失败不应影响权限失效主流程
+    }
+  }
+}
 
 function prunePermsCache(): void {
   if (permsCache.size <= 5000) return;
@@ -96,10 +111,12 @@ function prunePermsCache(): void {
 
 export function invalidateUserPermissions(uid: number): void {
   permsCache.delete(Number(uid));
+  notifyPermissionInvalidated(Number(uid));
 }
 
 export function invalidateAllUserPermissions(): void {
   permsCache.clear();
+  notifyPermissionInvalidated();
 }
 
 export async function getUserPermissions(uid: number): Promise<SubPermission[]> {

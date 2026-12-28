@@ -115,15 +115,26 @@ export class CertOrderService {
   private async resetRetry() {
     if ((this.order.retry || 0) > 0) {
       this.order.retry = 0;
-      await query(`UPDATE ${table('cert_order')} SET retry = 0, retrytime = NULL WHERE id = ?`, [this.oid]);
+      await this.updateLeased(`UPDATE ${table('cert_order')} SET retry = 0, retrytime = NULL WHERE id = ?`, [this.oid]);
     }
   }
 
   private async resetRetry2() {
     if ((this.order.retry2 || 0) > 0) {
       this.order.retry2 = 0;
-      await query(`UPDATE ${table('cert_order')} SET retry2 = 0, retrytime = NULL WHERE id = ?`, [this.oid]);
+      await this.updateLeased(`UPDATE ${table('cert_order')} SET retry2 = 0, retrytime = NULL WHERE id = ?`, [this.oid]);
     }
+  }
+
+  /** 持租约时写回订单必须带上 processid，避免超时被抢占后旧 worker 覆盖新结果。 */
+  private async updateLeased(sql: string, params: any[]): Promise<void> {
+    const token = this.leaseToken;
+    if (!token) {
+      await query(sql, params);
+      return;
+    }
+    const res: any = await query(`${sql} AND processid = ?`, [...params, token]);
+    if (!res || !res.affectedRows) throw new Error('订单处理锁已失效，结果未写入');
   }
 
   private async takeLock(expectedStatus?: number): Promise<string> {
@@ -321,7 +332,7 @@ export class CertOrderService {
       await this.addDns();
       this.saveLog('添加DNS记录成功，请等待生效后进行验证...');
       if (certConfig[this.atype]?.cname) {
-        await query(`UPDATE ${table('cert_order')} SET retrytime = ? WHERE id = ?`, [new Date(Date.now() + 180 * 1000), this.oid]);
+        await this.updateLeased(`UPDATE ${table('cert_order')} SET retrytime = ? WHERE id = ?`, [new Date(Date.now() + 180 * 1000), this.oid]);
       }
       return 1;
     }
@@ -356,7 +367,7 @@ export class CertOrderService {
       throw e;
     }
     if (this.info) {
-      await query(`UPDATE ${table('cert_order')} SET info = ? WHERE id = ?`, [encryptConfig(this.info), this.oid]);
+      await this.updateLeased(`UPDATE ${table('cert_order')} SET info = ? WHERE id = ?`, [encryptConfig(this.info), this.oid]);
     }
     this.order.status = 0;
     await this.resetRetry();
@@ -394,7 +405,7 @@ export class CertOrderService {
       }
     }
 
-    await query(
+    await this.updateLeased(
       `UPDATE ${table('cert_order')} SET info = ?, dns = ? WHERE id = ?`,
       [encryptConfig(this.info), encryptConfig(this.dnsList), this.oid],
     );
@@ -469,7 +480,7 @@ export class CertOrderService {
       await this.saveResult(-7, e.message);
       throw e;
     }
-    await query(
+    await this.updateLeased(
       `UPDATE ${table('cert_order')} SET fullchain = ?, privatekey = ?, issuer = ?, issuetime = ?, expiretime = ? WHERE id = ?`,
       [
         result.fullchain,

@@ -16,6 +16,14 @@ let secretKey = '';
 let derivedKeyV1: Buffer | null = null;
 let derivedKeyV2: Buffer | null = null;
 let derivedRoot = '';
+const DECRYPT_CACHE_MAX = 2000;
+const decryptCache = new Map<string, string | null>();
+let decryptCacheRoot = '';
+
+function clearDecryptCache(): void {
+  decryptCache.clear();
+  decryptCacheRoot = '';
+}
 
 /** 配置加密根密钥：优先使用环境变量托管的独立密钥，避免 sys_key 同时承担 JWT 与密文职责 */
 function configRoot(): string {
@@ -28,6 +36,7 @@ export function setSecretKey(key: string): void {
   derivedKeyV1 = secretKey ? createHash('sha256').update('dnsmgr-config:' + secretKey).digest() : null;
   derivedKeyV2 = null;
   derivedRoot = '';
+  clearDecryptCache();
 }
 
 function deriveKeyV1(): Buffer | null {
@@ -81,13 +90,32 @@ export function decryptText(raw: string | null | undefined): string | null {
   }
   const key = isV2 ? deriveKeyV2() : deriveKeyV1();
   if (!key) return null;
+  // 同一份密文会被配置读取、账户校验、列表/任务等多个路径反复解密。
+  // 只缓存密文对应的明文，密钥轮换或根密钥变化时整体清空，避免命中旧密钥结果。
+  const root = configRoot();
+  if (root !== decryptCacheRoot) {
+    decryptCache.clear();
+    decryptCacheRoot = root;
+  }
+  if (decryptCache.has(raw)) return decryptCache.get(raw) ?? null;
   try {
     const body = raw.slice(isV2 ? ENC_PREFIX_V2.length : ENC_PREFIX.length);
     const [ivB64, tagB64, dataB64] = body.split(':');
     const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64'));
     decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
-    return Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]).toString('utf8');
+    const plain = Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]).toString('utf8');
+    if (decryptCache.size >= DECRYPT_CACHE_MAX) {
+      const oldest = decryptCache.keys().next().value;
+      if (oldest !== undefined) decryptCache.delete(oldest);
+    }
+    decryptCache.set(raw, plain);
+    return plain;
   } catch {
+    if (decryptCache.size >= DECRYPT_CACHE_MAX) {
+      const oldest = decryptCache.keys().next().value;
+      if (oldest !== undefined) decryptCache.delete(oldest);
+    }
+    decryptCache.set(raw, null);
     return null;
   }
 }

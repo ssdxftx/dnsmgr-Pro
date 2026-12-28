@@ -294,8 +294,8 @@
           <div class="card rail-card">
             <h4>快捷操作</h4>
             <div class="quick-actions">
-              <button class="btn btn-sm btn-block" @click="router.push('/v2/certificates/new')">申请证书</button>
-              <button class="btn btn-sm btn-block" @click="router.push('/v2/sites')">加入加速</button>
+              <button class="btn btn-sm btn-block" @click="router.push({ path: '/v2/certificates/new', query: { domain: domainName } })">申请证书</button>
+              <button class="btn btn-sm btn-block" @click="router.push({ path: '/v2/sites', query: { new: '1', domain: domainName } })">加入加速</button>
               <button class="btn btn-sm btn-block" @click="router.push(`/v2/tasks?new=switch&did=${domainId}`)">创建切换任务</button>
               <button class="btn btn-sm btn-block" @click="router.push('/v2/domains/' + domainId + '/import')">批量导入</button>
             </div>

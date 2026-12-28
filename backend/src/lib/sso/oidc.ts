@@ -2,8 +2,7 @@
 // 网络请求统一先过 SSRF 校验，再走系统代理 fetch；任何失败都返回真实原因而不是笼统的「连接失败」。
 
 import { createHash, createPublicKey, randomBytes, verify as cryptoVerify } from 'node:crypto';
-import { assertUrlAllowed } from '../netGuard.js';
-import { fetchWithProxy } from '../http.js';
+import { assertUrlAllowed, safeFetch } from '../netGuard.js';
 import { decryptConfig } from '../secret.js';
 import { query, queryOne, table } from '../../db.js';
 import { parseJson, sqlTime } from '../sqlTime.js';
@@ -30,7 +29,7 @@ export function discoveryUrl(issuer: string): string {
 
 async function fetchJson(url: string, init: any = {}): Promise<{ status: number; json: any }> {
   await assertUrlAllowed(url);
-  const res = await fetchWithProxy(url, { ...init, signal: AbortSignal.timeout(8000) });
+  const res = await safeFetch(url, { ...init, signal: AbortSignal.timeout(8000) }, 5, { requirePinnedDns: true });
   let json: any = null;
   const text = await res.text();
   try {
@@ -89,12 +88,12 @@ export async function exchangeCode(input: {
     client_secret: input.clientSecret,
     code_verifier: input.verifier,
   });
-  const res = await fetchWithProxy(input.tokenEndpoint, {
+  const res = await safeFetch(input.tokenEndpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: body.toString(),
     signal: AbortSignal.timeout(8000),
-  });
+  }, 5, { requirePinnedDns: true });
   const text = await res.text();
   let json: any = null;
   try {

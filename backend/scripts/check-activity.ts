@@ -62,7 +62,7 @@ const nowSec = Math.floor(Date.now() / 1000);
 await db.query(
   `INSERT INTO ${T('sctask')} (id, did, rr, recordid, type, cycle, switchtype, switchdate, switchtime, value, line, addtime, updatetime, nexttime, retry, active, recordinfo, remark, owner_uid)
    VALUES (1,1,'www','r1',1,0,0,NULL,'02:00','1.1.1.1','',?,?,?,0,1,'','',0)`,
-  [nowSec - 86400 * 30, nowSec - 1800, nowSec + 3600],
+  [nowSec - 86400 * 30, nowSec, nowSec + 3600],
 );
 // 昨天跑过、今天还没到时间：今天是「还没执行」，不是正常
 await db.query(

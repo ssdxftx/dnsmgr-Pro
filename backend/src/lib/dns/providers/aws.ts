@@ -99,11 +99,13 @@ export class AwsDns implements DnsProvider {
       for (const set of asList(data.ResourceRecordSets?.ResourceRecordSet)) list.push(set);
       if (str(data.IsTruncated) !== 'true') break;
       const nextName = str(data.NextRecordName);
-      // 游标不前进时终止，避免死循环
-      if (!nextName || nextName === params.name) break;
+      const nextType = str(data.NextRecordType);
+      const nextIdentifier = str(data.NextRecordIdentifier);
+      // 同名记录可能有多条（按 type / identifier 排序）；只有整个游标都不前进才终止。
+      if (!nextName || (nextName === params.name && nextType === str(params.type) && nextIdentifier === str(params.identifier))) break;
       params.name = nextName;
-      params.type = str(data.NextRecordType);
-      if (data.NextRecordIdentifier) params.identifier = str(data.NextRecordIdentifier);
+      params.type = nextType;
+      if (nextIdentifier) params.identifier = nextIdentifier;
       else delete params.identifier;
     }
     // 单个 Zone 可能是数 MB 的记录集；限制缓存条目数，避免账户/Zone 多时内存无界增长

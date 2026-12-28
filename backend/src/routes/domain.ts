@@ -49,6 +49,15 @@ function recFull(name: string | undefined | null, domain: string): string {
   return !name || name === '@' ? domain : `${name}.${domain}`;
 }
 
+const sharedAccountConfigCache = new Map<string, { at: number; config: Record<string, any> }>();
+const SHARED_ACCOUNT_CONFIG_TTL = 5 * 60_000;
+const SHARED_ACCOUNT_CONFIG_MAX = 100;
+
+function sharedAccountConfigKey(acct: any): string {
+  const raw = typeof acct?.config === 'string' ? acct.config : JSON.stringify(acct?.config ?? null);
+  return `${acct?.id ?? ''}|${raw}`;
+}
+
 async function accountConfigOf(acct: any): Promise<Record<string, any>> {
   if (acct?.visibility === 'private') {
     // 必须绑定当前会话：没有本会话解锁记录时按「已锁定」处理
@@ -58,8 +67,20 @@ async function accountConfigOf(acct: any): Promise<Record<string, any>> {
     if (state === 'error') throw new ConfigDecryptError('私有账户凭证无法解密，请重新填写');
     return config;
   }
+  // 共享账户配置只依赖系统密钥，可按“账户 id + 密文”做短缓存；
+  // 私有账户配置绑定会话 DEK，绝不能跨请求缓存。
+  const key = sharedAccountConfigKey(acct);
+  const hit = sharedAccountConfigCache.get(key);
+  if (hit && Date.now() - hit.at < SHARED_ACCOUNT_CONFIG_TTL) return hit.config;
   const cfg = decryptConfig(acct?.config);
-  if (cfg) return cfg;
+  if (cfg) {
+    if (sharedAccountConfigCache.size >= SHARED_ACCOUNT_CONFIG_MAX) {
+      const oldest = sharedAccountConfigCache.keys().next().value;
+      if (oldest !== undefined) sharedAccountConfigCache.delete(oldest);
+    }
+    sharedAccountConfigCache.set(key, { at: Date.now(), config: cfg });
+    return cfg;
+  }
   if (isEncryptedConfig(acct?.config)) {
     throw new ConfigDecryptError('账户配置无法解密（系统密钥可能已变更），请重新填写账户凭证');
   }
@@ -617,15 +638,17 @@ export default async function domainRoutes(app: FastifyInstance) {
     if (!(await hitRateLimitDistributed(`cloud:domains:${req.user.uid}`, 60, 60_000))) return { code: -1, msg: '请求过于频繁，请稍后再试' };
     const acc = await getUserPerms(req);
     const kw = String(req.query?.kw || '').trim();
+    const fromSql = `FROM ${table('domain')} A LEFT JOIN ${table('account')} B ON A.aid = B.id`;
     const select = `SELECT A.*, B.type AS account_type, B.name AS account_name,
               B.visibility AS account_visibility, B.owner_uid AS account_owner
-       FROM ${table('domain')} A LEFT JOIN ${table('account')} B ON A.aid = B.id`;
+       ${fromSql}`;
     // 普通用户先在 SQL 层按授权域名收口，避免把全站域名读入内存后再过滤
     const permNames = acc.admin
       ? []
       : [...new Set(acc.perms.map((p) => domainKey(p.domain)).filter(Boolean))];
     const basic = String(req.query?.basic || '') === '1';
-    // 管理员默认分页，显式 limit=0 才全量；普通用户仍按授权展开，保持原有数据形状。
+    // 管理员默认分页；普通用户同样分页，显式 limit=0 才全量。
+    // basic=1 是记录复制页的轻量选择器，未显式传 limit 时保留全量语义。
     const hasLimit = req.query?.limit !== undefined;
     const wantFull = hasLimit && Number(req.query.limit) === 0;
     const pageSize = acc.admin && !basic
@@ -634,10 +657,20 @@ export default async function domainRoutes(app: FastifyInstance) {
         : hasLimit
           ? clampLimit(req.query.limit, 200, 1000)
           : 500
-      : 0;
+      : acc.admin
+        ? 0
+        : wantFull
+          ? 0
+          : hasLimit
+            ? clampLimit(req.query.limit, 200, 1000)
+            : basic
+              ? 0
+              : 500;
     const pageOffset = clampOffset(req.query?.offset);
-    const pageSql = pageSize ? ' LIMIT ? OFFSET ?' : '';
-    const pageParams = pageSize ? [pageSize, pageOffset] : [];
+    // 关键词搜索需要保留子域名授权的匹配语义，普通用户先取授权域名再在内存中过滤。
+    const queryPageSize = !acc.admin && kw ? 0 : pageSize;
+    const pageSql = queryPageSize ? ' LIMIT ? OFFSET ?' : '';
+    const pageParams = queryPageSize ? [queryPageSize, pageOffset] : [];
     // 管理员关键词检索与私有账户过滤下推到 SQL：避免为了一个关键词把全站域名读入内存再过滤。
     const adminWhereParts: string[] = [];
     const adminWhereParams: any[] = [];
@@ -654,15 +687,43 @@ export default async function domainRoutes(app: FastifyInstance) {
       adminWhereParams.push(like, like, like);
     }
     const adminWhere = adminWhereParts.length ? ` WHERE ${adminWhereParts.join(' AND ')}` : '';
-    const rows = acc.admin
-      ? await query(`${select}${adminWhere} ORDER BY A.id DESC${pageSql}`, [...adminWhereParams, ...pageParams])
-      : permNames.length
-        ? await queryDomainNorm(
-            `${select} WHERE ${domainNameNorm('A')} IN (${permNames.map(() => '?').join(',')}) ORDER BY A.id DESC`,
-            permNames,
-          )
-        : [];
-    let pageTotal = rows.length;
+    let rows: any[] = [];
+    let pageTotal = 0;
+    if (acc.admin) {
+      rows = await query(`${select}${adminWhere} ORDER BY A.id DESC${pageSql}`, [...adminWhereParams, ...pageParams]);
+      pageTotal = rows.length;
+    } else if (permNames.length) {
+      const legacyId = isLegacyDomainSessionFor(req.user, Number(req.user?.legacy_domain_id || 0))
+        ? Number(req.user.legacy_domain_id)
+        : 0;
+      const visibleParts = [`(B.visibility IS NULL OR B.visibility <> 'private' OR B.owner_uid = ?${legacyId ? ' OR A.id = ?' : ''})`];
+      const visibleParams = legacyId ? [req.user.uid, legacyId] : [req.user.uid];
+      const chunks: string[][] = [];
+      for (let i = 0; i < permNames.length; i += 400) chunks.push(permNames.slice(i, i + 400));
+      const limit = queryPageSize ? pageOffset + queryPageSize : 0;
+      const merged: any[] = [];
+      for (const chunk of chunks) {
+        const namesSql = `(${chunk.map(() => '?').join(',')})`;
+        const baseWhere = `${domainNameNorm('A')} IN ${namesSql} AND ${visibleParts.join(' AND ')}`;
+        const chunkSql = `${select} WHERE ${baseWhere} ORDER BY A.id DESC${limit ? ' LIMIT ?' : ''}`;
+        const chunkParams = [...chunk, ...visibleParams, ...(limit ? [limit] : [])];
+        merged.push(...(await queryDomainNorm(chunkSql, chunkParams)));
+        if (queryPageSize) {
+          const countRow = await queryOneDomainNorm(
+            `SELECT COUNT(*) AS total ${fromSql} WHERE ${baseWhere}`,
+            [...chunk, ...visibleParams],
+          );
+          pageTotal += Number(countRow?.total || 0);
+        }
+      }
+      merged.sort((a: any, b: any) => Number(b.id) - Number(a.id));
+      if (queryPageSize) {
+        rows = merged.slice(pageOffset, pageOffset + queryPageSize);
+      } else {
+        rows = merged;
+        pageTotal = rows.length;
+      }
+    }
     let pageSummary: Record<string, number> | null = null;
     if (acc.admin && pageSize) {
       try {
@@ -860,9 +921,16 @@ export default async function domainRoutes(app: FastifyInstance) {
       }
       data = localHits.sort((a: any, b: any) => Number(b.id) - Number(a.id));
     }
+    if (!acc.admin && kw) {
+      pageTotal = data.length;
+      // 子域名授权可能在展开后才命中关键词，因此这一分支在内存过滤后再按页切分。
+      if (pageSize) data = data.slice(pageOffset, pageOffset + pageSize);
+    }
     return pageSize && acc.admin
       ? { code: 0, data, total: pageTotal, size: pageSize, offset: pageOffset, summary: pageSummary }
-      : { code: 0, data };
+      : !acc.admin
+        ? { code: 0, data, total: pageTotal, ...(pageSize ? { size: pageSize, offset: pageOffset } : {}) }
+        : { code: 0, data };
   });
 
   // 解析记录搜索：按主机记录（子域名）或备注跨域模糊检索，返回可编辑的解析记录条目
@@ -1040,7 +1108,7 @@ export default async function domainRoutes(app: FastifyInstance) {
         const upstreamId = String(
           (row as any).DomainId ?? (row as any).domainId ?? (row as any).ZoneId ?? (row as any).zone_id ?? (row as any).id ?? (row as any).thirdid ?? '',
         ).trim();
-        const upstreamName = String((row as any).Domain ?? (row as any).name ?? (row as any).domain ?? '')
+        const upstreamName = String((row as any).Domain ?? (row as any).name ?? (row as any).Name ?? (row as any).domain ?? '')
           .trim()
           .toLowerCase()
           .replace(/\.$/, '');
@@ -1110,7 +1178,7 @@ export default async function domainRoutes(app: FastifyInstance) {
       const cloud = Array.isArray(res.list) ? res.list : [];
       const local: any[] = await query(`SELECT name FROM ${table('domain')} WHERE aid = ?`, [Number(aid)]);
       const key = (v: any) => String(v || '').trim().toLowerCase().replace(/\.$/, '');
-      const cloudMap = new Map(cloud.map((row: any) => [key(row.name || row.Domain || row.domain), row]));
+      const cloudMap = new Map(cloud.map((row: any) => [key(row.name || row.Domain || row.Name || row.domain), row]));
       const localSet = new Set(local.map((row: any) => key(row.name)));
       return {
         code: 0,

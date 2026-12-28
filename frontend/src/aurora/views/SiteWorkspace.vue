@@ -368,7 +368,7 @@
           <span class="dim" style="font-size: 11.5px">{{ filteredDomains.length }} / {{ site.domains.length }} 个域名</span>
         </div>
         <div class="right">
-          <AButton size="sm" @click="addOpen = true"><AddOutline />添加域名</AButton>
+          <AButton size="sm" @click="openAddDomain"><AddOutline />添加域名</AButton>
         </div>
       </div>
 
@@ -398,10 +398,10 @@
               </td>
               <td data-l="证书"><span class="chip" :class="certCls(d)">{{ certLabel(d) }}</span></td>
               <td class="hide-s" data-l="HTTPS">
-                <button class="switch" :class="{ on: d.https }" :aria-pressed="d.https" title="切换 HTTPS" @click="flipHttps(d)" />
+                <button class="switch" :class="{ on: d.https, 'is-busy': httpsBusy }" :aria-pressed="d.https" :disabled="httpsBusy" title="切换 HTTPS" @click="flipHttps(d)" />
               </td>
               <td data-l="状态">
-                <span class="chip" :class="d.status === 'online' ? 'ok' : 'neutral'"><i class="g" />{{ d.status === 'online' ? '已生效' : '已暂停' }}</span>
+                <span class="chip" :class="domainStatus(d.status).cls"><i class="g" />{{ domainStatus(d.status).label }}</span>
               </td>
               <td class="c-actions">
                 <div class="row-actions">
@@ -415,7 +415,7 @@
           <GlobeOutline />
           <div>{{ site.domains.length ? '没有匹配的域名' : '还没有加速域名' }}</div>
           <span>{{ site.domains.length ? '换个关键词试试' : '添加域名后，按提示把 CNAME 指到边缘节点即可生效' }}</span>
-          <AButton v-if="!site.domains.length" size="sm" variant="primary" @click="addOpen = true">添加域名</AButton>
+          <AButton v-if="!site.domains.length" size="sm" variant="primary" @click="openAddDomain">添加域名</AButton>
         </div>
       </div>
     </div>
@@ -427,7 +427,10 @@
           <div class="card-head">
             <h3>缓存规则</h3>
             <span class="sub">按优先级从上到下匹配</span>
-            <div class="right"><button class="linkbtn" @click="router.push('/v2/site-rules')">去策略页 →</button></div>
+            <div class="right">
+              <button class="linkbtn" @click="openCacheEditor()">编辑规则</button>
+              <button class="linkbtn" @click="router.push('/v2/site-rules')">去策略页 →</button>
+            </div>
           </div>
           <div class="card-body" style="padding-top: 6px">
             <div v-if="site.cacheRules.length" class="cache-rules">
@@ -445,16 +448,17 @@
                 <div class="cr-cell"><span class="k">缓存</span><b>{{ r.ttl }}</b></div>
                 <div class="cr-cell hide-m"><span class="k">优先级</span><b class="mono">{{ r.priority }}</b></div>
                 <div class="cr-cell hide-m"><span class="k">命中</span><b class="mono">{{ r.hits }}</b></div>
-                <button class="switch" :class="{ on: r.enabled }" :aria-pressed="r.enabled" title="切换缓存规则" @click="flipCacheRule(r)" />
+                <button class="linkbtn" @click="openCacheEditor(r.domain)">编辑</button>
               </div>
             </div>
             <div v-else class="site-empty">
               <LayersOutline />
               <div>还没有缓存规则</div>
-              <span>默认遵循源站缓存。要按路径改 TTL，去「站点策略」新建一条缓存策略。</span>
+              <span>默认遵循源站缓存。可以按加速域名配置路径与 TTL。</span>
+              <AButton size="sm" variant="primary" @click="openCacheEditor()">配置缓存规则</AButton>
             </div>
             <p class="hint" style="margin: 14px 0 0">
-              这里只展示命中占比与开关。增删规则、改匹配条件到「站点策略」——那里一次定义可以下发到多个站点，改完会告诉你哪个站点没生效。
+              缓存规则按加速域名保存，修改后会同时下发到服务商并更新本地记录；「站点策略」用于边缘规则，不等同于 CDN 缓存规则。
             </p>
           </div>
         </div>
@@ -929,20 +933,37 @@
         <div class="field">
           <label>证书</label>
           <div class="seg" style="width: 100%">
-            <button style="flex: 1" :class="{ on: domainForm.cert === 'freecert' }" @click="domainForm.cert = 'freecert'">免费证书</button>
+            <button
+              style="flex: 1"
+              :class="{ on: domainForm.cert === 'freecert' }"
+              :disabled="!isAdmin"
+              :title="isAdmin ? '' : '证书配置仅管理员可用'"
+              @click="domainForm.cert = 'freecert'"
+            >
+              免费证书
+            </button>
             <button style="flex: 1" :class="{ on: domainForm.cert === 'none' }" @click="domainForm.cert = 'none'">暂不启用</button>
           </div>
         </div>
       </div>
       <template #foot>
-        <span class="left">添加后会自动创建 CNAME 记录</span>
+        <span class="left">{{ isAdmin ? '添加后会自动尝试创建 CNAME 记录' : '普通用户先接入域名，证书由管理员后续配置' }}</span>
         <AButton :disabled="adding" @click="addOpen = false">取消</AButton>
         <AButton variant="primary" :loading="adding" :disabled="adding || !domainForm.origin.trim()" @click="submitDomain">添加域名</AButton>
       </template>
     </AppModal>
 
     <!-- 修改回源 -->
-    <AppModal v-if="originOpen" title="修改回源" subtitle="修改后新请求立即生效，已缓存的资源不受影响。" :icon="ServerOutline" :busy="originBusy" @close="originOpen = false">
+    <AppModal v-if="originOpen" title="修改回源" subtitle="修改后新请求立即生效，已缓存的资源不受影响；配置按加速域名保存。" :icon="ServerOutline" :busy="originBusy" @close="originOpen = false">
+      <div class="field">
+        <label>加速域名</label>
+        <div class="control">
+          <select v-model="originForm.domainId" style="width: 100%" @change="onOriginDomainChange">
+            <option v-for="d in site.domains" :key="d.id" :value="d.id">{{ d.name }}</option>
+          </select>
+        </div>
+        <div class="hint">只修改所选加速域名的回源配置。</div>
+      </div>
       <div class="field">
         <label>源站地址</label>
         <div class="control"><input v-model="originForm.origin" /></div>
@@ -966,6 +987,31 @@
       </template>
     </AppModal>
 
+    <AppModal v-if="cacheOpen" title="编辑缓存规则" subtitle="按加速域名保存；路径与 TTL 每行一条，留空表示清空该域名的缓存规则。" :icon="LayersOutline" :busy="cacheBusy" @close="cacheOpen = false">
+      <div class="field">
+        <label>加速域名</label>
+        <div class="control">
+          <select v-model="cacheForm.domainId" style="width: 100%" @change="onCacheDomainChange">
+            <option v-for="d in site.domains" :key="d.id" :value="d.id">{{ d.name }}</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>规则列表</label>
+        <textarea
+          v-model="cacheForm.text"
+          class="site-textarea"
+          placeholder="/static/ 86400&#10;*.jpg 604800"
+        />
+        <div class="hint">格式：路径 + 空格 + TTL 秒数。TTL 支持 0 到 31536000。</div>
+      </div>
+      <template #foot>
+        <span class="left">保存后会下发到服务商并同步本地规则</span>
+        <AButton :disabled="cacheBusy" @click="cacheOpen = false">取消</AButton>
+        <AButton variant="primary" :loading="cacheBusy" :disabled="cacheBusy" @click="saveCacheRules">保存规则</AButton>
+      </template>
+    </AppModal>
+
     <ConfirmDialog
       v-if="removeOpen"
       danger
@@ -983,7 +1029,7 @@
 
 <script setup lang="ts">
 import { toast } from '../toast';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   AddOutline,
@@ -1012,6 +1058,7 @@ import AButton from '../components/AButton.vue';
 import TopProgress from '../components/TopProgress.vue';
 import RulesPanel from '../rules/RulesPanel.vue';
 import { api } from '../../api';
+import { useAuthStore } from '../../stores/auth';
 import { providerMeta } from '../lib';
 import {
   areaLabel,
@@ -1029,6 +1076,7 @@ import {
 
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
 
 const loading = ref(true);
 const loadedOnce = ref(false);
@@ -1043,9 +1091,13 @@ const domainKw = ref('');
 const addOpen = ref(false);
 const adding = ref(false);
 const originOpen = ref(false);
+const cacheOpen = ref(false);
+const cacheBusy = ref(false);
 const removeOpen = ref(false);
 const domainForm = ref({ prefix: '', origin: '', originType: 'ipaddr', cert: 'freecert' });
-const originForm = ref({ origin: '', protocol: 'HTTPS', port: 443 });
+const originForm = ref({ domainId: '', origin: '', protocol: 'HTTPS', port: 443 });
+const cacheForm = ref({ domainId: '', text: '' });
+const isAdmin = computed(() => Number(auth.user?.level || 0) >= 2);
 
 const purge = ref({ type: 'url', text: '' });
 const purging = ref(false);
@@ -1055,6 +1107,7 @@ const ruleBusy = ref('');
 const wafBusy = ref('');
 const originBusy = ref(false);
 const pauseBusy = ref(false);
+const httpsBusy = ref(false);
 const removing = ref(false);
 
 const siteId = computed(() => String(route.params.id || ''));
@@ -1487,6 +1540,15 @@ function certCls(d: SiteDomain) {
   return 'neutral';
 }
 
+function domainStatus(status: string): { label: string; cls: string } {
+  const s = String(status || '').toLowerCase();
+  if (['online', 'active', 'applied'].includes(s)) return { label: '已生效', cls: 'ok' };
+  if (['pending', 'configuring', 'verifying'].includes(s)) return { label: '配置中', cls: 'warn' };
+  if (['failed', 'error'].includes(s)) return { label: '配置异常', cls: 'danger' };
+  if (['offline', 'paused'].includes(s)) return { label: '已暂停', cls: 'neutral' };
+  return { label: status || '未知', cls: 'neutral' };
+}
+
 function goPurge() {
   tab.value = 'cache';
 }
@@ -1507,28 +1569,67 @@ async function copy(text: string, key = 'copy') {
   }
 }
 
-function flipHttps(d: SiteDomain) {
-  d.https = !d.https;
-  toast.ok(d.https ? '已开启 HTTPS' : '已关闭 HTTPS');
-}
-
-function flipCacheRule(r: { enabled: boolean }) {
-  r.enabled = !r.enabled;
+async function flipHttps(d: SiteDomain) {
+  if (httpsBusy.value) return;
+  httpsBusy.value = true;
+  try {
+    const next = !d.https;
+    const res = await api<any>('POST', `/cdn/domains/${d.id}/https`, {
+      https_enabled: next,
+      force_redirect: d.forceRedirect ?? false,
+    });
+    if (res?.code !== 0) throw new Error(res?.msg || 'HTTPS 配置更新失败');
+    d.https = next;
+    toast.ok(next ? '已开启 HTTPS' : '已关闭 HTTPS');
+  } catch (e: any) {
+    toast.error(e?.message || 'HTTPS 配置更新失败');
+  } finally {
+    httpsBusy.value = false;
+  }
 }
 
 async function flipPause() {
   if (!site.value || pauseBusy.value) return;
   pauseBusy.value = true;
   try {
-    await new Promise((r) => window.setTimeout(r, 220));
-    if (!site.value) return;
-    site.value.paused = !site.value.paused;
-    site.value.status = site.value.paused ? 'paused' : 'active';
-    toast.ok(site.value.paused ? '站点已暂停' : '站点已恢复');
+    const next = !site.value.paused;
+    const res = await api<any>('POST', `/cdn/accounts/${site.value.accountId}/sites/pause`, {
+      zoneId: siteZoneId.value,
+      paused: next,
+    });
+    if (res?.code !== 0) throw new Error(res?.msg || '站点状态更新失败');
+    site.value.paused = next;
+    site.value.status = next ? 'paused' : 'active';
+    toast.ok(next ? '站点已暂停' : '站点已恢复');
+  } catch (e: any) {
+    toast.error(e?.message || '站点状态更新失败');
   } finally {
     pauseBusy.value = false;
   }
 }
+
+function openAddDomain() {
+  domainForm.value = {
+    prefix: '',
+    origin: site.value?.origin || '',
+    originType: 'ipaddr',
+    cert: isAdmin.value ? 'freecert' : 'none',
+  };
+  addOpen.value = true;
+}
+
+function onOriginDomainChange() {
+  const d = site.value?.domains.find((x) => x.id === originForm.value.domainId);
+  if (d?.origin) originForm.value.origin = d.origin;
+}
+
+watch(originOpen, (open) => {
+  if (!open || !site.value) return;
+  const d = site.value.domains.find((x) => x.id === originForm.value.domainId) || site.value.domains[0];
+  if (!d) return;
+  originForm.value.domainId = d.id;
+  if (d.origin) originForm.value.origin = d.origin;
+});
 
 async function submitDomain() {
   if (adding.value || !site.value || !domainForm.value.origin.trim()) return;
@@ -1545,21 +1646,26 @@ async function submitDomain() {
       https_enabled: domainForm.value.cert !== 'none' ? 1 : 0,
     });
     if (res?.code !== 0) throw new Error(res?.msg || '添加失败');
-    site.value.domains.unshift({
-      id: `${site.value.id}-${Date.now()}`,
-      name,
-      origin: domainForm.value.origin.trim(),
-      originType: domainForm.value.originType,
-      cert: domainForm.value.cert === 'none' ? 'none' : 'pending',
-      https: domainForm.value.cert !== 'none',
-      status: 'online',
-      cname: `${name}.w.cdngslb.com`,
-      updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
-    });
-    site.value.domainCount = site.value.domains.length;
-    toast.ok('域名已添加，请按提示配置 CNAME');
+    const newId = Number(res.newId || 0);
+    if (newId) {
+      site.value.domains.unshift({
+        id: String(newId),
+        name,
+        origin: domainForm.value.origin.trim(),
+        originType: domainForm.value.originType,
+        cert: domainForm.value.cert === 'none' ? 'none' : 'pending',
+        https: domainForm.value.cert !== 'none',
+        status: 'online',
+        cname: String(res.cname || ''),
+        updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      });
+      site.value.domainCount = site.value.domains.length;
+    }
+    if (res.originError || res.dnsError) toast.warn(String(res.msg || '域名已添加，但部分配置需要处理'));
+    else toast.ok(String(res.msg || '域名已添加'));
     addOpen.value = false;
-    domainForm.value = { prefix: '', origin: '', originType: 'ipaddr', cert: 'freecert' };
+    domainForm.value = { prefix: '', origin: '', originType: 'ipaddr', cert: isAdmin.value ? 'freecert' : 'none' };
+    await load(true);
   } catch (e: any) {
     toast.error(e?.message || '添加失败，请稍后重试');
   } finally {
@@ -1569,20 +1675,89 @@ async function submitDomain() {
 
 async function saveOrigin() {
   if (originBusy.value || !site.value) return;
+  const d = site.value.domains.find((x) => x.id === originForm.value.domainId) || site.value.domains[0];
+  if (!d) {
+    toast.warn('当前站点没有可修改的加速域名');
+    return;
+  }
   if (!originForm.value.origin.trim()) {
     toast.warn('请填写源站地址');
     return;
   }
   originBusy.value = true;
   try {
-    await new Promise((r) => window.setTimeout(r, 220));
-    site.value.origin = originForm.value.origin.trim();
-    site.value.protocol = originForm.value.protocol;
-    site.value.port = Number(originForm.value.port) || 80;
+    const protocol = originForm.value.protocol === 'HTTP' ? 'http' : 'https';
+    const port = Number(originForm.value.port) || (protocol === 'http' ? 80 : 443);
+    const res = await api<any>('POST', `/cdn/domains/${d.id}/origin`, {
+      origin: originForm.value.origin.trim(),
+      origin_type: d.originType || 'ipaddr',
+      origin_host: d.name,
+      origin_protocol: protocol,
+      http_port: protocol === 'http' ? port : 80,
+      https_port: protocol === 'https' ? port : 443,
+    });
+    if (res?.code !== 0) throw new Error(res?.msg || '回源配置更新失败');
+    await load(true);
     originOpen.value = false;
     toast.ok('回源配置已更新');
+  } catch (e: any) {
+    toast.error(e?.message || '回源配置更新失败');
   } finally {
     originBusy.value = false;
+  }
+}
+
+function openCacheEditor(domainName?: string) {
+  if (!site.value?.domains.length) {
+    toast.warn('当前站点没有可配置的加速域名');
+    return;
+  }
+  const d = (domainName && site.value.domains.find((x) => x.name === domainName)) || site.value.domains[0];
+  cacheForm.value = {
+    domainId: d.id,
+    text: site.value.cacheRules
+      .filter((r) => r.domain === d.name)
+      .map((r) => `${r.path} ${r.ttl}`)
+      .join('\n'),
+  };
+  cacheOpen.value = true;
+}
+
+function onCacheDomainChange() {
+  if (!site.value) return;
+  const d = site.value.domains.find((x) => x.id === cacheForm.value.domainId);
+  if (!d) return;
+  cacheForm.value.text = site.value.cacheRules
+    .filter((r) => r.domain === d.name)
+    .map((r) => `${r.path} ${r.ttl}`)
+    .join('\n');
+}
+
+async function saveCacheRules() {
+  if (cacheBusy.value || !site.value || !cacheForm.value.domainId) return;
+  const rules = cacheForm.value.text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const parts = line.split(/\s+/);
+      return { path: parts[0], ttl: Number(parts[1]) };
+    });
+  if (rules.some((r) => !r.path || !Number.isFinite(r.ttl))) {
+    toast.warn('每行格式应为：路径 + 空格 + TTL 秒数');
+    return;
+  }
+  cacheBusy.value = true;
+  try {
+    const res = await api<any>('POST', `/cdn/domains/${cacheForm.value.domainId}/cache`, { rules });
+    if (res?.code !== 0) throw new Error(res?.msg || '缓存规则更新失败');
+    await load(true);
+    cacheOpen.value = false;
+    toast.ok('缓存规则已更新');
+  } catch (e: any) {
+    toast.error(e?.message || '缓存规则更新失败');
+  } finally {
+    cacheBusy.value = false;
   }
 }
 
@@ -1608,13 +1783,24 @@ async function submitPurge() {
 }
 
 async function removeSite() {
-  if (removing.value) return;
+  if (removing.value || !site.value) return;
+  if (!site.value.domains.length) {
+    toast.warn('当前站点没有可移除的本地加速域名');
+    removeOpen.value = false;
+    return;
+  }
   removing.value = true;
   try {
-    await new Promise((r) => window.setTimeout(r, 260));
+    for (const d of site.value.domains) {
+      const res = await api<any>('DELETE', `/cdn/domains/${d.id}?delete_cloud=0`);
+      if (res?.code !== 0) throw new Error(res?.msg || `移除 ${d.name} 失败`);
+    }
     removeOpen.value = false;
     toast.ok('已从本系统移除');
     router.push('/v2/sites');
+  } catch (e: any) {
+    toast.error(e?.message || '移除失败，请稍后重试');
+    await load(true);
   } finally {
     removing.value = false;
   }
@@ -1631,7 +1817,12 @@ async function load(force = false) {
       site.value = data;
       loadedOnce.value = true;
       loadError.value = false;
-      originForm.value = { origin: data.origin, protocol: data.protocol, port: data.port };
+      originForm.value = {
+        domainId: data.domains[0]?.id || '',
+        origin: data.origin,
+        protocol: data.protocol,
+        port: data.port,
+      };
       purgeLogs.value = (data.events || [])
         .filter((e) => e.type === 'purge')
         .map((e) => ({ text: e.text, time: e.time, status: '已完成' }));

@@ -2,6 +2,40 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.8] - 2026-12-29
+
+### 修复
+
+- **API Key 模块权限兜底**：`moduleForPath` 对未映射的 `/api/...` 路径由默认 `general` 改为拒绝；`/api/mcp` 明确归入 `mcp`，只读 key 无法再访问未登记模块。
+- **凭据探测 SSRF**：`probeCert` 对自定义 ACME 目录使用 `safeFetch`（强制公网解析与固定 DNS），不再直接 `fetch`。
+- **证书订单租约**：`certService` 的状态与结果回写增加 `processid`/`lease_token` 条件，防止超时后旧 worker 覆盖新 worker 的结果。
+- **审批并发**：风险范围改由服务端计算；审批决策与执行使用条件更新和 `executing` 中间态，避免重复执行和状态覆盖。
+- **重试与清理**：重试入队对重复唯一键幂等，派发与完成增加状态保护；用户清理补齐 `user_identity`、`recovery_code`、`user_pref`、`notify_silence`、审批、重试、SSO ticket 等残留数据。
+- **SSO/SCIM/OIDC**：SSO 登录同步身份角色并校验 `passwordFallback`；SCIM/OIDC 请求改用安全抓取，跟随重定向时重新校验目标。
+- **其他**：AWS Route53 记录分页游标修复；CDN 服务商分页上限与空页保护；幂等记录过期后不再重放；SQLite `:memory:` 事务/快照使用同一连接；个人密码修改增加分布式限频；值班概览仅返回当前用户可见信息；域名列表/云端域名名称兼容 `Name` 字段。
+
+### 性能
+
+- SQLite 增加执行计划、预编译语句、事务连接复用和 worker 语句缓存。
+- 系统密钥密文增加有界解密缓存并在密钥变更时失效；系统 KEK 增加派生缓存。
+- `loadConfig` 增加并发单飞；共享解析账户配置增加 5 分钟缓存；私有域名权限展开增加 5 秒缓存并通过权限失效事件清理。
+- 任务配置仅在用户保险库加密时查询 DEK；审计详情只序列化一次；前端备份状态轮询增加防重入。
+
+### 使用体验
+
+- 域名页新增真实“接入域名/批量接入”弹窗、域名设置（备注/分类/到期时间/提醒）和管理员新建分类。
+- 站点工作台 HTTPS、暂停/恢复、回源、缓存规则、移除站点改为真实 API；添加域名使用真实返回结果并刷新。
+- 域名工作台“申请证书”“加入加速”携带上下文预选；站点页支持 `?new=1&domain=`；服务商卡片可编辑账户；任务分组域名可跳转。
+- 更新接入、空态、回源范围、缓存规则和证书选项等文案。
+
+### 验证
+
+- 后端 `npx tsc --noEmit`；前端 `npx vue-tsc --noEmit`；前端 `npm run build`。
+- 前端 `npm run test:logic`（442 项）、`check:api`（631 路由 / 298 调用 / 0 未登记缺口）、`check:i18n`、`check:ui`、`check:polish`、`check:shell`。
+- 后端 `check:mcp`、`check:sqlite`、`check:backup`、`check:backup-api`、`check:cert-api`、`check:deploy-api`、`check:p0-api`、`check:p1-api`、`check:p2-api`、`check:p3-api`、`check:audit`、`check:credentials`、`check:alerts`、`check:activity`、`check:pulse`、`check:taskday`、`check:sites`、`check:personal`、`check:totp`、`check:recovery`、`check:devices`、`check:performance` 通过。
+- 修正 `check:activity` 与 `check:taskday` 中“今天执行”夹具使用当前时间，避免在午夜后被误判为昨天。
+- `check:v2` 因未安装 Playwright 未执行。
+
 ## [1.39.7] - 2026-12-28
 
 ### 修复
@@ -190,6 +224,7 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.8]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.8
 [1.39.7]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.7
 [1.39.6]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.6
 [1.39.5]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.5

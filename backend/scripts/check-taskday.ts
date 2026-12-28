@@ -118,7 +118,7 @@ await db.query(
 await db.query(
   `INSERT INTO ${T('sctask')} (id, did, rr, recordid, type, cycle, addtime, updatetime, active)
    VALUES (9, 1, 'w9', 'r9', 1, 1, ?, ?, 1)`,
-  [nowSec - 86400 * 400, nowSec - 3600],
+  [nowSec - 86400 * 400, nowSec],
 );
 await db.query(
   `INSERT INTO ${T('domain')} (id, aid, cid, name, addtime, expiretime) VALUES (1, 1, 0, 'a.com', ?, ?)`,
@@ -138,7 +138,7 @@ await db.query(
   // days 里是 MM-DD，用下标定位
   assert(idx >= 0, `3 天前在窗口内（${THREE_AGO.slice(5)}）`);
   assert(code[idx] === 'f', `3 天前那一格是 f（实际 ${code[idx]}）`);
-  assert(code[6] === 's', '今天这一格走主表：1 小时前执行过，记 s');
+  assert(code[6] === 's', '今天这一格走主表：今天执行过，记 s');
   assert(h.beats['switch-9'].times[idx].includes('厂商接口 502'), '那一格带上当天失败原因');
 }
 

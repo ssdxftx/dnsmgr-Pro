@@ -8,7 +8,8 @@ import type { CertDeployPlan } from './types.js';
 // 允许注入连接，便于测试
 type QueryFn = (sql: string, params?: any[]) => Promise<any>;
 
-import { decryptConfig, encryptConfig } from '../secret.js';
+import { decryptConfig, encryptConfig, encryptAccountConfig } from '../secret.js';
+import { findAnyVaultDekForUser } from '../vault/service.js';
 import { CertOrderService } from '../certService.js';
 import { canAccessCertOrder } from '../accounts/visibility.js';
 import { loadAccountConfig } from '../accounts/taskConfig.js';
@@ -313,12 +314,14 @@ export async function ensureDeployAccount(plan: CertDeployPlan, q: QueryFn = que
       String(r.visibility || 'shared') === visibility,
   );
   if (hit?.id) return Number(hit.id);
+  // 私有自动部署账户必须与普通私有账户一样使用用户保险库 DEK；后台任务只允许便捷模式。
+  const dek = visibility === 'private' ? await findAnyVaultDekForUser(ownerUid) : null;
   const res: any = await q(
     `INSERT INTO ${table('cert_account')} (type, name, config, remark, deploy, owner_uid, visibility, addtime) VALUES (?, ?, ?, ?, 1, ?, ?, NOW())`,
     [
       plan.accountType,
       plan.accountName || 'CDN 证书联动（' + plan.accountType + '）',
-      encryptConfig(plan.accountConfig || {}),
+      encryptAccountConfig(plan.accountConfig || {}, visibility === 'private', dek),
       '由 CDN 证书联动自动创建',
       ownerUid,
       visibility,

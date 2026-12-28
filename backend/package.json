@@ -1,6 +1,6 @@
 {
   "name": "dnsmgr-backend",
-  "version": "1.39.7",
+  "version": "1.39.8",
   "private": true,
   "type": "module",
   "scripts": {
@@ -31,7 +31,9 @@
     "check:p0-api": "tsx scripts/check-p0-api.ts",
     "check:p1-api": "tsx scripts/check-p1-api.ts",
     "check:p2-api": "tsx scripts/check-p2-api.ts",
-    "check:p3-api": "tsx scripts/check-p3-api.ts"
+    "check:p3-api": "tsx scripts/check-p3-api.ts",
+    "check:lowpriority": "tsx scripts/check-lowpriority.ts",
+    "check:performance": "tsx scripts/check-performance.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1153.0",

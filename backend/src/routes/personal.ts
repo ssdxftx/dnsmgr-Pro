@@ -14,6 +14,7 @@ import { audit } from '../lib/audit/context.js';
 import { readPrefs, savePrefs, DEFAULTS } from '../lib/prefs/store.js';
 import { buildAccountSecurity } from '../lib/account/security.js';
 import { invalidateAuthUser } from '../lib/auth/userCache.js';
+import { hitRateLimitDistributed } from '../lib/rateLimit.js';
 import { readStatus, regenerate, revokeAll, CODE_COUNT } from '../lib/auth/recovery.js';
 import {
   list as listDevices,
@@ -318,6 +319,9 @@ export default async function personalRoutes(app: FastifyInstance) {
     if (next.length > MAX_PWD) return { code: -1, msg: `新密码不能超过 ${MAX_PWD} 位` };
     if (next === cur) return { code: -1, msg: '新密码不能与当前密码相同' };
     if (!cur) return { code: -1, msg: '请输入当前密码' };
+    if (!(await hitRateLimitDistributed(`account:password:${uid}`, 10, 15 * 60_000))) {
+      return reply.code(429).send({ code: -1, msg: '密码校验过于频繁，请稍后再试' });
+    }
 
     const user = await findUserById(uid);
     if (!user) return reply.code(404).send({ code: -1, msg: '账号不存在' });

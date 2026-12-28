@@ -9,6 +9,7 @@
 
 import { getDnsProvider } from '../dns/factory.js';
 import { getCdnProvider } from '../cdn/factory.js';
+import { safeFetch } from '../netGuard.js';
 
 export type ProbeErrorType = 'auth' | 'perm' | 'quota' | 'net' | 'unknown' | 'unsupported';
 
@@ -132,7 +133,7 @@ async function probeCert(type: string, config: Record<string, any>): Promise<Pro
   if (!/^https?:\/\//i.test(dir)) return { ok: false, ms: 0, resources: 0, error: { type: 'unknown', code: 'BAD_DIRECTORY', text: 'ACME 地址不合法' } };
 
   const res = await withTimeout(
-    fetch(dir, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }),
+    safeFetch(dir, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }, 5, { requirePinnedDns: true }),
     PROBE_TIMEOUT_MS,
     'ACME directory',
   );

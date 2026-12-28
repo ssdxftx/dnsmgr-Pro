@@ -10,6 +10,7 @@ export interface SiteDomain {
   originType: string;
   cert: string;
   https: boolean;
+  forceRedirect?: boolean;
   status: string;
   cname: string;
   updatedAt: string;

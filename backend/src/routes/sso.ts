@@ -257,6 +257,7 @@ export default async function ssoRoutes(app: FastifyInstance): Promise<void> {
       data: {
         enabled,
         forceSso: enabled && !!policy.forceSso,
+        passwordFallback: enabled ? policy.passwordFallback !== false : true,
         provider,
         localSuperFallback: true,
       },
@@ -358,7 +359,13 @@ export default async function ssoRoutes(app: FastifyInstance): Promise<void> {
         user = await queryOne(`SELECT * FROM ${table('user')} WHERE id = ?`, [Number(identity.uid)]);
         if (!user) throw new Error('身份绑定的本地账号已不存在，请联系管理员');
         if (Number(user.status) === 0) throw new Error('账号已被停用，请联系管理员');
-        await query(`UPDATE ${table('user_identity')} SET last_login_at = ?, username = ? WHERE id = ?`, [fmtDateTime(), account, Number(identity.id)]);
+        // 组规则是 SSO 账号权限的来源；已有身份再次登录时也要同步角色，不能只在首次创建时生效。
+        const nextLevel = roleLevel(role);
+        if (Number(user.is_super || 0) !== 1 && Number(user.level || 0) !== nextLevel) {
+          await query(`UPDATE ${table('user')} SET level = ? WHERE id = ? AND is_super = 0`, [nextLevel, Number(user.id)]);
+          user.level = nextLevel;
+        }
+        await query(`UPDATE ${table('user_identity')} SET last_login_at = ?, username = ?, email = ? WHERE id = ?`, [fmtDateTime(), account, email, Number(identity.id)]);
       } else {
         const localSame = await queryOne(`SELECT id FROM ${table('user')} WHERE username = ? LIMIT 1`, [account]);
         if (localSame) throw new Error(`本地已存在同名账号 ${account}，需管理员在成员页确认绑定后再使用 SSO 登录`);

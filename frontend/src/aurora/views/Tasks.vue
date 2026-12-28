@@ -313,7 +313,8 @@
           <div class="tk-group-head">
             <GlobeOutline />
             <div class="tk-group-t">
-              <b class="mono">{{ g.domain }}</b>
+              <button v-if="groupDomainId(g)" class="linkbtn mono" @click.stop="router.push(`/v2/domains/${groupDomainId(g)}`)">{{ g.domain }}</button>
+              <b v-else class="mono">{{ g.domain }}</b>
               <span>{{ g.summary }}</span>
             </div>
             <span class="chip" :class="HEALTH_META[g.worst].tone">{{ HEALTH_META[g.worst].label }}</span>
@@ -696,6 +697,14 @@ const groups = computed(() => {
   filtered.value.forEach((t) => map.set(t.key, healthOfTask(t)));
   return groupByDomain(filtered.value, map);
 });
+
+function groupDomainId(g: { tasks: TaskVM[] }) {
+  for (const t of g.tasks) {
+    const did = Number((t.raw as any)?.did || (t.raw as any)?.domain_id || 0);
+    if (did > 0) return did;
+  }
+  return 0;
+}
 
 /* ---------------- 选择 ---------------- */
 const allPicked = computed(() => filtered.value.length > 0 && filtered.value.every((t) => picked.value.has(t.key)));

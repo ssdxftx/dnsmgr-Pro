@@ -93,8 +93,13 @@ export function moduleForPath(method: string, rawPath: string): string {
     ['/api/records', 'dns'],
     ['/api/cdn', 'cdn'],
     ['/api/preheat', 'cdn'],
+    ['/api/edge', 'cdn'],
+    ['/api/site-rules', 'cdn'],
     ['/api/cert', 'cert'],
+    ['/api/credentials', 'cert'],
+    ['/api/providers', 'cert'],
     ['/api/deploy', 'deploy'],
+    ['/api/deploy-accounts', 'deploy'],
     ['/api/cf-rules', 'cloudflare'],
     ['/api/cloudflare', 'cloudflare'],
     ['/api/dmonitor', 'monitor'],
@@ -105,22 +110,41 @@ export function moduleForPath(method: string, rawPath: string): string {
     ['/api/vault', 'vault'],
     ['/api/users', 'users'],
     ['/api/user', 'users'],
+    ['/api/account', 'users'],
+    ['/api/preferences', 'users'],
+    ['/api/directory', 'users'],
+    ['/api/sso', 'users'],
+    ['/api/approvals', 'users'],
     ['/api/logs', 'users'],
     ['/api/register', 'users'],
     ['/api/system', 'system'],
+    ['/api/setup', 'system'],
+    ['/api/notify', 'system'],
+    ['/api/inbox', 'system'],
+    ['/api/qqbot', 'system'],
     ['/api/announcements', 'system'],
     ['/api/notifications', 'system'],
     ['/api/metrics', 'system'],
     ['/api/audit', 'audit'],
     ['/api/jobs', 'jobs'],
+    ['/api/retries', 'jobs'],
     ['/api/events', 'events'],
+    ['/api/alerts', 'monitor'],
+    ['/api/incidents', 'monitor'],
+    ['/api/oncall', 'monitor'],
+    ['/api/tasks', 'monitor'],
+    ['/api/mcp', 'mcp'],
     ['/api/about', 'general'],
     ['/api/dashboard', 'general'],
+    ['/api/graph', 'general'],
+    ['/api/health', 'general'],
+    ['/api/ready', 'general'],
   ];
   for (const [prefix, mod] of rules) {
     if (path === prefix || path.startsWith(prefix + '/')) return mod;
   }
-  return 'general';
+  // 未登记的模块必须 fail-closed；新增路由时要显式声明模块，不能默认落进 general。
+  return 'unknown';
 }
 
 export function isReadMethod(method: string): boolean {

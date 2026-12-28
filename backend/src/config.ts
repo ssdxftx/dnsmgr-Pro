@@ -4,6 +4,7 @@ import { decryptText, encryptText, hasSecretKey, isEncryptedConfig, isSecretKey,
 
 let cache: Record<string, string> = {};
 let loadedAt = 0;
+let loading: Promise<Record<string, string>> | null = null;
 
 function isNullOrEmpty(v: any): boolean {
   return v === null || v === undefined || v === '';
@@ -32,11 +33,20 @@ function encryptConfigValue(key: string, value: string): string {
 
 export async function loadConfig(force = false): Promise<Record<string, string>> {
   if (!force && loadedAt && Date.now() - loadedAt < 60000) return cache;
-  const all = await query<{ key: string; value: string }>(`SELECT \`key\`, value FROM ${table('config')}`);
-  cache = {};
-  for (const r of all) cache[r.key] = r.value;
-  loadedAt = Date.now();
-  return cache;
+  if (loading) return loading;
+  const promise = (async () => {
+    const all = await query<{ key: string; value: string }>(`SELECT \`key\`, value FROM ${table('config')}`);
+    cache = {};
+    for (const r of all) cache[r.key] = r.value;
+    loadedAt = Date.now();
+    return cache;
+  })();
+  loading = promise;
+  try {
+    return await promise;
+  } finally {
+    if (loading === promise) loading = null;
+  }
 }
 
 export async function configGet(key: string, def: string | null = null, force = false): Promise<string | null> {

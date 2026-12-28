@@ -1,5 +1,41 @@
 import { query, queryOne, table } from '../../db.js';
-import { checkLevel, getUserPermissions, type SubPermission } from '../../auth.js';
+import { checkLevel, getUserPermissions, matchPermission, onPermissionInvalidated, type SubPermission } from '../../auth.js';
+
+const OWNED_DOMAINS_TTL_MS = 5000;
+const OWNED_DOMAINS_MAX = 2000;
+const ownedDomainsCache = new Map<number, { at: number; rows: any[] }>();
+
+function pruneOwnedDomainsCache(): void {
+  if (ownedDomainsCache.size <= OWNED_DOMAINS_MAX) return;
+  const now = Date.now();
+  for (const [uid, item] of ownedDomainsCache) {
+    if (now - item.at > OWNED_DOMAINS_TTL_MS) ownedDomainsCache.delete(uid);
+  }
+  while (ownedDomainsCache.size > OWNED_DOMAINS_MAX) {
+    const oldest = ownedDomainsCache.keys().next().value;
+    if (oldest === undefined) break;
+    ownedDomainsCache.delete(oldest);
+  }
+}
+
+onPermissionInvalidated((uid) => {
+  if (uid === undefined) ownedDomainsCache.clear();
+  else ownedDomainsCache.delete(uid);
+});
+
+async function getOwnedPrivateDomains(uid: number): Promise<any[]> {
+  const hit = ownedDomainsCache.get(uid);
+  if (hit && Date.now() - hit.at < OWNED_DOMAINS_TTL_MS) return hit.rows;
+  const rows = await query(
+    `SELECT D.id, D.aid, D.name FROM ${table('domain')} D
+       JOIN ${table('account')} A ON D.aid = A.id
+      WHERE A.visibility = 'private' AND A.owner_uid = ?`,
+    [uid],
+  );
+  ownedDomainsCache.set(uid, { at: Date.now(), rows });
+  pruneOwnedDomainsCache();
+  return rows;
+}
 
 export type AccountTable = 'account' | 'cdn_account' | 'cert_account';
 
@@ -49,12 +85,7 @@ export async function getEffectivePermissions(user: any): Promise<SubPermission[
   if (!user?.uid) return [];
   const perms = await getUserPermissions(Number(user.uid));
   if (checkLevel(user, 2)) return perms;
-  const owned: any[] = await query(
-    `SELECT D.id, D.aid, D.name FROM ${table('domain')} D
-       JOIN ${table('account')} A ON D.aid = A.id
-      WHERE A.visibility = 'private' AND A.owner_uid = ?`,
-    [Number(user.uid)],
-  );
+  const owned = await getOwnedPrivateDomains(Number(user.uid));
   const explicitNames = new Set(perms.map((p) => String(p.domain || '').trim().toLowerCase().replace(/\.$/, '')));
   const seen = new Set<string>();
   for (const r of owned) {
@@ -79,15 +110,35 @@ export async function canAccessCertOrder(orderId: number, user: any): Promise<bo
   return !!(await getVisibleAccount('cert_account', Number(row.aid), user));
 }
 
-/** 域名是否可以由该用户操作：私有账户仅所有者，共享账户沿用域名授权 */
-export async function canAccessDomainAccount(domainId: number, user: any): Promise<boolean> {
+/**
+ * 返回用户对域名的有效访问级别：0=可写、1=只读、-1=无权限。
+ * 私有账户仅所有者可写；共享账户必须按域名授权判断，不能因为账户是共享的就直接放行。
+ */
+export async function getDomainAccessLevel(domainId: number, user: any): Promise<number> {
+  const did = Number(domainId);
+  if (!Number.isInteger(did) || did <= 0) return -1;
+  if (checkLevel(user, 2)) return 0;
+  if (isLegacyDomainSessionFor(user, did)) return Number(user?.legacy_domain_readonly || 0) === 1 ? 1 : 0;
   const row: any = await queryOne(
-    `SELECT A.visibility, A.owner_uid FROM ${table('domain')} D LEFT JOIN ${table('account')} A ON D.aid = A.id WHERE D.id = ?`,
-    [Number(domainId)],
+    `SELECT D.id, D.aid, D.name, A.visibility, A.owner_uid
+       FROM ${table('domain')} D LEFT JOIN ${table('account')} A ON D.aid = A.id
+      WHERE D.id = ?`,
+    [did],
   );
-  if (!row) return false;
-  if (isLegacyDomainSessionFor(user, domainId)) return true;
-  return row.visibility !== 'private' || Number(row.owner_uid) === Number(user?.uid);
+  if (!row) return -1;
+  if (row.visibility === 'private') return Number(row.owner_uid) === Number(user?.uid) ? 0 : -1;
+  const perms = await getEffectivePermissions(user);
+  return matchPermission(perms, String(row.name || ''), '@', { id: Number(row.id), aid: Number(row.aid), domainId: Number(row.id) });
+}
+
+/** 域名是否可以由该用户读取/操作；共享账户沿用域名授权（只读授权也返回 true）。 */
+export async function canAccessDomainAccount(domainId: number, user: any): Promise<boolean> {
+  return (await getDomainAccessLevel(domainId, user)) >= 0;
+}
+
+/** 域名是否可以由该用户写入（新增/修改/删除解析、执行任务等）。 */
+export async function canWriteDomainAccount(domainId: number, user: any): Promise<boolean> {
+  return (await getDomainAccessLevel(domainId, user)) === 0;
 }
 
 /**

@@ -557,6 +557,7 @@ export async function buildSiteDetail(
            云端查到了该域名就以云端为准：本地 cert_order 不包含控制台手动绑定的证书。 */
         cert: cloud ? cloudState.cert : c ? certFrom(c).status : 'none',
         https: Number(d.https_enabled) === 1,
+        forceRedirect: Number(d.force_redirect) === 1,
         status: String(d.status || ''),
         cname: String(d.cname || ''),
         updatedAt: String(d.addtime || ''),

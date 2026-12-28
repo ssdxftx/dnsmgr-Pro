@@ -223,7 +223,7 @@ export default async function authRoutes(app: FastifyInstance) {
         } catch {
           pol = {};
         }
-        if (pol.forceSso && Number(user.is_super || 0) !== 1) {
+        if ((pol.forceSso && Number(user.is_super || 0) !== 1) || (pol.passwordFallback === false && Number(user.is_super || 0) !== 1)) {
           audit(req, {
             module: 'auth',
             action: 'auth.login',

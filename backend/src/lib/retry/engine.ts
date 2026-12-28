@@ -170,29 +170,35 @@ async function enqueueFailure(job: any, policies: RetryPolicy[], now: Date): Pro
       nextAt = addSec(now, backoffSec(policy, 1));
     }
   }
-  await query(
-    `INSERT INTO ${table('retry_task')}
+  try {
+    await query(
+      `INSERT INTO ${table('retry_task')}
       (uid, source_job_id, job_id, task_type, job_detail, title, target, cls, error, policy_id, attempt, max_attempts,
        next_at, status, first_failed_at, created_at, updated_at)
      VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
-    [
-      Number(job.uid || 0),
-      Number(job.id),
-      type,
-      job.detail ? String(job.detail) : null,
-      title,
-      target,
-      cls,
-      error,
-      policy ? policy.id : 0,
-      policy ? policy.maxAttempts : 0,
-      nextAt,
-      status,
-      job.finished_at || nowStr,
-      nowStr,
-      nowStr,
-    ],
-  );
+      [
+        Number(job.uid || 0),
+        Number(job.id),
+        type,
+        job.detail ? String(job.detail) : null,
+        title,
+        target,
+        cls,
+        error,
+        policy ? policy.id : 0,
+        policy ? policy.maxAttempts : 0,
+        nextAt,
+        status,
+        job.finished_at || nowStr,
+        nowStr,
+        nowStr,
+      ],
+    );
+  } catch (e: any) {
+    // 多副本同时扫描同一个失败作业时会撞唯一键；另一个副本已经登记，直接跳过即可。
+    if (/unique|duplicate|dup_entry|constraint/i.test(String(e?.message || e?.code || ''))) return 'skip';
+    throw e;
+  }
   return status as 'waiting' | 'no_retry' | 'unmatched';
 }
 
@@ -202,7 +208,7 @@ async function finalizeTask(taskId: number, ok: boolean, errorMsg: string, now =
   const nowStr = sqlTime(now);
   if (ok) {
     await query(
-      `UPDATE ${table('retry_task')} SET status = 'saved', finished_at = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE ${table('retry_task')} SET status = 'saved', finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
       [nowStr, nowStr, taskId],
     );
     return;
@@ -214,7 +220,7 @@ async function finalizeTask(taskId: number, ok: boolean, errorMsg: string, now =
   const exhausted = !policy || !policy.enabled || attempt >= maxAttempts || windowExceeded(task as RetryTaskRow, policy, now.getTime());
   if (exhausted) {
     await query(
-      `UPDATE ${table('retry_task')} SET status = 'exhausted', error = ?, finished_at = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE ${table('retry_task')} SET status = 'exhausted', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
       [String(errorMsg || task.error || '重试失败').slice(0, 500), nowStr, nowStr, taskId],
     );
     if (policy?.onExhaust === 'notify') {
@@ -228,7 +234,7 @@ async function finalizeTask(taskId: number, ok: boolean, errorMsg: string, now =
   }
   const nextAt = addSec(now, backoffSec(policy, attempt + 1));
   await query(
-    `UPDATE ${table('retry_task')} SET status = 'waiting', error = ?, next_at = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE ${table('retry_task')} SET status = 'waiting', error = ?, next_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
     [String(errorMsg || task.error || '重试失败').slice(0, 500), nextAt, nowStr, taskId],
   );
 }
@@ -243,21 +249,26 @@ async function dispatchTask(task: any, policy: RetryPolicy, now: Date): Promise<
     [oldAttempt + 1, sqlTime(now), taskId],
   );
   if (Number(claim?.affectedRows || claim?.changes || 0) === 0) return false;
-  const user: any = await queryOne(`SELECT id, username, level, is_super FROM ${table('user')} WHERE id = ?`, [uid]);
-  if (!user) {
+  const user: any = await queryOne(`SELECT id, username, level, is_super, status FROM ${table('user')} WHERE id = ?`, [uid]);
+  if (!user || Number(user.status) === 0) {
     await query(
       `UPDATE ${table('retry_task')} SET status = 'exhausted', error = ?, finished_at = ?, updated_at = ? WHERE id = ?`,
-      ['原发起人已不存在，无法以其身份重试', sqlTime(now), sqlTime(now), taskId],
+      ['原发起人已不存在或已被禁用，无法以其身份重试', sqlTime(now), sqlTime(now), taskId],
     );
     return false;
   }
   const detail = parseJson<any>(task.job_detail, {});
-  const built = await buildRetryWorker(String(task.task_type || ''), detail, {
-    uid: Number(user.id),
-    username: String(user.username || ''),
-    level: Number(user.level || 0),
-    is_super: Number(user.is_super || 0),
-  });
+  let built: any;
+  try {
+    built = await buildRetryWorker(String(task.task_type || ''), detail, {
+      uid: Number(user.id),
+      username: String(user.username || ''),
+      level: Number(user.level || 0),
+      is_super: Number(user.is_super || 0),
+    });
+  } catch (e: any) {
+    built = { error: String(e?.message || '构建重试任务失败') };
+  }
   if (built.error || !built.run) {
     await query(
       `UPDATE ${table('retry_task')} SET status = 'exhausted', error = ?, finished_at = ?, updated_at = ? WHERE id = ?`,
@@ -266,7 +277,12 @@ async function dispatchTask(task: any, policy: RetryPolicy, now: Date): Promise<
     return false;
   }
   const run = built.run;
-  const jobId = await createJob(uid, String(task.task_type), built.total || 1, detail, { dedupeGlobal: !!built.dedupeGlobal });
+  let jobId = 0;
+  try {
+    jobId = await createJob(uid, String(task.task_type), built.total || 1, detail, { dedupeGlobal: !!built.dedupeGlobal });
+  } catch {
+    jobId = 0;
+  }
   if (!jobId) {
     // 并发已满或同类任务在跑：不消耗重试次数，稍后再看
     await query(`UPDATE ${table('retry_task')} SET attempt = ?, status = 'waiting', next_at = ?, updated_at = ? WHERE id = ?`, [
@@ -285,7 +301,7 @@ async function dispatchTask(task: any, policy: RetryPolicy, now: Date): Promise<
   ) => {
     try {
       const res = await run(
-        async (done, failed, result) => {
+        async (done: number, failed: number, result?: any) => {
           lastFailed = Math.max(0, Number(failed) || 0);
           await progress(done, failed, result);
         },

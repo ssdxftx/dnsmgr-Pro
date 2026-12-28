@@ -1215,10 +1215,13 @@ function stopStatusPoll() {
   }
 }
 
+let statusPolling = false;
 function startStatusPoll() {
   stopStatusPoll();
   // 用原生 fetch：恢复替换会在提交时让旧令牌失效，轮询遇到 401 不能把用户踢去登录页
   statusTimer = window.setInterval(async () => {
+    if (statusPolling) return;
+    statusPolling = true;
     try {
       const res = await fetch('/api/backup/restore/status', {
         headers: { Authorization: 'Bearer ' + getToken() },
@@ -1232,6 +1235,8 @@ function startStatusPoll() {
       }
     } catch {
       /* 轮询失败不影响正在进行的恢复请求 */
+    } finally {
+      statusPolling = false;
     }
   }, 450);
 }

@@ -63,6 +63,14 @@ function quoteIdent(value: string): string {
 
 function normalizeRow(row: any): any {
   if (!row || typeof row !== 'object') return row;
+  let needsCopy = false;
+  for (const value of Object.values(row)) {
+    if (value instanceof Uint8Array && !Buffer.isBuffer(value)) {
+      needsCopy = true;
+      break;
+    }
+  }
+  if (!needsCopy) return row;
   const out: Record<string, any> = {};
   for (const [key, value] of Object.entries(row)) {
     out[key] = value instanceof Uint8Array && !Buffer.isBuffer(value) ? Buffer.from(value) : value;
@@ -219,21 +227,75 @@ function chmodSqliteFiles(file: string): void {
   }
 }
 
-function runStatement(db: DatabaseSync, sql: string, params: any[] = []): any {
-  const expanded = expandParams(sql, params);
-  const translated = translateSql(expanded.sql);
+interface SqlitePlan {
+  sql: string;
+  read: boolean;
+  ddl: boolean;
+}
 
+const SQL_PLAN_CACHE_MAX = 2000;
+const sqlPlanCache = new Map<string, SqlitePlan>();
+const statementCache = new WeakMap<DatabaseSync, Map<string, any>>();
+const cacheStats = { planHits: 0, planMisses: 0, stmtHits: 0, stmtMisses: 0 };
+
+/** 性能回归自检使用：只暴露缓存命中计数，不参与业务逻辑。 */
+export function getSqliteCacheStats(): { planHits: number; planMisses: number; stmtHits: number; stmtMisses: number } {
+  return { ...cacheStats };
+}
+
+function getSqlPlan(expandedSql: string): SqlitePlan {
+  const hit = sqlPlanCache.get(expandedSql);
+  if (hit) {
+    cacheStats.planHits++;
+    return hit;
+  }
+  cacheStats.planMisses++;
+  const translated = translateSql(expandedSql);
+  const plan: SqlitePlan = {
+    sql: translated,
+    read: READ_RE.test(translated),
+    ddl: DDL_RE.test(translated),
+  };
+  if (sqlPlanCache.size >= SQL_PLAN_CACHE_MAX) {
+    const oldest = sqlPlanCache.keys().next().value;
+    if (oldest !== undefined) sqlPlanCache.delete(oldest);
+  }
+  sqlPlanCache.set(expandedSql, plan);
+  return plan;
+}
+
+function getPrepared(db: DatabaseSync, sql: string): any {
+  let cache = statementCache.get(db);
+  if (!cache) {
+    cache = new Map();
+    statementCache.set(db, cache);
+  }
+  const hit = cache.get(sql);
+  if (hit) {
+    cacheStats.stmtHits++;
+    return hit;
+  }
+  cacheStats.stmtMisses++;
+  const statement = db.prepare(sql);
+  if (cache.size >= 300) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(sql, statement);
+  return statement;
+}
+
+function runPlan(db: DatabaseSync, plan: SqlitePlan, params: any[] = []): any {
   try {
-    if (DDL_RE.test(translated)) {
-      db.exec(translated);
+    if (plan.ddl) {
+      db.exec(plan.sql);
       return { insertId: 0, affectedRows: 0 } satisfies WriteResult;
     }
-
-    const statement = db.prepare(translated);
-    if (READ_RE.test(translated)) {
-      return statement.all(...expanded.params).map(normalizeRow);
+    const statement = getPrepared(db, plan.sql);
+    if (plan.read) {
+      return statement.all(...params).map(normalizeRow);
     }
-    const result = statement.run(...expanded.params);
+    const result = statement.run(...params);
     return {
       insertId: Number(result.lastInsertRowid || 0),
       affectedRows: Number(result.changes || 0),
@@ -243,11 +305,17 @@ function runStatement(db: DatabaseSync, sql: string, params: any[] = []): any {
   }
 }
 
+function runStatement(db: DatabaseSync, sql: string, params: any[] = []): any {
+  const expanded = expandParams(sql, params);
+  return runPlan(db, getSqlPlan(expanded.sql), expanded.params);
+}
+
 // 独立 worker：只读打开 SQLite 文件，在主线程之外执行大表分页查询。
 // 用 eval 源码而不是单独文件，避免 tsx 开发模式与 dist 产物之间的加载差异。
 const SNAPSHOT_WORKER_SOURCE = `
 const { parentPort, workerData } = require('node:worker_threads');
 const { DatabaseSync } = require('node:sqlite');
+const stmtCache = new Map();
 let db;
 try {
   db = new DatabaseSync(workerData.file, { readOnly: true });
@@ -271,7 +339,12 @@ parentPort.on('message', (msg) => {
       parentPort.postMessage({ id: msg.id, rows: [] });
       return;
     }
-    const statement = db.prepare(msg.sql);
+    let statement = stmtCache.get(msg.sql);
+    if (!statement) {
+      if (stmtCache.size >= 300) stmtCache.clear();
+      statement = db.prepare(msg.sql);
+      stmtCache.set(msg.sql, statement);
+    }
     const rows = statement.all(...msg.params).map(normalize);
     parentPort.postMessage({ id: msg.id, rows });
   } catch (e) {
@@ -354,7 +427,7 @@ export function createSqliteDriver(cfg: DbConfig): DbDriver {
     db.exec('BEGIN IMMEDIATE');
     try {
       const results = statements.map((item) => {
-        const statement = db.prepare(item.sql);
+        const statement = getPrepared(db, item.sql);
         const result = statement.run(...item.params);
         return { insertId: Number(result.lastInsertRowid || 0), affectedRows: Number(result.changes || 0) };
       });
@@ -372,12 +445,13 @@ export function createSqliteDriver(cfg: DbConfig): DbDriver {
 
   async function query<T = any>(sql: string, params: any[] = []): Promise<T[]> {
     const tx = txStore.getStore();
-    if (tx) return runStatement(tx, sql, params) as T[];
     const expanded = expandParams(sql, params);
-    if (READ_RE.test(translateSql(expanded.sql))) {
-      return runStatement(db, sql, params) as T[];
+    const plan = getSqlPlan(expanded.sql);
+    if (tx) return runPlan(tx, plan, expanded.params) as T[];
+    if (plan.read) {
+      return runPlan(db, plan, expanded.params) as T[];
     }
-    return writeMutex.run(() => runStatement(db, sql, params)) as Promise<T[]>;
+    return writeMutex.run(() => runPlan(db, plan, expanded.params)) as Promise<T[]>;
   }
 
   async function queryOne<T = any>(sql: string, params: any[] = []): Promise<T | undefined> {
@@ -385,9 +459,12 @@ export function createSqliteDriver(cfg: DbConfig): DbDriver {
     return Array.isArray(rows) ? (rows[0] as T | undefined) : undefined;
   }
 
+  let txDb: DatabaseSync | null = null;
+
   async function withTransaction<T>(fn: (q: TransactionFn) => Promise<T>): Promise<T> {
     return writeMutex.run(async () => {
-      const tx = openDatabase(file);
+      // :memory: 数据库只存在于主连接里，另开连接会得到一个空库。
+      const tx = file === ':memory:' ? db : (txDb ??= openDatabase(file));
       try {
         tx.exec('BEGIN IMMEDIATE');
         const q = (async (sql: string, params: any[] = []) => runStatement(tx, sql, params) as any) as TransactionFn;
@@ -398,11 +475,14 @@ export function createSqliteDriver(cfg: DbConfig): DbDriver {
         try {
           tx.exec('ROLLBACK');
         } catch {
-          // 忽略回滚失败
+          // 回滚失败说明复用的连接已不可信；丢弃它，下一次事务重新打开，
+          // 避免把“事务仍未结束”的连接继续借给后续请求。
+          if (tx === txDb) {
+            try { tx.close(); } catch { /* 忽略关闭失败 */ }
+            txDb = null;
+          }
         }
         throw e;
-      } finally {
-        tx.close();
       }
     });
   }
@@ -410,20 +490,26 @@ export function createSqliteDriver(cfg: DbConfig): DbDriver {
   async function readSnapshotSync<T>(
     fn: (read: (sql: string, params?: any[]) => Promise<any[]>) => Promise<T>,
   ): Promise<T> {
+    const run = async (conn: DatabaseSync) => {
+      try {
+        conn.exec('BEGIN');
+        const read = async (sql: string, params: any[] = []) => runStatement(conn, sql, params) as any[];
+        const out = await fn(read);
+        conn.exec('COMMIT');
+        return out;
+      } catch (e) {
+        try {
+          conn.exec('ROLLBACK');
+        } catch {
+          // 忽略回滚失败
+        }
+        throw e;
+      }
+    };
+    if (file === ':memory:') return writeMutex.run(() => run(db));
     const snapshot = openDatabase(file, true);
     try {
-      snapshot.exec('BEGIN');
-      const read = async (sql: string, params: any[] = []) => runStatement(snapshot, sql, params) as any[];
-      const out = await fn(read);
-      snapshot.exec('COMMIT');
-      return out;
-    } catch (e) {
-      try {
-        snapshot.exec('ROLLBACK');
-      } catch {
-        // 忽略回滚失败
-      }
-      throw e;
+      return await run(snapshot);
     } finally {
       snapshot.close();
     }
@@ -638,6 +724,11 @@ export function createSqliteDriver(cfg: DbConfig): DbDriver {
         db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       } catch {
         // 忽略检查点失败
+      }
+      try {
+        txDb?.close();
+      } catch {
+        // 忽略事务连接关闭失败
       }
       try {
         db.close();

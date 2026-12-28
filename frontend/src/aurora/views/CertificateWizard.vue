@@ -309,7 +309,7 @@
 <script setup lang="ts">
 import { toast } from '../toast';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   AddOutline,
   ArrowBackOutline,
@@ -339,6 +339,7 @@ interface Provider {
 }
 
 const router = useRouter();
+const route = useRoute();
 
 const loading = ref(true);
 const loadError = ref(false);
@@ -566,6 +567,10 @@ async function load() {
     }
     const list = Array.isArray(domRes?.data) ? domRes.data : domRes?.data?.list || [];
     domains.value = [...list].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const prefill = String(route.query.domain || '').trim().toLowerCase();
+    if (prefill && domains.value.some((d) => String(d.name).toLowerCase() === prefill)) {
+      form.selected = [domains.value.find((d) => String(d.name).toLowerCase() === prefill).name];
+    }
   } catch (e: any) {
     loadError.value = true;
     loadErrorMsg.value = e?.message || '数据加载失败';

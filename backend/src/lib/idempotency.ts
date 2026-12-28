@@ -53,6 +53,13 @@ export async function beginIdempotent(req: any, reply: any): Promise<any> {
     [uid, hash],
   );
   if (row) {
+    const expiresMs = row.expires_at ? new Date(String(row.expires_at).replace(' ', 'T')).getTime() : 0;
+    if (row.status === 'done' && expiresMs && expiresMs <= Date.now()) {
+      await query(`DELETE FROM ${table('idempotency_key')} WHERE id = ?`, [row.id]);
+      row = null;
+    }
+  }
+  if (row) {
     const ageMs = Date.now() - new Date(String(row.created_at).replace(' ', 'T')).getTime();
     if (row.status === 'done') {
       if (row.method !== method || row.path !== path || (row.request_hash && row.request_hash !== requestHash)) {
