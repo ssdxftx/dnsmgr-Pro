@@ -2,6 +2,25 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.7] - 2026-12-28
+
+### 修复
+
+- **值班静默越权（安全）**：`POST /api/oncall/silence` 与 `/api/oncall/silence/extend` 此前仅校验登录，任何普通用户都能设置「全部告警」的全局静默（最长 24 小时），而该静默在 `scanOncallAlerts` 中对全站告警全局生效。现非管理员只能设置/延长**自己发起、且非全局**的具体范围静默，全局静默仅管理员可用。
+- **重试对账任务永久卡死**：`lib/retry/engine.ts` 的 `reconcileRunning` 由 `INNER JOIN` 改为 `LEFT JOIN`，并新增两类兜底——「已置 running 但迟迟未回写 job_id（派发中进程崩溃）」与「对应 async_job 已被清理」，均置为 `exhausted`，避免重试任务永久停留在 `running`。
+- **从 DNS 账户拉取域名把本地记录数清零**：部分服务商（如 Cloudflare）`getDomainList` 以 `RecordCount: 0` 占位，`pull` 同步曾把它当作权威覆盖本地 `recordcount`；现仅当上游 `RecordCount > 0` 时才更新（同账户同名、改名、缓存回填三处）。
+- **CDN 删除域名时联动证书吊销必定失败**：`revoke()` 在 `certLink` 的 `withMutationLock` 内再次 `takeLock` 同一订单，被 `islock` 条件挡下并报「订单正在处理中」；新增 `revokeLocked()` 复用已持锁路径，`revoke()` 与 `certLink` 联动均改走它。
+- **Cloudflare URL 类型记录启停丢失优先级/权重**：`setDomainRecordStatus` 改为先 `GET` 原始记录、按 `data.priority/weight/target` 组装后再回写。
+- **DNS 备注单独修改**：Cloudflare 改为 `PATCH { comment }` 真正写入备注；AWS Route53 明确提示「不支持单独修改解析备注」（不再静默空错误）。
+- **排序白名单原型键**：域名 / 证书 / 证书账户等排序取值改用 `hasOwn` 判定，避免 `constructor` 等原型键进入 SQL 取值导致 500。
+- **MCP `remote_list` 只读绕过**：该动作作用域改为 `{ module:'dns', write:true }`，只读 key 无法再触发写库（`GET /pull`）。
+- **前端 IPv6 校验**：`recordImport.ts::isIPv6` 重写，正确处理 8 段、`::` 压缩与 IPv4 映射（`::ffff:1.2.3.4`），拒绝 7 段与多重 `::`。
+
+### 验证
+
+- 后端：`npx tsc --noEmit`、`check:mcp`、`check:sqlite`、`check:p0-api`、`check:p1-api`、`check:p2-api`、`check:p3-api` 通过。
+- 前端：`check:ui`、`check:shell`、`check:api`（631 路由 / 287 调用 / 0 未登记缺口）通过；`isIPv6` 14 组边界用例通过。
+
 ## [1.39.6] - 2026-12-27
 
 ### 修复
@@ -171,6 +190,7 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.7]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.7
 [1.39.6]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.6
 [1.39.5]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.5
 [1.39.4]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.4
