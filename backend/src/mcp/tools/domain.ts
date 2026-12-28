@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { domainNameNorm, queryDomainNorm, queryOneDomainNorm } from '../../lib/domainNorm.js';
 import { query, queryOne, table } from '../../db.js';
+import { hasOwn } from '../../lib/util.js';
 import { md5, sameDomain, matchPermission, checkLevel } from '../../auth.js';
 import { getEffectivePermissions } from '../../lib/accounts/visibility.js';
 import { configGet, getSysKey } from '../../config.js';
@@ -327,7 +328,7 @@ async function domainList(ctx: McpContext, args: ToolArgs): Promise<any> {
     remark: 'A.remark',
   };
   const sort = String(args.sortName || '');
-  const order = allowedSort[sort] || 'A.id';
+  const order = hasOwn(allowedSort, sort) ? allowedSort[sort] : 'A.id';
   const dir = String(args.sortOrder || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
   const offset = Math.max(0, Number(args.offset ?? 0) || 0);
   const limit = Math.max(1, Math.min(500, Number(args.limit ?? 20) || 20));
@@ -842,7 +843,9 @@ const tools: ToolDef[] = [
       },
       remote_list: {
         desc: '从DNS服务商账户中拉取可添加的域名列表（disabled=true 表示已添加）',
-        scope: { module: 'dns' },
+        // 该 action 走 GET /api/dns/accounts/:aid/pull，管理员身份下会写库修正域名（改名/记录数/授权同步），
+        // 属于写操作：标记 write 以在只读模式与 dns:read 作用域下被拦截，避免只读承诺被打破。
+        scope: { module: 'dns', write: true },
         before: (args) => {
           requireArgs(args, ['aid']);
           return args;

@@ -315,6 +315,8 @@ export class AwsDns implements DnsProvider {
   }
 
   async updateDomainRecordRemark(_RecordId: string, _Remark: string | null): Promise<boolean> {
+    // Route53 记录本身不支持备注字段，明确返回错误而非静默失败，避免前端显示“备注修改成功”
+    this.error = '该DNS服务商（AWS Route53）不支持单独修改解析备注';
     return false;
   }
 

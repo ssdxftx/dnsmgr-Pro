@@ -308,15 +308,33 @@ async function reconcileRunning(now: Date): Promise<void> {
   const rows: any[] = await query(
     `SELECT t.*, j.status AS job_status, j.error AS job_error, j.failed AS job_failed
        FROM ${table('retry_task')} t
-       JOIN ${table('async_job')} j ON j.id = t.job_id
-      WHERE t.status = 'running' AND t.job_id > 0`,
+       LEFT JOIN ${table('async_job')} j ON j.id = t.job_id
+      WHERE t.status = 'running'`,
   );
+  const nowStr = sqlTime(now);
   for (const t of rows) {
+    // 派发中崩溃：已置 running 但尚未登记 job_id（dispatchTask 占位后先建 job 再回写 job_id），
+    // 超过 10 分钟仍未回写则视为中断，终止以免永久占用（原逻辑只处理 job_id>0，会被永久卡住）。
+    if (Number(t.job_id || 0) <= 0) {
+      if (String(t.updated_at || '') <= sqlTime(new Date(now.getTime() - 600_000))) {
+        await query(
+          `UPDATE ${table('retry_task')} SET status = 'exhausted', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+          ['派发中断（未生成作业），已终止', nowStr, nowStr, Number(t.id)],
+        );
+      }
+      continue;
+    }
     const st = String(t.job_status || '');
     if (st === 'success') {
       await finalizeTask(Number(t.id), true, '', now);
     } else if (st === 'failed' || st === 'partial') {
       await finalizeTask(Number(t.id), false, String(t.job_error || '重试失败'), now);
+    } else if (!t.job_status) {
+      // 作业记录已被清理/删除：无法再对账，终止以免永久停留 running。
+      await query(
+        `UPDATE ${table('retry_task')} SET status = 'exhausted', error = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+        ['作业记录已丢失，重试终止', nowStr, nowStr, Number(t.id)],
+      );
     }
   }
 }

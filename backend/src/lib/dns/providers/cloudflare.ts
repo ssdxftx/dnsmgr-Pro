@@ -167,17 +167,29 @@ export class CloudflareDns implements DnsProvider {
     return (await this.send('DELETE', '/zones/' + this.config.domainid + '/dns_records/' + RecordId)) !== false;
   }
 
-  async updateDomainRecordRemark(_RecordId: string, _Remark: string | null): Promise<boolean> {
-    return false;
+  async updateDomainRecordRemark(RecordId: string, Remark: string | null): Promise<boolean> {
+    if (!isSafeRecordId(RecordId)) { this.error = '记录ID格式不正确'; return false; }
+    // Cloudflare 支持给记录打 comment，直接 PATCH 只改备注，不动内容/线路/TTL
+    return (await this.send('PATCH', '/zones/' + this.config.domainid + '/dns_records/' + RecordId, undefined, { comment: Remark ?? null })) !== false;
   }
 
   async setDomainRecordStatus(RecordId: string, Status: string) {
     const info = await this.getDomainRecordInfo(RecordId);
     if (!info) return false;
+    // URI 记录的 extractRow 只保留了 data.target，启停回写前需取回原始 data 里的优先级/权重，
+    // 否则 updateDomainRecord 的 convertValue 会回退成默认 10/1，静默改写用户配置。
+    let value = info.Value;
+    if (this.isUrlType(info.Type)) {
+      const raw = await this.send('GET', '/zones/' + this.config.domainid + '/dns_records/' + RecordId);
+      const d = raw && raw.result && raw.result.data;
+      if (d && d.target !== undefined && d.target !== null) {
+        value = `${d.priority ?? 10} ${d.weight ?? 1} ${d.target}`;
+      }
+    }
     let name = Status === '1' ? info.Name.replace(/_pause/g, '') : info.Name + '_pause';
     if (name === '__root__') name = '@';
     else if (name === '@_pause') name = '__root___pause';
-    return (await this.updateDomainRecord(RecordId, name, info.Type, info.Value, info.Line, info.TTL, info.MX ?? 1, info.Weight, info.Remark, Status !== '1')) !== false;
+    return (await this.updateDomainRecord(RecordId, name, info.Type, value, info.Line, info.TTL, info.MX ?? 1, info.Weight, info.Remark, Status !== '1')) !== false;
   }
 
   async getRecordLine() {

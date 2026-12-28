@@ -487,10 +487,20 @@ export class CertOrderService {
   async revoke() {
     // 吊销与签发/续签共用订单租约：否则 CA 吊销期间调度器仍可能写回 fullchain/privatekey。
     await this.withMutationLock(async () => {
-      this.client.setLogger((txt) => this.saveLog(txt));
-      await this.client.revoke(this.info, this.order.fullchain);
-      await this.saveResult(4);
+      await this.revokeLocked();
     });
+  }
+
+  /**
+   * 在「已持有订单租约」的前提下执行吊销，内部不再重复 takeLock。
+   * 供 revoke() 与已在 withMutationLock 内复检的联动删除流程（certLink.ts）调用，
+   * 避免同一订单嵌套加锁导致 takeLock 失败、被误报为“订单正在处理中”。
+   * 注意：调用方必须已持有该订单的租约，且已完成 ensureLoaded。
+   */
+  async revokeLocked() {
+    this.client.setLogger((txt) => this.saveLog(txt));
+    await this.client.revoke(this.info, this.order.fullchain);
+    await this.saveResult(4);
   }
 
   async cancel() {

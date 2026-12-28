@@ -533,7 +533,8 @@ export async function removeCertOrdersLinkedToCdnDomain(
         // 锁内复检：加锁前可能有其他域名刚复用这张证书，此时不能吊销
         const rows: any[] = await query(`SELECT link FROM ${table('cert_order')} WHERE id = ?`, [o.id]);
         if (!rows[0] || cdnLinkIds(rows[0].link).some((id) => id !== did)) return;
-        await svc.revoke();
+        // 已在外层 withMutationLock 持有本订单租约，改用 revokeLocked 避免嵌套 takeLock 失败
+        await svc.revokeLocked();
       });
     } catch (e: any) {
       throw new Error(`联动证书 #${o.id} 吊销失败：${e?.message || e}，已中止删除`);

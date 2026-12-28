@@ -320,6 +320,11 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
   // 值班台静默：到期自动失效（overview 只返回未到期的）；静默期间新告警不推送也不记已通知
   app.post('/api/oncall/silence', auth, async (req: any) => {
     const target = String(req.body?.target || '全部告警').trim().slice(0, 160) || '全部告警';
+    // 只有管理员能设置「全部告警」的全局静默：该静默在 scanOncallAlerts 里对所有告警全局生效，
+    // 若放开给普通用户，任何一个登录用户都能让全站一线告警静默最长 24 小时。
+    if (!isAdmin(req.user) && (target === '全部告警' || target === '*')) {
+      return { code: -1, msg: '仅管理员可设置「全部告警」的全局静默，请选择具体范围（证书/解析记录/站点/账户）' };
+    }
     const minutes = Number(req.body?.minutes || 0);
     const reason = String(req.body?.reason || '').trim();
     if (!Number.isFinite(minutes) || minutes < 1) return { code: -1, msg: '静默时长要大于 0' };
@@ -342,6 +347,13 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
     if (!id) return { code: -1, msg: '缺少静默编号' };
     const row: any = await queryOne(`SELECT * FROM ${table('oncall_silence')} WHERE id = ?`, [id]);
     if (!row) return { code: -1, msg: '这条静默记录不存在' };
+    // 非管理员只能延长自己发起、且非全局的静默，避免越权延长他人的全局静默。
+    if (
+      !isAdmin(req.user) &&
+      (Number(row.by_uid || 0) !== Number(req.user.uid || 0) || String(row.target || '') === '全部告警' || String(row.target || '') === '*')
+    ) {
+      return { code: -1, msg: '只能延长自己发起的具体范围静默' };
+    }
     const untilMs = parseSqlTime(row.until_at);
     if (!untilMs || untilMs <= Date.now()) return { code: -1, msg: '这条静默已经到期，重新设置一条即可' };
     const add = Math.max(1, Math.min(240, Number(req.body?.minutes || 30)));

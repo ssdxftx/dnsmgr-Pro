@@ -18,7 +18,7 @@ import { deployConfig, deployClassConfig, isDeployImplemented, getDeployProvider
 import { CertDeployService } from '../lib/deployService.js';
 import { certOrderSend, certDeploySend } from '../lib/monitor/msgNotice.js';
 import { configGet, configSet } from '../config.js';
-import { escapeLike, clientMessage, clampLimit, clampOffset, fmtDateTime, logDir, safeProcessId } from '../lib/util.js';
+import { escapeLike, clientMessage, clampLimit, clampOffset, fmtDateTime, logDir, safeProcessId, hasOwn } from '../lib/util.js';
 import { assertDeployConfigAllowed } from '../lib/netGuard.js';
 import { localResolve } from '../lib/dns/localResolve.js';
 import { flattenDnsList, checkDnsRecords } from '../lib/cert/dnsCheck.js';
@@ -231,7 +231,7 @@ export default async function certRoutes(app: FastifyInstance) {
     }
     const total = (await queryOne(`SELECT COUNT(*) AS c FROM ${table('cert_account')} WHERE ${where}`, params))?.c || 0;
     const accountSort: Record<string, string> = { id: 'id', typename: 'type', name: 'name', remark: 'remark', addtime: 'addtime' };
-    const sortKey = accountSort[String(sortName)] || 'id';
+    const sortKey = hasOwn(accountSort, String(sortName)) ? accountSort[String(sortName)] : 'id';
     const sortDir = String(sortOrder).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     const rows = await query(
       `SELECT id, type, name, config, remark, addtime, owner_uid, visibility
@@ -454,7 +454,7 @@ export default async function certRoutes(app: FastifyInstance) {
       id: 'A.id', typename: 'B.type', keytype: 'A.keytype', isauto: 'A.isauto',
       issuetime: 'A.issuetime', end_day: 'A.expiretime', status: 'A.status',
     };
-    const orderKey = orderSort[String(sortName)] || 'A.id';
+    const orderKey = hasOwn(orderSort, String(sortName)) ? orderSort[String(sortName)] : 'A.id';
     const orderDir = String(sortOrder).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     const rows = await query(
       // 显式列清单：排除 fullchain / privatekey / info / dns 等大字段，避免每页读回 1–3MB 无用 IO 并把私钥取出到应用内存
@@ -1062,7 +1062,7 @@ export default async function certRoutes(app: FastifyInstance) {
       params.push('%' + escapeLike(kw) + '%');
     }
     const sortMap: Record<string, string> = { id: 'A.id', domain: 'A.domain', status: 'A.status', addtime: 'A.addtime' };
-    const sortKey = sortMap[String(q.sortName || '')] || 'A.id';
+    const sortKey = hasOwn(sortMap, String(q.sortName || '')) ? sortMap[String(q.sortName || '')] : 'A.id';
     const sortDir = String(q.sortOrder || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     const rows: any[] = await query(
       `SELECT A.*, B.name AS cnamedomain, C.visibility AS account_visibility, C.owner_uid AS account_owner
@@ -1206,7 +1206,7 @@ export default async function certRoutes(app: FastifyInstance) {
       id: 'A.id', typename: 'B.type', remark: 'A.remark', active: 'A.active',
       lasttime: 'A.lasttime', status: 'A.status',
     };
-    const sortKey = sortMap[String(sortName)] || 'A.id';
+    const sortKey = hasOwn(sortMap, String(sortName)) ? sortMap[String(sortName)] : 'A.id';
     const sortDir = String(sortOrder).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     const rows = await query(
       `SELECT A.*, B.type, B.remark AS aremark, B.name AS aname, C.aid AS certaid, D.type AS certtype ${from}

@@ -13,7 +13,7 @@ import { findVaultDekForRequest } from '../lib/vault/service.js';
 import { audit } from '../lib/audit/context.js';
 import { diffFields } from '../lib/audit/mask.js';
 import { getEffectivePermissions, getVisibleAccount, isLegacyDomainSessionFor } from '../lib/accounts/visibility.js';
-import { asText, clampLimit, clampOffset, escapeLike, fmtDateTime } from '../lib/util.js';
+import { asText, clampLimit, clampOffset, escapeLike, fmtDateTime, hasOwn } from '../lib/util.js';
 import { hitRateLimitDistributed } from '../lib/rateLimit.js';
 import { getSysKey } from '../config.js';
 import { legacyApiAuth } from '../lib/legacyApi.js';
@@ -1051,7 +1051,9 @@ export default async function domainRoutes(app: FastifyInstance) {
         const rc = Number((row as any).RecordCount ?? (row as any).recordcount ?? NaN);
         const sameName = oldName.trim().toLowerCase().replace(/\.$/, '') === upstreamName;
         if (sameName) {
-          if (Number.isFinite(rc) && rc >= 0 && Number(local.recordcount || 0) !== rc) {
+          // 部分厂商（Cloudflare 等）的 getDomainList 用 RecordCount:0 作占位，无法区分“空 Zone”
+          // 与“未提供记录数”，故仅在 rc>0 时才把上游记录数视为权威，避免把本地 recordcount 清 0。
+          if (Number.isFinite(rc) && rc > 0 && Number(local.recordcount || 0) !== rc) {
             await query(`UPDATE ${table('domain')} SET recordcount = ? WHERE id = ?`, [rc, local.id]);
             local.recordcount = rc;
           }
@@ -1067,7 +1069,7 @@ export default async function domainRoutes(app: FastifyInstance) {
         }
         try {
           await withTransaction(async (q) => {
-            if (Number.isFinite(rc) && rc >= 0) {
+            if (Number.isFinite(rc) && rc > 0) {
               await q(`UPDATE ${table('domain')} SET name = ?, recordcount = ? WHERE id = ?`, [upstreamName, rc, local.id]);
             } else {
               await q(`UPDATE ${table('domain')} SET name = ? WHERE id = ?`, [upstreamName, local.id]);
@@ -1085,7 +1087,7 @@ export default async function domainRoutes(app: FastifyInstance) {
           });
           invalidateDomainRecordCaches(Number(local.id));
           synced.push({ id: Number(local.id), from: oldName, to: upstreamName });
-          byThird.set(upstreamId, { ...local, name: upstreamName, recordcount: Number.isFinite(rc) && rc >= 0 ? rc : local.recordcount });
+          byThird.set(upstreamId, { ...local, name: upstreamName, recordcount: Number.isFinite(rc) && rc > 0 ? rc : local.recordcount });
         } catch (e: any) {
           syncErrors.push({ id: Number(local.id), name: upstreamName, error: e?.message || String(e) });
         }
@@ -2139,7 +2141,7 @@ export default async function domainRoutes(app: FastifyInstance) {
       expiretime: 'A.expiretime', is_notice: 'A.is_notice', is_hide: 'A.is_hide', is_sso: 'A.is_sso',
       typename: 'B.type', category_name: 'A.cid', remark: 'A.remark',
     };
-    const sort = sorts[asText(b.sortName)];
+    const sort = hasOwn(sorts, asText(b.sortName)) ? sorts[asText(b.sortName)] : '';
     const dir = asText(b.sortOrder).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
     const order = sort ? `ORDER BY ${sort} ${dir}` : 'ORDER BY A.id DESC';
     const offset = Math.max(0, Math.floor(Number(b.offset) || 0));

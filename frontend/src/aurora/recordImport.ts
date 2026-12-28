@@ -76,11 +76,23 @@ export function isIPv4(v: string): boolean {
 }
 
 export function isIPv6(v: string): boolean {
-  if (!v.includes(':') || !/^[0-9a-fA-F:.]+$/.test(v)) return false;
-  if (v.split('::').length > 2) return false;
-  const segs = v.split(':').filter(Boolean);
-  if (!segs.length || segs.length > 8) return false;
-  return segs.every((p) => p.length <= 4 && /^[0-9a-fA-F]+$/.test(p));
+  let s = String(v || '').trim();
+  if (!s.includes(':') || s.split('::').length > 2) return false;
+  // 允许结尾内嵌 IPv4（如 ::ffff:1.2.3.4）：先校验并用两个 16bit 组替换，再按段数判断
+  const lastColon = s.lastIndexOf(':');
+  const tail = s.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    if (!isIPv4(tail)) return false;
+    s = s.slice(0, lastColon + 1) + '0:0';
+  }
+  if (!/^[0-9a-fA-F:]+$/.test(s)) return false;
+  const doubleColon = s.includes('::');
+  const parts = s.split(':');
+  const groups = parts.filter((p) => p !== '');
+  if (!groups.length) return s === '::';
+  if (!groups.every((p) => p.length <= 4 && /^[0-9a-fA-F]+$/.test(p))) return false;
+  // 含 '::' 表示至少压缩了一组，合法段数须 < 8；不含时必须恰好 8 段
+  return doubleColon ? groups.length < 8 : parts.length === 8;
 }
 
 export function detectType(value: string): string {
