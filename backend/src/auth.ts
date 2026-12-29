@@ -65,8 +65,9 @@ function scopeDomainId(scope?: PermissionScope | null): number | null {
 
 export function permissionMatchesDomain(p: SubPermission, domain: string, scope?: PermissionScope | null): boolean {
   if (!sameDomain(p.domain, domain)) return false;
-  const needAid = p.aid !== undefined && p.aid !== null;
-  const needDomainId = p.domainId !== undefined && p.domainId !== null;
+  // 0 表示历史/通配授权，未绑定具体账户；只有正数才要求作用域匹配。
+  const needAid = Number(p.aid) > 0;
+  const needDomainId = Number(p.domainId) > 0;
   if (!needAid && !needDomainId) return true;
   if (!scope) return false;
   if (needAid) {
@@ -126,7 +127,7 @@ export async function getUserPermissions(uid: number): Promise<SubPermission[]> 
   // 返回副本：getEffectivePermissions 会向结果追加私有账户域名，不能污染缓存数组。
   if (hit && Date.now() - hit.at < PERM_CACHE_TTL_MS) return hit.rows.slice();
   const rows = await query<SubPermission>(
-    `SELECT domain, sub, readonly, expiretime FROM ${table('permission')} WHERE uid = ? AND (expiretime IS NULL OR expiretime > NOW())`,
+    `SELECT domain, sub, readonly, expiretime, aid, domain_id AS domainId FROM ${table('permission')} WHERE uid = ? AND (expiretime IS NULL OR expiretime > NOW())`,
     [id],
   );
   permsCache.set(id, { at: Date.now(), rows });

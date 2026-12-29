@@ -328,7 +328,7 @@
       <div class="field">
         <label>加速账户<span class="req">*</span></label>
         <div class="provider-pick">
-          <button v-for="a in accounts" :key="a.id" class="pick" :class="{ on: form.aid === a.id }" @click="form.aid = a.id">
+          <button v-for="a in accounts" :key="a.id" class="pick" :class="{ on: form.aid === a.id }" @click="selectAccount(a.id)">
             <span class="lg" :style="{ background: providerMeta(a.type).color }">{{ providerMeta(a.type).initial }}</span>
             {{ a.name }}
           </button>
@@ -361,14 +361,16 @@
       </div>
       <div class="field">
         <label>套餐</label>
-        <div class="seg" style="width: 100%">
-          <button v-for="p in plans" :key="p" style="flex: 1" :class="{ on: form.plan === p }" @click="form.plan = p">{{ p }}</button>
+        <div v-if="planLoading" class="hint">正在读取套餐实例…</div>
+        <div v-else-if="planOptions.length" class="seg" style="width: 100%">
+          <button v-for="p in planOptions" :key="p.id" style="flex: 1" :class="{ on: form.planId === p.id }" @click="form.planId = p.id">{{ p.name }}</button>
         </div>
+        <div v-else class="hint">该账户没有可选的套餐实例；ESA / EdgeOne 需要先在服务商侧购买套餐。</div>
       </div>
       <template #foot>
         <span class="left">接入后会自动创建 CNAME 或分配 NS 地址</span>
         <AButton :disabled="creating" @click="createOpen = false">取消</AButton>
-        <AButton variant="primary" :loading="creating" :disabled="creating || !form.name.trim() || !form.aid" @click="submitCreate">
+        <AButton variant="primary" :loading="creating" :disabled="creating || planLoading || !form.name.trim() || !form.aid || (needsPlan && !form.planId)" @click="submitCreate">
           开始接入
         </AButton>
       </template>
@@ -529,12 +531,46 @@ function openSite(s: SiteSummary) {
 const createOpen = ref(false);
 const creating = ref(false);
 const focus = ref('');
-const plans = ['基础版', '标准版', '专业版', '企业版'];
-const form = ref({ aid: 0, name: '', access: 'NS', area: 'domestic', plan: '标准版' });
+const planOptions = ref<{ id: string; name: string }[]>([]);
+const planLoading = ref(false);
+const form = ref({ aid: 0, name: '', access: 'NS', area: 'domestic', planId: '' });
+const selectedAccount = computed(() => accounts.value.find((a: any) => Number(a.id) === Number(form.value.aid)));
+const needsPlan = computed(() => ['aliyun_esa', 'tencent_edgeone'].includes(String(selectedAccount.value?.type || '')));
+
+async function loadPlans(aid: number) {
+  planOptions.value = [];
+  form.value.planId = '';
+  if (!aid) return;
+  planLoading.value = true;
+  try {
+    const res = await api<any>('GET', `/cdn/accounts/${aid}/plan-instances`);
+    if (res?.code !== 0 || !Array.isArray(res.data)) return;
+    planOptions.value = res.data
+      .map((p: any) => ({
+        id: String(p.InstanceId ?? p.PlanId ?? p.instanceId ?? p.planId ?? ''),
+        name: String(p.PlanName ?? p.Name ?? p.PlanType ?? p.PlanId ?? '套餐'),
+      }))
+      .filter((p: { id: string }) => p.id);
+    if (planOptions.value.length && !planOptions.value.some((p) => p.id === form.value.planId)) {
+      form.value.planId = planOptions.value[0].id;
+    }
+  } catch {
+    planOptions.value = [];
+  } finally {
+    planLoading.value = false;
+  }
+}
+
+function selectAccount(aid: number) {
+  form.value.aid = aid;
+  void loadPlans(aid);
+}
 
 function openCreate(domainName = '') {
-  form.value = { aid: accounts.value[0]?.id || 0, name: String(domainName || ''), access: 'NS', area: 'domestic', plan: '标准版' };
+  const aid = accounts.value[0]?.id || 0;
+  form.value = { aid, name: String(domainName || ''), access: 'NS', area: 'domestic', planId: '' };
   createOpen.value = true;
+  void loadPlans(aid);
 }
 
 async function submitCreate() {
@@ -545,7 +581,8 @@ async function submitCreate() {
       siteName: form.value.name.trim(),
       accessType: form.value.access,
       coverage: form.value.area,
-      planName: form.value.plan,
+      instanceId: form.value.planId || undefined,
+      planId: form.value.planId || undefined,
     });
     if (res?.code !== 0) throw new Error(res?.msg || '接入失败');
     toast.ok('已提交接入，等待归属验证');

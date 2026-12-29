@@ -47,6 +47,8 @@ export interface ApprovalChange {
   target: string;
   diff: DiffRow[];
   scope: ChangeScope;
+  /** 真正交给执行器的参数（如 payload.ids），审批人必须能核对 */
+  payload?: Record<string, any>;
 }
 
 export interface RiskFactor {

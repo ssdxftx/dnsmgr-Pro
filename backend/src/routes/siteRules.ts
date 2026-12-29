@@ -36,17 +36,27 @@ function rowToPolicy(row: any): SiteRulePolicy {
 
 async function loadRuleSites(user: any): Promise<SiteRuleSite[]> {
   const { sites } = await buildSites(user);
+  const parsedSites = sites
+    .map((s) => ({ site: s, parsed: parseSiteKey(String(s.id)) }))
+    .filter((x): x is { site: any; parsed: NonNullable<ReturnType<typeof parseSiteKey>> } => !!x.parsed);
+  const aids = [...new Set(parsedSites.map((x) => x.parsed.aid))];
+  const domainsByKey = new Map<string, Array<{ id: number; name: string }>>();
+  if (aids.length) {
+    // 一次取回当前可见账户的域名，再按 aid+zone 分组；避免每个站点单独查询。
+    const rows: any[] = await query(
+      `SELECT id, aid, zone_id, name FROM ${table('cdn_domain')} WHERE aid IN (${aids.map(() => '?').join(',')}) ORDER BY id ASC`,
+      aids,
+    );
+    for (const r of rows) {
+      const key = `${Number(r.aid)}:${String(r.zone_id || '')}`;
+      if (!domainsByKey.has(key)) domainsByKey.set(key, []);
+      domainsByKey.get(key)!.push({ id: Number(r.id), name: String(r.name || '') });
+    }
+  }
   const out: SiteRuleSite[] = [];
   for (const s of sites) {
     const parsed = parseSiteKey(String(s.id));
-    let domains: Array<{ id: number; name: string }> = [];
-    if (parsed) {
-      const rows: any[] = await query(
-        `SELECT id, name FROM ${table('cdn_domain')} WHERE aid = ? AND zone_id = ? ORDER BY id ASC`,
-        [parsed.aid, parsed.zoneId],
-      );
-      domains = rows.map((r) => ({ id: Number(r.id), name: String(r.name || '') }));
-    }
+    const domains = parsed ? domainsByKey.get(`${parsed.aid}:${parsed.zoneId}`) || [] : [];
     out.push({
       id: String(s.id),
       name: String(s.name || ''),
@@ -65,6 +75,8 @@ export default async function siteRuleRoutes(app: FastifyInstance): Promise<void
 
   app.get('/api/site-rules/overview', auth, async (req: any) => {
     const sites = await loadRuleSites(req.user);
+    const admin = isAdmin(req.user);
+    const visibleSiteIds = new Set(sites.map((s) => s.id));
     const rows: any[] = await query(`SELECT * FROM ${table('site_rule')} ORDER BY priority ASC, id ASC`);
     const applies: any[] = await query(`SELECT * FROM ${table('site_rule_apply')} ORDER BY id DESC LIMIT 2000`);
     const latest = new Map<string, any>();
@@ -73,8 +85,12 @@ export default async function siteRuleRoutes(app: FastifyInstance): Promise<void
       if (!latest.has(key)) latest.set(key, a);
     }
     const failures: Record<string, string> = {};
-    const policies = rows.map((row) => {
-      const p = rowToPolicy(row);
+    const policies = rows
+      .map((row) => rowToPolicy(row))
+      .filter((p) => admin || p.scope === 'all' || p.siteIds.some((id) => visibleSiteIds.has(id)))
+      .map((rawPolicy) => {
+      // 非管理员只能看到当前可见站点相关的策略与站点 ID，避免泄露其他账户的站点标识。
+      const p = admin ? rawPolicy : { ...rawPolicy, siteIds: rawPolicy.siteIds.filter((id) => visibleSiteIds.has(id)) };
       const dispatch: Record<string, string> = {};
       const targets = p.scope === 'all' ? sites : sites.filter((s) => p.siteIds.includes(s.id));
       for (const s of targets) {
@@ -154,9 +170,33 @@ export default async function siteRuleRoutes(app: FastifyInstance): Promise<void
     const now = sqlTime(new Date());
     const id = Number(b.id || 0);
     let ruleId = id;
+    let oldPolicy: SiteRulePolicy | null = null;
+    let res = { synced: 0, failed: 0, na: 0, failures: [] as Array<{ siteId: string; error: string }> };
     if (id > 0) {
-      const exists: any = await queryOne(`SELECT id FROM ${table('site_rule')} WHERE id = ?`, [id]);
+      const exists: any = await queryOne(`SELECT * FROM ${table('site_rule')} WHERE id = ?`, [id]);
       if (!exists) return { code: -1, msg: '策略不存在' };
+      oldPolicy = rowToPolicy(exists);
+      // 编辑策略可能换动作/换目标/停用：先撤销旧动作，失败则不改库，保留重试依据。
+      if (oldPolicy.enabled) {
+        const oldTargets = oldPolicy.scope === 'all' ? sites : sites.filter((s) => oldPolicy!.siteIds.includes(s.id));
+        const newTargets = enabled ? (scope === 'all' ? sites : sites.filter((s) => siteIds.includes(s.id))) : [];
+        const newIds = new Set(newTargets.map((s) => s.id));
+        const removeIds =
+          oldPolicy.action.type !== actionType || !enabled
+            ? oldTargets.map((s) => s.id)
+            : oldTargets.filter((s) => !newIds.has(s.id)).map((s) => s.id);
+        if (removeIds.length) {
+          const oldOnly: SiteRulePolicy = { ...oldPolicy, scope: 'sites', siteIds: removeIds };
+          const removed = await runRuleDispatch(oldOnly, sites, req.user, 'remove');
+          res.synced += removed.synced;
+          res.failed += removed.failed;
+          res.na += removed.na;
+          res.failures.push(...removed.failures);
+          if (removed.failed) {
+            return { code: -1, msg: `旧策略有 ${removed.failed} 个站点撤销失败，策略未修改，请重试`, data: res };
+          }
+        }
+      }
       await query(
         `UPDATE ${table('site_rule')} SET name = ?, group_name = ?, priority = ?, enabled = ?, conditions_json = ?, action_type = ?, action_value = ?, scope = ?, site_ids_json = ?, note = ?, updated_by = ?, updated_by_name = ?, updated_at = ? WHERE id = ?`,
         [name, group, priority, enabled ? 1 : 0, JSON.stringify(conditions), actionType, actionValue, scope, JSON.stringify(scope === 'sites' ? siteIds : []), note, Number(req.user.uid || 0), String(req.user.username || ''), now, id],
@@ -171,8 +211,13 @@ export default async function siteRuleRoutes(app: FastifyInstance): Promise<void
     }
     const row: any = await queryOne(`SELECT * FROM ${table('site_rule')} WHERE id = ?`, [ruleId]);
     const policy = rowToPolicy(row);
-    let res = { synced: 0, failed: 0, na: 0, failures: [] as Array<{ siteId: string; error: string }> };
-    if (policy.enabled) res = await runRuleDispatch(policy, sites, req.user, 'apply');
+    if (policy.enabled) {
+      const applied = await runRuleDispatch(policy, sites, req.user, 'apply');
+      res.synced += applied.synced;
+      res.failed += applied.failed;
+      res.na += applied.na;
+      res.failures.push(...applied.failures);
+    }
     audit(req, {
       module: 'site-rules',
       action: id > 0 ? 'siteRule.update' : 'siteRule.create',
@@ -250,6 +295,9 @@ export default async function siteRuleRoutes(app: FastifyInstance): Promise<void
       } catch {
         failed = 1;
       }
+    }
+    if (failed) {
+      return { code: -1, msg: `有 ${failed} 个站点远端撤销失败，策略未删除，请重试`, data: { failed } };
     }
     await query(`DELETE FROM ${table('site_rule_apply')} WHERE rule_id = ?`, [id]);
     await query(`DELETE FROM ${table('site_rule')} WHERE id = ?`, [id]);

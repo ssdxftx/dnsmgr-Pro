@@ -300,7 +300,9 @@ export async function buildClientPfx(crt: string, key: string, password: string)
 export function toCsv(rows: any[]): string {
   const head = ['域名', '其他域名', '颁发机构', '密钥', '到期日', '剩余天数', '自动续签', '状态', '部署处数'];
   const esc = (v: any) => {
-    const s = String(v ?? '');
+    let s = String(v ?? '');
+    // 导出给 Excel/WPS 打开时，以公式前缀开头的单元格会被执行；加单引号强制按文本处理。
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = rows.map((o) =>

@@ -87,6 +87,11 @@ await db.query(
    VALUES (3, 'dnspod', '别人的私有账户', '', '', ?, 'private', 999)`,
   [dt(-200)],
 );
+await db.query(
+  `INSERT INTO ${T('cert_account')} (id, type, name, config, remark, addtime, visibility, owner_uid)
+   VALUES (1, 'letsencrypt', 'sites-check', '', '', ?, 'shared', 1000)`,
+  [dt(-200)],
+);
 
 const addDomain = (id: number, aid: number, zone: string, name: string, status: string, extra: any = {}) =>
   db.query(

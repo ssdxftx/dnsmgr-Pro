@@ -543,14 +543,14 @@ export class AliyunESA implements CdnProvider {
   }
 
   // 复用 CDN 账户密钥生成自动部署任务计划：由证书调度器在签发/续签后自动上传
-  async getCertDeployPlan(_domain: string, scope: CertScope): Promise<CertDeployPlan | false> {
+  async getCertDeployPlan(domain: string, scope: CertScope): Promise<CertDeployPlan | false> {
     if (!scope?.siteName) return false;
     return {
       accountType: 'aliyun',
       accountConfig: { AccessKeyId: this.accessKeyId, AccessKeySecret: this.accessKeySecret },
       accountName: 'CDN 证书联动（阿里云）',
       product: 'esa',
-      config: { esa_sitename: scope.siteName, region: this.region },
+      config: { esa_sitename: scope.siteName, region: this.region, domain, domainList: domain ? [domain] : [] },
     };
   }
 

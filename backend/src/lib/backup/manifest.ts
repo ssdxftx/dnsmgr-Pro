@@ -7,10 +7,10 @@ import { U1_PREFIX } from '../vault/keys.js';
  */
 export const TABLES = [
   'config', 'announcement', 'event_subscription',
-  'user', 'user_vault', 'api_key', 'permission', 'cdn_permission', 'domain_category',
+  'user', 'user_vault', 'api_key', 'permission', 'domain_category',
   'user_pref', 'user_invite', 'recovery_code',
   'account', 'domain', 'domain_alias',
-  'cdn_account', 'cdn_domain', 'cdn_cache_rule',
+  'cdn_account', 'cdn_permission', 'cdn_domain', 'cdn_cache_rule',
   'cert_account', 'cert_order', 'cert_domain', 'cert_cname', 'cert_deploy', 'cert_link_log',
   'cf_rule_credential',
   'dmtask', 'dmlog', 'optimizeip', 'sctask', 'dns_check_task',

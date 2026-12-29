@@ -108,6 +108,20 @@ await db.query(`UPDATE ${T('cdn_permission')} SET readonly = 1 WHERE uid = 2000 
 invalidateAllCdnPermissions();
 assert((await resolveCdnZoneAccess(guest, account, 'zone-1')) === 'readonly', '任一域名只读时站点级降级为只读');
 
+// 账户级接口不能因为请求里顺手带了 zoneId 就回退到站点级授权。
+const cdnApp = Fastify({ logger: false });
+cdnApp.decorate('authenticate', async (req: any) => {
+  req.user = { ...guest };
+});
+await cdnApp.register((await import('../src/routes/cdn.js')).default);
+const bypass = await cdnApp.inject({
+  method: 'POST',
+  url: '/api/cdn/accounts/10/sites',
+  payload: { zoneId: 'zone-1', name: 'bypass.example.com' },
+});
+assert(bypass.statusCode === 404, '账户级创建站点不能借额外 zoneId 回退');
+await cdnApp.close();
+
 // ---------------- 通知日志批量写入 / API Key 模块映射 ----------------
 logNotifyChannels('monitor', 'batch.test', [
   { channel: 'email', ok: true, message: 'batch', detail: { a: 1 } },

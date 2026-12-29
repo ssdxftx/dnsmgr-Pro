@@ -8,7 +8,7 @@
 // 只是主 IP 坏了——这不是 P1。而一张证书只剩 3 天，自动续签又一直失败，那是真的要断。
 
 import { query, table } from '../../db.js';
-import { getEffectivePermissions } from '../accounts/visibility.js';
+import { getEffectivePermissions, listVisibleAccounts } from '../accounts/visibility.js';
 import { buildCredOverview } from '../credentials/overview.js';
 import { buildCredAlerts } from '../credentials/alerts.js';
 import { dayDiff, todayStr } from '../credentials/state.js';
@@ -207,7 +207,10 @@ async function domainAlerts(today: string, allowed: Set<string> | null): Promise
   return out;
 }
 
-async function certAlerts(today: string, allowed: Set<string> | null): Promise<DerivedAlert[]> {
+async function certAlerts(today: string, allowed: Set<string> | null, user: any): Promise<DerivedAlert[]> {
+  const visibleCertAids = allowed
+    ? new Set((await listVisibleAccounts('cert_account', user, ['id'])).map((a: any) => Number(a.id)))
+    : null;
   const rows = await query<any>(
     `SELECT id, aid, status, expiretime, error, issuer, isauto, updatetime
        FROM ${table('cert_order')}`,
@@ -225,6 +228,8 @@ async function certAlerts(today: string, allowed: Set<string> | null): Promise<D
 
   const out: DerivedAlert[] = [];
   for (const r of rows) {
+    // 没有证书域名的订单也要按证书账户可见性过滤，不能因为 certNames 为空就放行。
+    if (visibleCertAids && !visibleCertAids.has(Number(r.aid))) continue;
     const status = Number(r.status || 0);
     const oid = Number(r.id);
     const host = nameOf(oid);
@@ -311,7 +316,7 @@ export async function deriveAlerts(user: any): Promise<DerivedAlert[]> {
   const [tasks, domains, certs, creds] = await Promise.all([
     taskAlerts(allowed).catch(() => []),
     domainAlerts(today, allowed).catch(() => []),
-    certAlerts(today, allowed).catch(() => []),
+    certAlerts(today, allowed, user).catch(() => []),
     credAlerts(user).catch(() => []),
   ]);
   const all = [...tasks, ...domains, ...certs, ...creds] as DerivedAlert[];

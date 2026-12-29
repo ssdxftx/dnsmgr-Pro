@@ -36,8 +36,13 @@ export interface AlertOverview {
 }
 
 export async function buildAlertOverview(user: any): Promise<AlertOverview> {
-  const [fresh, states] = await Promise.all([deriveAlerts(user), loadStates()]);
+  const [fresh, allStates] = await Promise.all([deriveAlerts(user), loadStates()]);
   await cleanOldStates().catch(() => 0);
+  const admin = Number(user?.level || 0) >= 2;
+  const visibleIds = new Set(fresh.map((a) => Number(a.id)));
+  // 状态行是全局表：非管理员只保留自己能派生的告警，避免通过历史状态/静默
+  // 看到别人的目标名、处理人和备注。
+  const states = admin ? allStates : allStates.filter((s) => visibleIds.has(Number(s.alert_id)));
 
   const byId = new Map<number, AlertStateRow>();
   for (const s of states) byId.set(Number(s.alert_id), s);

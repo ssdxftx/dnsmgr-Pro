@@ -20,8 +20,10 @@
 
 import { query, queryOne, table } from '../../db.js';
 import { checkLevel } from '../../auth.js';
+import { listVisibleAccounts } from '../accounts/visibility.js';
 import { buildAlertOverview } from '../alerts/overview.js';
 import { buildTaskHealth } from '../tasks/health.js';
+import { cdnDomainFilter } from '../cdn/access.js';
 
 export interface PulseTodo {
   tone: string;
@@ -138,10 +140,32 @@ export async function buildPulse(user: any): Promise<PulsePayload> {
   const visibleDomain = isAdmin
     ? ''
     : `AND (A.visibility IS NULL OR A.visibility <> 'private' OR A.owner_uid = ${uid})`;
-  const visibleCdn = isAdmin
+  const cdnFilter = await cdnDomainFilter(user);
+  const visibleCertAccounts = isAdmin ? [] : await listVisibleAccounts('cert_account', user, ['id']);
+  const certIds = visibleCertAccounts.map((a: any) => Number(a.id)).filter((n: number) => n > 0);
+  const certWhere = isAdmin
     ? ''
-    : `WHERE aid IN (SELECT id FROM ${table('cdn_account')}
-                    WHERE visibility = 'shared' OR (visibility = 'private' AND owner_uid = ${uid}))`;
+    : certIds.length
+      ? `WHERE aid IN (${certIds.map(() => '?').join(',')})`
+      : 'WHERE 0 = 1';
+  const certParams = isAdmin ? [] : certIds;
+  const credKeys: string[] = [];
+  if (!isAdmin) {
+    for (const [source, tableName] of [
+      ['dns', 'account'],
+      ['cdn', 'cdn_account'],
+      ['cert', 'cert_account'],
+    ] as const) {
+      const rows = await listVisibleAccounts(tableName, user, ['id']);
+      for (const r of rows) credKeys.push(`${source}:${Number(r.id)}`);
+    }
+  }
+  const probeWhere = isAdmin
+    ? ''
+    : credKeys.length
+      ? `WHERE cred_key IN (${credKeys.map(() => '?').join(',')})`
+      : 'WHERE 0 = 1';
+  const probeParams = isAdmin ? [] : credKeys;
 
   /* 到期判断不用 datetime('now')——那是 SQLite 方言，MySQL 上会直接语法错。
      datetime 字段按 'YYYY-MM-DD HH:mm:ss' 存，字符串比较在两套引擎上都成立。 */
@@ -154,7 +178,7 @@ export async function buildPulse(user: any): Promise<PulsePayload> {
         LEFT JOIN ${table('account')} A ON D.aid = A.id
         WHERE 1=1 ${visibleDomain}`,
     ),
-    queryOne<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table('cdn_domain')} ${visibleCdn}`),
+    queryOne<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table('cdn_domain')} WHERE ${cdnFilter.sql}`, cdnFilter.params),
     queryOne<{ c: number }>(
       isAdmin
         ? `SELECT COUNT(*) AS c FROM ${table('account')}`
@@ -167,15 +191,16 @@ export async function buildPulse(user: any): Promise<PulsePayload> {
          SUM(CASE WHEN status = 3 THEN 1 ELSE 0 END) AS total,
          SUM(CASE WHEN status = 3 AND expiretime IS NOT NULL AND expiretime > ?
                    AND expiretime <= ? THEN 1 ELSE 0 END) AS expiring,
-         SUM(CASE WHEN status = 3 AND expiretime IS NOT NULL AND expiretime <= ? THEN 1 ELSE 0 END) AS expired
-       FROM ${table('cert_order')}`,
-      [nowSql, in30d, nowSql],
+       SUM(CASE WHEN status = 3 AND expiretime IS NOT NULL AND expiretime <= ? THEN 1 ELSE 0 END) AS expired
+       FROM ${table('cert_order')} ${certWhere}`,
+      [nowSql, in30d, nowSql, ...certParams],
     ).catch(() => undefined),
   ]);
 
   /* 凭据：探活失败数。表可能是空的（还没跑过一轮探测），这时 total=0，不是「全都好」 */
   const probe = await queryOne<{ total: number; bad: number }>(
-    `SELECT COUNT(*) AS total, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS bad FROM ${table('cred_probe')}`,
+    `SELECT COUNT(*) AS total, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS bad FROM ${table('cred_probe')} ${probeWhere}`,
+    probeParams,
   ).catch(() => undefined);
 
   const certTotal = Number(certs?.total || 0);

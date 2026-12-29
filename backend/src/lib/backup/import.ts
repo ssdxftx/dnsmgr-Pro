@@ -996,9 +996,11 @@ export async function importArchive(file: string, opts: ImportOptions): Promise<
                 rep.skipped++;
                 continue;
               }
+              row.aid = Math.max(0, Math.trunc(Number(row.aid || 0)) || 0);
+              row.domain_id = Math.max(0, Math.trunc(Number(row.domain_id ?? row.domainId ?? 0)) || 0);
               const dup = await q(
-                `SELECT id FROM ${table('permission')} WHERE uid = ? AND domain = ? AND IFNULL(sub, '') = ? LIMIT 1`,
-                [row.uid, row.domain, row.sub || ''],
+                `SELECT id FROM ${table('permission')} WHERE uid = ? AND domain = ? AND IFNULL(sub, '') = ? AND aid = ? AND domain_id = ? LIMIT 1`,
+                [row.uid, row.domain, row.sub || '', row.aid, row.domain_id],
               );
               if (dup.length) {
                 rep.reused++;
@@ -1021,7 +1023,11 @@ export async function importArchive(file: string, opts: ImportOptions): Promise<
                 continue;
               }
               const aidRaw = Number(row.aid || 0);
-              const aid = Number.isFinite(aidRaw) && aidRaw > 0 ? Math.trunc(aidRaw) : 0;
+              const aid = Number.isFinite(aidRaw) && aidRaw > 0 ? caidMap.get(Math.trunc(aidRaw)) : 0;
+              if (aidRaw > 0 && !aid) {
+                rep.dropped++;
+                continue;
+              }
               const includeSub = Number(row.include_sub) === 1 ? 1 : 0;
               const dup = await q(
                 `SELECT id FROM ${table('cdn_permission')} WHERE uid = ? AND aid = ? AND domain = ? AND include_sub = ? LIMIT 1`,

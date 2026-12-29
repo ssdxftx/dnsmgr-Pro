@@ -22,6 +22,11 @@ async function selectIds(q: Q, sql: string, params: any[]): Promise<number[]> {
   return (rows as any[]).map((r) => Number(r.id)).filter((n) => Number.isFinite(n) && n > 0);
 }
 
+async function delTaskDay(q: Q, kind: string, ids: number[]): Promise<void> {
+  if (!ids.length) return;
+  await q(`DELETE FROM ${table('task_day')} WHERE kind = ? AND task_id IN (${marks(ids)})`, [kind, ...ids]);
+}
+
 export async function removeBackupFiles(files: Array<string | { file_name: string; dest_id?: number }>): Promise<void> {
   for (const item of files) {
     const name = typeof item === 'string' ? item : item.file_name;
@@ -87,9 +92,38 @@ export async function purgePrivateAssets(
   // 否则删除账号后这些任务仍会被调度器执行。
   const ownedTaskIds = uid ? await selectIds(q, `SELECT id FROM ${table('dmtask')} WHERE owner_uid = ?`, [uid]) : [];
   for (const id of ownedTaskIds) if (!taskIds.includes(id)) taskIds.push(id);
+  const optimizeIds = await selectIds(
+    q,
+    `SELECT id FROM ${table('optimizeip')} WHERE ${domainIds.length ? `did IN (${marks(domainIds)})` : '1 = 0'}${uid ? ' OR owner_uid = ?' : ''}`,
+    uid ? [...domainIds, uid] : domainIds,
+  );
+  const sctaskIds = await selectIds(
+    q,
+    `SELECT id FROM ${table('sctask')} WHERE ${domainIds.length ? `did IN (${marks(domainIds)})` : '1 = 0'}${uid ? ' OR owner_uid = ?' : ''}`,
+    uid ? [...domainIds, uid] : domainIds,
+  );
+  const dnsCheckIds = await selectIds(
+    q,
+    `SELECT id FROM ${table('dns_check_task')} WHERE ${domainIds.length ? `did IN (${marks(domainIds)})` : '1 = 0'}${uid && opts.deleteUserTasks ? ' OR uid = ?' : ''}`,
+    uid && opts.deleteUserTasks ? [...domainIds, uid] : domainIds,
+  );
+  const preheatIds = uid ? await selectIds(q, `SELECT id FROM ${table('cdn_preheat_task')} WHERE owner_uid = ?`, [uid]) : [];
+  const certDeployIds = certOrderIds.length
+    ? await selectIds(q, `SELECT id FROM ${table('cert_deploy')} WHERE oid IN (${marks(certOrderIds)})`, certOrderIds)
+    : [];
+  const credKeys = [
+    ...accountIds.map((id) => `dns:${id}`),
+    ...cdnAccountIds.map((id) => `cdn:${id}`),
+    ...certAccountIds.map((id) => `cert:${id}`),
+  ];
   const backupFiles = await q<any>(`SELECT file_name, dest_id FROM ${table('backup_job')} WHERE owner_uid = ?`, [uid]);
 
   await delByIds(q, 'dmlog', 'taskid', taskIds);
+  await delTaskDay(q, 'switch', taskIds);
+  await delTaskDay(q, 'optimize', optimizeIds);
+  await delTaskDay(q, 'check', dnsCheckIds);
+  await delTaskDay(q, 'preheat', preheatIds);
+  await delTaskDay(q, 'deploy', certDeployIds);
   await delByIds(q, 'dmtask', 'did', domainIds);
   await delByIds(q, 'optimizeip', 'did', domainIds);
   await delByIds(q, 'sctask', 'did', domainIds);
@@ -122,12 +156,25 @@ export async function purgePrivateAssets(
     await q(`DELETE FROM ${table('permission')} WHERE uid = ? AND LOWER(domain) IN (${marks(domainNames)})`, [uid, ...domainNames]);
   }
   await delByIds(q, 'account', 'id', accountIds);
+  await delByIds(q, 'cdn_permission', 'aid', cdnAccountIds);
   await delByIds(q, 'cdn_account', 'id', cdnAccountIds);
   await delByIds(q, 'cert_account', 'id', certAccountIds);
   await q(`DELETE FROM ${table('backup_job')} WHERE owner_uid = ?`, [uid]);
   // 刷新/预热历史不属于业务资产，但保存了用户站点 URL，删除用户时必须一并清理
   await q(`DELETE FROM ${table('cdn_cache_task')} WHERE owner_uid = ?`, [uid]);
   await q(`DELETE FROM ${table('user_vault')} WHERE uid = ?`, [uid]);
+  // 凭据中心的数据以 cred_key 关联账户；私有账户删除后必须一并清理，
+  // 否则同 id 的新账户会继承旧的排期、探测结果与吊销记录。
+  if (credKeys.length) {
+    for (const name of ['cred_meta', 'cred_probe', 'cred_probe_log', 'cred_rotation', 'cred_plan', 'cred_rollback', 'cred_revoke']) {
+      await q(`DELETE FROM ${table(name)} WHERE cred_key IN (${marks(credKeys)})`, credKeys);
+    }
+  }
+  // 共享账户上的操作历史保留，但去掉已删除用户的可识别信息。
+  await q(`UPDATE ${table('cred_rotation')} SET by_uid = 0, by_name = '' WHERE by_uid = ?`, [uid]);
+  await q(`UPDATE ${table('cred_plan')} SET by_uid = 0 WHERE by_uid = ?`, [uid]);
+  await q(`UPDATE ${table('cred_rollback')} SET by_uid = 0 WHERE by_uid = ?`, [uid]);
+  await q(`UPDATE ${table('cred_revoke')} SET by_uid = 0, by_name = '' WHERE by_uid = ?`, [uid]);
   return (backupFiles as any[])
     .map((r) => ({ file_name: String(r.file_name || ''), dest_id: Number(r.dest_id || 0) }))
     .filter((r) => !!r.file_name);
@@ -158,6 +205,7 @@ export async function purgeUserData(uid: number): Promise<void> {
     await q(`DELETE FROM ${table('sso_ticket')} WHERE uid = ?`, [uid]);
     await q(`DELETE FROM ${table('idempotency_key')} WHERE uid = ?`, [uid]);
     await q(`DELETE FROM ${table('retry_task')} WHERE uid = ?`, [uid]);
+    await q(`DELETE FROM ${table('async_job')} WHERE uid = ?`, [uid]);
     await q(`DELETE FROM ${table('oncall_alert_notify')} WHERE uid = ?`, [uid]);
     await q(`UPDATE ${table('oncall_shift')} SET uid = 0, username = '' WHERE uid = ?`, [uid]);
     await q(`UPDATE ${table('oncall_silence')} SET by_uid = 0, by_name = '' WHERE by_uid = ?`, [uid]);

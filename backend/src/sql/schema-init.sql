@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS `dnsmgr_permission` (
   `sub` varchar(80) DEFAULT NULL,
   `readonly` tinyint(1) NOT NULL DEFAULT '0',
   `expiretime` datetime DEFAULT NULL,
+  `aid` int(11) unsigned NOT NULL DEFAULT '0',
+  `domain_id` int(11) unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   KEY `uid` (`uid`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

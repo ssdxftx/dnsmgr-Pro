@@ -347,11 +347,14 @@ async function fetchProviderRecordMap(provider: any): Promise<Map<string, any> |
     const r = await provider.getDomainRecords(page, 500, null, null, null, null, null, null).catch(() => false);
     if (r === false) return null;
     if (!r.list || !r.list.length) return map;
+    const before = map.size;
     for (const item of r.list) map.set(String(item.RecordId), item);
     const total = Number((r as any).total);
     if (Number.isFinite(total) && total > 0 && map.size >= total) break;
     if (page === 1) pageSize = r.list.length;
     if (r.list.length < pageSize) break;
+    // 厂商忽略分页参数时会反复返回同一页；没有新记录就停，避免按页数重复拉全量。
+    if (map.size === before) break;
   }
   return map;
 }
@@ -408,9 +411,15 @@ async function zoneRecordIdSet(provider: any, d: any, acct: any): Promise<{ ids:
     if (r === false) return null;
     const list: any[] = Array.isArray(r?.list) ? r.list : [];
     if (!list.length) break;
+    const before = ids.size;
     for (const item of list) if (item && item.RecordId !== undefined) ids.add(String(item.RecordId));
     if (page === 1) pageSize = list.length;
     if (list.length < pageSize) break;
+    if (ids.size === before) {
+      // 分页没有前进，无法证明已经取全，交给定向查询兜底。
+      complete = false;
+      break;
+    }
     if (page === 10) complete = false;
   }
   if (cacheable) {
@@ -479,12 +488,18 @@ async function resolveCloudZone(acct: any, domainName: string): Promise<{ ok: bo
   const key = (v: any) => String(v || '').trim().toLowerCase().replace(/\.$/, '');
   const want = key(domainName);
   let fetched = 0;
+  let prevSignature = '';
   for (let page = 1; page <= 20; page++) {
     const res: any = await Promise.resolve()
       .then(() => provider.getDomainList(null, page, 100))
       .catch(() => false);
     if (res === false) return { ok: false };
     const list: any[] = Array.isArray(res?.list) ? res.list : [];
+    const signature = list
+      .map((row: any) => String(row?.DomainId ?? row?.domainId ?? row?.ZoneId ?? row?.zone_id ?? row?.id ?? row?.thirdid ?? row?.name ?? ''))
+      .join('|');
+    if (signature && signature === prevSignature) break;
+    prevSignature = signature;
     fetched += list.length;
     for (const row of list) {
       if (key(row?.name || row?.Domain || row?.domain) !== want) continue;
@@ -1260,6 +1275,7 @@ export default async function domainRoutes(app: FastifyInstance) {
       await q(`DELETE FROM ${table('optimizeip')} WHERE did = ?`, [id]);
       await q(`DELETE FROM ${table('sctask')} WHERE did = ?`, [id]);
       await q(`DELETE FROM ${table('dns_check_task')} WHERE did = ?`, [id]);
+      await q(`UPDATE ${table('cdn_domain')} SET did = 0 WHERE did = ?`, [id]);
     });
     invalidateAllUserPermissions();
     invalidateDomainNamesCache();
@@ -1344,6 +1360,7 @@ export default async function domainRoutes(app: FastifyInstance) {
       await q(`DELETE FROM ${table('optimizeip')} WHERE did IN (${ph})`, ids);
       await q(`DELETE FROM ${table('sctask')} WHERE did IN (${ph})`, ids);
       await q(`DELETE FROM ${table('dns_check_task')} WHERE did IN (${ph})`, ids);
+      await q(`UPDATE ${table('cdn_domain')} SET did = 0 WHERE did IN (${ph})`, ids);
     });
     invalidateAllUserPermissions();
     invalidateDomainNamesCache();

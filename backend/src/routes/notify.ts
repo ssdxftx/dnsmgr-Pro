@@ -323,7 +323,8 @@ export default async function notifyRoutes(app: FastifyInstance): Promise<void> 
     const channel = String(detail.channel || '');
     if (!NOTIFY_CHANNEL_KEYS.has(channel)) return { code: -1, msg: '这条记录没有可重发的渠道信息' };
     const title = String(row.message || '通知重发');
-    const content = `重发通知：${title}`;
+    // 尽量复用原通知正文；旧日志没有存正文时退回原标题，而不是发送一条无关的测试消息。
+    const content = String(detail.body || row.message || '通知重发');
     const r = await sendTest(channel, title, content);
     logNotifyChannel(String(row.module || 'notify'), String(row.event || ''), channel, r.ok, title, {
       resend_of: id,

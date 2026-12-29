@@ -80,12 +80,22 @@ await db.query(
   [dt(addDays(today, -300)), dt(addDays(today, 5))],
 );
 await db.query(
+  `INSERT INTO ${T('cdn_account')} (id, type, name, config, remark, addtime, visibility, owner_uid)
+   VALUES (1, 'cloudflare', 'pulse-check', '', '', ?, 'shared', 0)`,
+  [dt(addDays(today, -100))],
+);
+await db.query(
   `INSERT INTO ${T('cdn_domain')} (id, aid, name, route, origin, addtime)
    VALUES (1, 1, 'shop.a.com', 'cf', 'origin.a.com', ?)`,
   [dt(addDays(today, -100))],
 );
 
 // 证书三张：一张已过期、一张 10 天后到期、一张还早
+await db.query(
+  `INSERT INTO ${T('cert_account')} (id, type, name, config, remark, addtime, visibility, owner_uid)
+   VALUES (1, 'letsencrypt', 'pulse-check', '', '', ?, 'shared', 0)`,
+  [dt(addDays(today, -400))],
+);
 await db.query(
   `INSERT INTO ${T('cert_order')} (id, aid, keytype, keysize, addtime, issuetime, expiretime, issuer, status)
    VALUES (1, 1, 'RSA', '2048', ?, ?, ?, 'letsencrypt', 3)`,

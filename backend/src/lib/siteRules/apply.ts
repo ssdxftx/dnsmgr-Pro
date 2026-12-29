@@ -92,12 +92,9 @@ async function defaultApplier(input: {
   if (type === 'forceHttps') {
     const request: any = { op: 'setHttps', domains: paths, enabled: true, forceRedirect: mode === 'apply' };
     for (const domain of paths) {
-      const row: any = await queryOne(`SELECT https_enabled FROM ${table('cdn_domain')} WHERE aid = ? AND zone_id = ? AND name = ? LIMIT 1`, [
-        parseSiteKey(site.id)!.aid,
-        parseSiteKey(site.id)!.zoneId,
-        domain,
-      ]);
-      const httpsOn = mode === 'remove' ? !!Number(row?.https_enabled || 0) : true;
+      // 撤销策略只撤销“强制跳转”，不负责关闭 HTTPS。本地 https_enabled 可能滞后于云端，
+      // 用本地值决定是否关闭会把仍在使用 HTTPS 的域名直接关掉，因此这里始终保留 HTTPS。
+      const httpsOn = true;
       const forceOn = mode === 'apply';
       const ok = await provider.setHttps(domain, httpsOn, forceOn).catch(() => false);
       if (!ok) return { ok: false, error: `域名 ${domain} 下发失败：${provider.getError() || '厂商返回失败'}`, request };

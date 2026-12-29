@@ -360,6 +360,7 @@ export default async function accountRoutes(app: FastifyInstance) {
     await withTransaction(async (q) => {
       await q(`DELETE FROM ${table('cdn_cache_rule')} WHERE did IN (SELECT id FROM ${table('cdn_domain')} WHERE aid = ?)`, [id]);
       await q(`DELETE FROM ${table('cdn_stat_data')} WHERE aid = ?`, [id]);
+      await q(`DELETE FROM ${table('cdn_permission')} WHERE aid = ?`, [id]);
       await q(`DELETE FROM ${table('cdn_domain')} WHERE aid = ?`, [id]);
       await q(`DELETE FROM ${table('cdn_account')} WHERE id = ?`, [id]);
     });

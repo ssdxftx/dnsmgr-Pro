@@ -837,6 +837,18 @@ async function toggleTask(t: TaskVM) {
   }
 }
 
+/** 批量写操作限并发，避免一次选中上百个任务时瞬间打满连接/触发限流。 */
+async function runPool<T>(items: T[], limit: number, worker: (item: T) => Promise<void>) {
+  let next = 0;
+  const lanes = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await worker(item);
+    }
+  });
+  await Promise.all(lanes);
+}
+
 async function bulkActive(active: boolean) {
   if (bulkAct.value) return;
   const list = tasks.value.filter((t) => picked.value.has(t.key) && t.active !== active);
@@ -847,8 +859,7 @@ async function bulkActive(active: boolean) {
   bulkAct.value = active ? 'on' : 'off';
   const fails: string[] = [];
   try {
-    await Promise.all(
-      list.map(async (t) => {
+    await runPool(list, 4, async (t) => {
         try {
           await setTaskActive(t, active);
           t.active = active;
@@ -856,8 +867,7 @@ async function bulkActive(active: boolean) {
         } catch {
           fails.push(t.title);
         }
-      }),
-    );
+    });
     if (fails.length) toast.warn(`${list.length - fails.length} 个已${active ? '恢复' : '暂停'}，${fails.length} 个失败`);
     else toast.ok(`${list.length} 个任务已${active ? '恢复调度' : '暂停调度'}`);
     await load(true, true);
@@ -905,15 +915,13 @@ async function doBulkDelete() {
   const list = tasks.value.filter((t) => picked.value.has(t.key));
   const selKey = selected.value?.key;
   const fails: string[] = [];
-  await Promise.all(
-    list.map(async (t) => {
-      try {
-        await deleteTaskById(t.kind, t.id);
-      } catch {
-        fails.push(t.title);
-      }
-    }),
-  );
+  await runPool(list, 4, async (t) => {
+    try {
+      await deleteTaskById(t.kind, t.id);
+    } catch {
+      fails.push(t.title);
+    }
+  });
   deleting.value = false;
   bulkDelete.value = false;
   picked.value = new Set();

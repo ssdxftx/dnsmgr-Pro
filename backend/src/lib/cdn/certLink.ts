@@ -465,12 +465,33 @@ export async function logOrderFailure(orderId: number, error?: string): Promise<
 
 // 部署任务执行完成后，把结果写入联动阶段日志（仅针对带 CDN 联动的订单）
 export async function logDeployResult(taskId: number, status: number, error?: string): Promise<void> {
-  const task = await queryOne(`SELECT oid FROM ${table('cert_deploy')} WHERE id = ?`, [taskId]);
+  const task = await queryOne(`SELECT oid, config FROM ${table('cert_deploy')} WHERE id = ?`, [taskId]);
   const oid = Number(task?.oid || 0);
   if (!oid) return;
   const order = await queryOne(`SELECT link FROM ${table('cert_order')} WHERE id = ?`, [oid]);
   if (!order?.link) return;
-  for (const did of cdnLinkIds(order.link)) {
+  const linked = cdnLinkIds(order.link);
+  // 一个证书订单可联动多个 CDN 域名；部署任务只针对其中一个域名。
+  // 不能因为订单成功就把所有联动域名都标成已启用 HTTPS。
+  let taskDomain = '';
+  try {
+    taskDomain = String(decodeConfigCached(task.config).value?.domain || '').trim().toLowerCase();
+  } catch {
+    taskDomain = '';
+  }
+  let targets: number[] = [];
+  if (taskDomain && linked.length > 1) {
+    const rows: any[] = await query(
+      `SELECT id, name FROM ${table('cdn_domain')} WHERE id IN (${linked.map(() => '?').join(',')})`,
+      linked,
+    );
+    const hit = rows.find((r) => String(r.name || '').toLowerCase() === taskDomain);
+    targets = hit ? [Number(hit.id)] : [];
+  } else if (taskDomain && linked.length === 1) {
+    const row = await queryOne(`SELECT name FROM ${table('cdn_domain')} WHERE id = ?`, [linked[0]]);
+    if (String(row?.name || '').toLowerCase() === taskDomain) targets = [linked[0]];
+  }
+  for (const did of targets) {
     if (status === 1) {
       await linkLog(did, oid, 'deploy', 'ok', '证书已上传并绑定到 CDN 加速域名，部署完成');
       await query(`UPDATE ${table('cdn_domain')} SET https_enabled = 1 WHERE id = ?`, [did]);
@@ -572,6 +593,11 @@ export async function removeCertOrdersLinkedToCdnDomain(
       }
     }
     if (unlinkHandled) continue;
+    const latest: any = await queryOne(`SELECT link FROM ${table('cert_order')} WHERE id = ?`, [oid]);
+    if (!latest) continue;
+    if (cdnLinkIds(latest.link).some((id) => id !== did)) {
+      throw new Error(`联动证书 #${oid} 仍在被其他加速域名使用，解绑冲突，请稍后重试`);
+    }
     await service.withMutationLock(async () => {
       if (Number(o.status) !== 3) {
         try {

@@ -352,6 +352,7 @@ let inflight = false;
 const toastText = ref('');
 const toastTone = ref<'ok' | 'danger'>('ok');
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let hourTimer: number | undefined;
 function toast(text: string, tone: 'ok' | 'danger' = 'ok') {
   toastText.value = text;
   toastTone.value = tone;
@@ -360,6 +361,7 @@ function toast(text: string, tone: 'ok' | 'danger' = 'ok') {
 }
 onBeforeUnmount(() => {
   if (toastTimer) clearTimeout(toastTimer);
+  if (hourTimer) clearInterval(hourTimer);
 });
 
 const dateLine = computed(() => dateLineOf(loadedAt.value));
@@ -373,7 +375,7 @@ const brief = computed(() =>
 
 const ticks = computed(() => ticksOf(loadedAt.value));
 const bars = computed(() => (p.value ? hourBars(p.value.timeline, loadedAt.value) : []));
-const nowHour = new Date().getHours();
+const nowHour = ref(new Date().getHours());
 const counts = computed(() =>
   p.value ? todayCounts(p.value.timeline) : { alert: 0, incident: 0, change: 0, task: 0 },
 );
@@ -432,7 +434,12 @@ async function load() {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  load();
+  hourTimer = window.setInterval(() => {
+    nowHour.value = new Date().getHours();
+  }, 60_000);
+});
 </script>
 
 <style scoped>

@@ -8,6 +8,7 @@ import { audit } from '../lib/audit/context.js';
 import { fmtDateTime } from '../lib/util.js';
 import { dateStr, minAgo, parseJson, parseSqlTime, sqlTime } from '../lib/sqlTime.js';
 import { findAlert } from '../lib/alerts/derive.js';
+import { listVisibleAccounts } from '../lib/accounts/visibility.js';
 
 const SEVS = ['sev1', 'sev2', 'sev3'];
 const STATES = ['ongoing', 'mitigated', 'reviewing', 'closed'];
@@ -37,9 +38,14 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
   app.get('/api/incidents/overview', auth, async (req: any) => {
     const now = Date.now();
     const today = dateStr();
+    const admin = isAdmin(req.user);
+    const uid = Number(req.user?.uid || 0);
+    // 事故复盘是全员可读的值班资料；写操作才按管理员/事故负责人限制。
     const rows: any[] = await query(`SELECT * FROM ${table('incident')} ORDER BY id DESC LIMIT 100`);
-    const actions: any[] = await query(`SELECT * FROM ${table('incident_action')} ORDER BY id ASC`);
-    const events: any[] = await query(`SELECT * FROM ${table('incident_event')} ORDER BY at ASC, id ASC`);
+    const allActions: any[] = await query(`SELECT * FROM ${table('incident_action')} ORDER BY id ASC`);
+    const allEvents: any[] = await query(`SELECT * FROM ${table('incident_event')} ORDER BY at ASC, id ASC`);
+    const actions = allActions;
+    const events = allEvents;
     const states: any[] = await query(`SELECT * FROM ${table('alert_state')}`);
     const stateByAlert = new Map(states.map((s) => [Number(s.alert_id), s]));
     const byIncActions = new Map<number, any[]>();
@@ -99,11 +105,19 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
       }
       // 事故窗口内失败的后台作业与部署任务（最多各取 3 条，避免把无关任务全灌进时间线）
       if (startAt) {
-        const failedJobs: any[] = await query(
-          `SELECT id, type, error, finished_at FROM ${table('async_job')}
-            WHERE status IN ('failed', 'partial') AND finished_at >= ? AND finished_at <= ? ORDER BY finished_at DESC LIMIT 3`,
-          [startAt, endSql],
-        ).catch(() => []);
+        const failedJobs: any[] = admin
+          ? await query(
+              `SELECT id, type, error, finished_at FROM ${table('async_job')}
+                WHERE status IN ('failed', 'partial') AND finished_at >= ? AND finished_at <= ?
+                ORDER BY finished_at DESC LIMIT 3`,
+              [startAt, endSql],
+            ).catch(() => [])
+          : await query(
+              `SELECT id, type, error, finished_at FROM ${table('async_job')}
+                WHERE uid = ? AND status IN ('failed', 'partial') AND finished_at >= ? AND finished_at <= ?
+                ORDER BY finished_at DESC LIMIT 3`,
+              [uid, startAt, endSql],
+            ).catch(() => []);
         for (const j of failedJobs) {
           timeline.push({
             atMinAgo: minAgo(j.finished_at, now),
@@ -112,11 +126,27 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
             ref: { label: '运行记录', to: '/v2/runs' },
           });
         }
-        const failedDeploys: any[] = await query(
-          `SELECT id, error, lasttime FROM ${table('cert_deploy')}
-            WHERE error IS NOT NULL AND error <> '' AND lasttime >= ? AND lasttime <= ? ORDER BY lasttime DESC LIMIT 3`,
-          [startAt, endSql],
-        ).catch(() => []);
+        let failedDeploys: any[] = [];
+        if (admin) {
+          failedDeploys = await query(
+            `SELECT id, error, lasttime FROM ${table('cert_deploy')}
+              WHERE error IS NOT NULL AND error <> '' AND lasttime >= ? AND lasttime <= ?
+              ORDER BY lasttime DESC LIMIT 3`,
+            [startAt, endSql],
+          ).catch(() => []);
+        } else {
+          const certAccounts = await listVisibleAccounts('cert_account', req.user, ['id']).catch(() => []);
+          const aids = certAccounts.map((a: any) => Number(a.id)).filter((n: number) => n > 0);
+          if (aids.length) {
+            failedDeploys = await query(
+              `SELECT id, error, lasttime FROM ${table('cert_deploy')}
+                WHERE aid IN (${aids.map(() => '?').join(',')})
+                  AND error IS NOT NULL AND error <> '' AND lasttime >= ? AND lasttime <= ?
+                ORDER BY lasttime DESC LIMIT 3`,
+              [...aids, startAt, endSql],
+            ).catch(() => []);
+          }
+        }
         for (const d of failedDeploys) {
           timeline.push({
             atMinAgo: minAgo(d.lasttime, now),

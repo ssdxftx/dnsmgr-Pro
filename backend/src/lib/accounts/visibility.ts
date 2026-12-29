@@ -86,13 +86,12 @@ export async function getEffectivePermissions(user: any): Promise<SubPermission[
   const perms = await getUserPermissions(Number(user.uid));
   if (checkLevel(user, 2)) return perms;
   const owned = await getOwnedPrivateDomains(Number(user.uid));
-  const explicitNames = new Set(perms.map((p) => String(p.domain || '').trim().toLowerCase().replace(/\.$/, '')));
   const seen = new Set<string>();
   for (const r of owned) {
     const name = String(r.name || '').trim().toLowerCase().replace(/\.$/, '');
     const aid = Number(r.aid);
     const domainId = Number(r.id);
-    if (!name || explicitNames.has(name)) continue;
+    if (!name) continue;
     const key = `${aid}:${domainId}:${name}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -117,7 +116,6 @@ export async function canAccessCertOrder(orderId: number, user: any): Promise<bo
 export async function getDomainAccessLevel(domainId: number, user: any): Promise<number> {
   const did = Number(domainId);
   if (!Number.isInteger(did) || did <= 0) return -1;
-  if (checkLevel(user, 2)) return 0;
   if (isLegacyDomainSessionFor(user, did)) return Number(user?.legacy_domain_readonly || 0) === 1 ? 1 : 0;
   const row: any = await queryOne(
     `SELECT D.id, D.aid, D.name, A.visibility, A.owner_uid
@@ -127,6 +125,7 @@ export async function getDomainAccessLevel(domainId: number, user: any): Promise
   );
   if (!row) return -1;
   if (row.visibility === 'private') return Number(row.owner_uid) === Number(user?.uid) ? 0 : -1;
+  if (checkLevel(user, 2)) return 0;
   const perms = await getEffectivePermissions(user);
   return matchPermission(perms, String(row.name || ''), '@', { id: Number(row.id), aid: Number(row.aid), domainId: Number(row.id) });
 }

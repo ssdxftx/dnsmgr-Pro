@@ -139,17 +139,30 @@ function matchRule(rules: any[], kind: string, score: number) {
   );
 }
 
+let rulesSeeding: Promise<void> | null = null;
+
 async function readRules(): Promise<any[]> {
   let rows: any[] = await query(`SELECT * FROM ${table('approval_rule')} ORDER BY priority DESC, id ASC`);
   if (!rows.length) {
-    const now = sqlTime(new Date());
-    for (const r of DEFAULT_RULES) {
-      await query(
-        `INSERT INTO ${table('approval_rule')} (name, note, kinds_json, min_score, priority, need, roles_json, exclude_requester, window_min, ttl_hours, enabled, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-        [r.name, r.note, JSON.stringify(r.kinds), r.min_score, r.priority, r.need, JSON.stringify(r.roles), r.exclude_requester, r.window_min, r.ttl_hours, now],
-      );
+    // 首次启动时多个请求可能同时看到空表；用进程内单飞 Promise 避免重复插入默认规则。
+    // 多进程同时初始化仍可能竞争，但默认规则按名称去重后的结果等价，且只发生在空库首启。
+    if (!rulesSeeding) {
+      rulesSeeding = (async () => {
+        const again = await query(`SELECT id FROM ${table('approval_rule')} LIMIT 1`);
+        if (again.length) return;
+        const now = sqlTime(new Date());
+        for (const r of DEFAULT_RULES) {
+          await query(
+            `INSERT INTO ${table('approval_rule')} (name, note, kinds_json, min_score, priority, need, roles_json, exclude_requester, window_min, ttl_hours, enabled, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+            [r.name, r.note, JSON.stringify(r.kinds), r.min_score, r.priority, r.need, JSON.stringify(r.roles), r.exclude_requester, r.window_min, r.ttl_hours, now],
+          );
+        }
+      })().finally(() => {
+        rulesSeeding = null;
+      });
     }
+    await rulesSeeding;
     rows = await query(`SELECT * FROM ${table('approval_rule')} ORDER BY priority DESC, id ASC`);
   }
   return rows.map(ruleFromRow);
@@ -171,13 +184,14 @@ function requestView(row: any, me: any, now: number) {
   const target = String(row.target || '');
   const scope = parseJson<any>(row.scope_json, {});
   const diff = parseJson<any[]>(row.diff_json, []);
+  const payload = parseJson<any>(row.payload_json, {});
   const execution = parseJson<any>(row.execution_json, null);
   return {
     id: Number(row.id),
     no: String(row.no || ''),
     title: String(row.title || ''),
     reason: String(row.reason || ''),
-    requester: { name: String(row.requester_name || ''), role: '运维', dept: '' },
+    requester: { name: String(row.requester_name || ''), role: String(row.requester_role || '运维'), dept: '' },
     createdAt: String(row.created_at || ''),
     expireInSec: expireMs ? Math.max(0, Math.floor((expireMs - now) / 1000)) : 0,
     ttlHours: Number(row.ttl_hours || 48),
@@ -187,6 +201,8 @@ function requestView(row: any, me: any, now: number) {
       label: `${ACTION_LABEL[action] || action}${KIND_LABEL[kind] || kind}`,
       target,
       diff,
+      // 审批人必须看到真正会交给执行器的参数；只给 target 文本会让“申请 A、执行 B”无法核对。
+      payload,
       scope: { records: 0, domains: 0, sites: 0, nodes: 0, production: false, paid: false, ...scope },
     },
     risk: parseJson<any>(row.risk_json, { level: 'low', score: 0, factors: [] }),
@@ -274,6 +290,15 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
       ? await query(`SELECT * FROM ${table('approval_request')} ORDER BY id DESC LIMIT 200`)
       : await query(`SELECT * FROM ${table('approval_request')} WHERE requester_uid = ? ORDER BY id DESC LIMIT 100`, [uid]);
     const me = { name: String(req.user.username || ''), role: roleOf(req.user), _admin: admin };
+    const requesterIds = [...new Set(rows.map((r) => Number(r.requester_uid)).filter((n) => n > 0))];
+    const requesterRoles = new Map<number, string>();
+    if (requesterIds.length) {
+      const users: any[] = await query(
+        `SELECT id, level, is_super FROM ${table('user')} WHERE id IN (${requesterIds.map(() => '?').join(',')})`,
+        requesterIds,
+      );
+      for (const u of users) requesterRoles.set(Number(u.id), roleOf(u));
+    }
     const approvals: any[] = [];
     for (const row of rows) {
       let state = String(row.state || 'pending');
@@ -282,16 +307,43 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
         state = 'expired';
         await query(`UPDATE ${table('approval_request')} SET state = 'expired', updated_at = ? WHERE id = ?`, [sqlTime(new Date(now)), Number(row.id)]).catch(() => undefined);
       }
-      approvals.push(stripInternal(requestView({ ...row, state }, me, now)));
+      approvals.push(
+        stripInternal(
+          requestView(
+            {
+              ...row,
+              state,
+              requester_role: requesterRoles.get(Number(row.requester_uid)) || '运维',
+            },
+            me,
+            now,
+          ),
+        ),
+      );
     }
     // 规则命中统计：近 30 天按 rule_id 统计
     const since = now - 30 * 86400_000;
-    const hitRows: any[] = await query(`SELECT rule_id FROM ${table('approval_request')} WHERE created_at >= ?`, [sqlTime(new Date(since))]);
+    const hitRows: any[] = admin
+      ? await query(`SELECT rule_id FROM ${table('approval_request')} WHERE created_at >= ?`, [sqlTime(new Date(since))])
+      : await query(`SELECT rule_id FROM ${table('approval_request')} WHERE created_at >= ? AND requester_uid = ?`, [sqlTime(new Date(since)), uid]);
     for (const r of rules) r.hits30d = hitRows.filter((h) => Number(h.rule_id) === r.id).length;
 
-    const decRows: any[] = await query(`SELECT * FROM ${table('approval_decision')} ORDER BY id DESC LIMIT 30`);
+    const decRows: any[] = admin
+      ? await query(`SELECT * FROM ${table('approval_decision')} ORDER BY id DESC LIMIT 30`)
+      : await query(
+          `SELECT * FROM ${table('approval_decision')}
+            WHERE request_id IN (SELECT id FROM ${table('approval_request')} WHERE requester_uid = ?)
+            ORDER BY id DESC LIMIT 30`,
+          [uid],
+        );
     const reqNo = new Map<number, string>();
-    const allRows: any[] = await query(`SELECT id, no, created_at, approved_at FROM ${table('approval_request')} ORDER BY id DESC LIMIT 500`);
+    const allRows: any[] = admin
+      ? await query(`SELECT id, no, created_at, approved_at FROM ${table('approval_request')} ORDER BY id DESC LIMIT 500`)
+      : await query(
+          `SELECT id, no, created_at, approved_at FROM ${table('approval_request')}
+            WHERE requester_uid = ? ORDER BY id DESC LIMIT 500`,
+          [uid],
+        );
     for (const r of allRows) reqNo.set(Number(r.id), String(r.no || ''));
     const decisions = decRows.map((d) => ({
       at: String(d.at || ''),
@@ -449,6 +501,11 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
     const meName = String(req.user.username || '');
     if (Number(row.exclude_requester) === 1 && Number(row.requester_uid) === Number(req.user.uid)) {
       return { code: -1, msg: '不能批自己发起的变更（四眼原则）' };
+    }
+    const needRoles = parseJson<string[]>(row.need_roles_json, []);
+    const myRole = roleOf(req.user);
+    if (needRoles.length && myRole !== '管理员' && !needRoles.includes(myRole)) {
+      return { code: -1, msg: `这张单只允许 ${needRoles.join(' / ')} 审批` };
     }
     const approvers: any[] = parseJson<any[]>(row.approvers_json, []);
     if (approvers.some((a) => a.name === meName && a.state === 'ok')) return { code: -1, msg: '你已经批过了' };

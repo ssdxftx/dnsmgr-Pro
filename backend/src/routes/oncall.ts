@@ -112,7 +112,15 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
     });
 
     const overview = await buildAlertOverview(req.user);
-    const nagRows: any[] = await query(`SELECT * FROM ${table('oncall_nag')}`);
+    const visibleAlertIds = (overview.alerts || []).map((a: any) => Number(a.id)).filter((n: number) => n > 0);
+    const nagRows: any[] = admin
+      ? await query(`SELECT * FROM ${table('oncall_nag')}`)
+      : visibleAlertIds.length
+        ? await query(
+            `SELECT * FROM ${table('oncall_nag')} WHERE alert_id IN (${visibleAlertIds.map(() => '?').join(',')})`,
+            visibleAlertIds,
+          )
+        : [];
     const nagMap = new Map(nagRows.map((r) => [Number(r.alert_id), r]));
     const escRows: any[] = admin ? await query(`SELECT * FROM ${table('oncall_escalation')} ORDER BY level ASC`) : [];
     const escalations = escRows.map((e) => ({
@@ -165,20 +173,31 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
       by: a.ackBy || undefined,
     }));
 
-    const sharedRows: any[] = await query(`SELECT * FROM ${table('oncall_silence')} WHERE until_at > ? ORDER BY until_at ASC`, [sqlTime(now)]);
+    const sharedRows: any[] = admin
+      ? await query(`SELECT * FROM ${table('oncall_silence')} WHERE until_at > ? ORDER BY until_at ASC`, [sqlTime(now)])
+      : await query(
+          `SELECT * FROM ${table('oncall_silence')} WHERE until_at > ? AND by_uid = ? ORDER BY until_at ASC`,
+          [sqlTime(now), Number(req.user.uid || 0)],
+        );
     const silences = sharedRows.map((s) => ({
       id: Number(s.id),
       target: s.target,
-      inMin: 0,
+      inMin: Math.max(0, Math.round((parseSqlTime(s.until_at) - nowMs) / 60000)),
       durationMin: Number(s.duration_min || 0),
       reason: s.reason,
       by: s.by_name || '',
       extended: Number(s.extended || 0),
     }));
 
-    const logRows: any[] = await query(
-      `SELECT username, summary, addtime FROM ${table('audit_log')} WHERE module = 'oncall' ORDER BY id DESC LIMIT 8`,
-    ).catch(() => []);
+    const logRows: any[] = admin
+      ? await query(
+          `SELECT username, summary, addtime FROM ${table('audit_log')} WHERE module = 'oncall' ORDER BY id DESC LIMIT 8`,
+        ).catch(() => [])
+      : await query(
+          `SELECT username, summary, addtime FROM ${table('audit_log')}
+            WHERE module = 'oncall' AND uid = ? ORDER BY id DESC LIMIT 8`,
+          [Number(req.user.uid || 0)],
+        ).catch(() => []);
     const history = logRows.map((l) => ({
       atMinAgo: minAgo(l.addtime, nowMs),
       summary: String(l.summary || ''),

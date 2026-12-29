@@ -12,8 +12,10 @@
 //   · 回源探测与 WAF：没有数据源，详情里连字段都不给。
 
 import { query, table } from '../../db.js';
+import { checkLevel } from '../../auth.js';
 import { cdnConfig } from './factory.js';
 import { cdnDomainFilter, listCdnAccountsForUser } from './access.js';
+import { listVisibleAccounts } from '../accounts/visibility.js';
 import { siteSecurityCapability } from './siteSecurity.js';
 import { getCachedZones } from './zonesCache.js';
 import { loadSiteMetrics } from './siteMetrics.js';
@@ -270,14 +272,23 @@ function certFrom(cert: any): SiteCert {
  * 站点通常几十个、证书几百张，全量拉回内存比逐站点查（N+1）快得多，
  * 也不会因为某个域名没有证书而漏掉别的。
  */
-async function certIndex(): Promise<Map<string, any>> {
+async function certIndex(user: any): Promise<Map<string, any>> {
   const map = new Map<string, any>();
   let rows: any[] = [];
   try {
+    const accounts = await listVisibleAccounts('cert_account', user, ['id']);
+    const ids = accounts.map((a) => Number(a.id)).filter((n) => n > 0);
+    const admin = checkLevel(user, 2);
+    const scope = ids.length
+      ? `AND (O.aid IN (${ids.map(() => '?').join(',')})${admin ? ' OR O.aid = 0' : ''})`
+      : admin
+        ? 'AND O.aid = 0'
+        : 'AND 0 = 1';
     rows = await query<any>(
       `SELECT O.id AS oid, O.issuer, O.expiretime, D.domain
          FROM ${table('cert_order')} O JOIN ${table('cert_domain')} D ON D.oid = O.id
-        WHERE O.status = 3`,
+        WHERE O.status = 3 ${scope}`,
+      ids,
     );
   } catch {
     return map;
@@ -328,7 +339,7 @@ export async function buildSites(
   for (const a of accounts as any[]) acctById.set(Number(a.id), a);
 
   const rows = await visibleDomains(user);
-  const certs = await certIndex();
+  const certs = await certIndex(user);
   const dnsNames = await dnsDomainNames(rows.map((r: any) => Number(r.did || 0)));
   const zoneNames = cachedZoneNames(accounts as any[]);
 
@@ -457,7 +468,7 @@ export async function buildSiteDetail(
   const dnsNames = await dnsDomainNames(domains.map((d) => Number(d.did || 0)));
   const cachedName = cachedZoneNames([acct]).get(key) || '';
 
-  const certs = await certIndex();
+  const certs = await certIndex(user);
   const names = domains.map((d) => String(d.name));
   const cloudCerts = await loadCloudCerts(key, names, opts.cloudCertLoader);
   const dids = domains.map((d) => Number(d.id)).filter((n) => n > 0);
@@ -498,12 +509,13 @@ export async function buildSiteDetail(
   // 模糊匹配会把「a.com」和「cdn.a.com」的历史混在一起
   let events: any[] = [];
   try {
+    const admin = checkLevel(user, 2);
     const logs = await query<any>(
       `SELECT addtime, action, summary, result, target_name
          FROM ${table('audit_log')}
-        WHERE target_name IN (${names.map(() => '?').join(',')})
+        WHERE target_name IN (${names.map(() => '?').join(',')})${admin ? '' : ' AND uid = ?'}
         ORDER BY addtime DESC, id DESC LIMIT 20`,
-      names,
+      admin ? names : [...names, user.uid],
     );
     // 按 addtime 倒序，不是按 id：补录/导入的历史数据 id 与时间顺序经常对不上
     events = logs.map((l) => ({

@@ -679,6 +679,13 @@ export default async function cdnRoutes(app: FastifyInstance) {
         return;
       }
       // 账户级入口仍只给管理员/私有所有者；只有显式带站点标识的接口才回退到站点级域名授权。
+      // 注意：必须按路由模板判断，不能只看请求里是否“顺手”带了 zoneId，否则
+      // 账户级接口（如创建站点、套餐实例、账单）会被站点级授权绕过。
+      const routePath = String(req.routeOptions?.url || req.routerPath || '');
+      const zoneScoped = /^\/api\/cdn\/accounts\/[^/]+\/(?:sites\/(?!check(?:\/|$)).+|functions(?:\/|$)|function-rules(?:\/|$)|kv(?:\/|$)|multipath(?:\/|$)|inference(?:\/|$)|media(?:\/|$)|shared-cnames(?:\/|$)|alias-domains(?:\/|$)|error-pages(?:\/|$)|origin-groups(?:\/|$)|load-balancers(?:\/|$)|rules(?:\/|$)|rule-configs(?:\/|$)|security(?:\/|$)|l4-proxies(?:\/|$)|tasks(?:\/|$)|logs(?:\/|$)|quota(?:\/|$)|cache(?:\/|$))/.test(routePath);
+      if (!zoneScoped || /^\/api\/cdn\/accounts\/[^/]+\/rules\/setting$/.test(routePath)) {
+        return reply.code(404).send({ code: -1, msg: '账户不存在' });
+      }
       const zoneId = String(
         req.params?.zoneId ?? req.params?.siteId ?? req.query?.zoneId ?? req.query?.zone_id ?? req.body?.zoneId ?? req.body?.zone_id ?? '',
       ).trim();
@@ -4797,7 +4804,12 @@ export default async function cdnRoutes(app: FastifyInstance) {
     }
     await withTransaction(async (q) => {
       await q(`DELETE FROM ${table('cdn_cache_rule')} WHERE did = ?`, [id]);
+      await q(`DELETE FROM ${table('cdn_permission')} WHERE aid = ? AND LOWER(domain) = LOWER(?)`, [row.aid, row.name]);
       await q(`DELETE FROM ${table('cdn_domain')} WHERE id = ?`, [id]);
+      await q(
+        `DELETE FROM ${table('cdn_permission')} WHERE aid = 0
+           AND NOT EXISTS (SELECT 1 FROM ${table('cdn_domain')} D WHERE LOWER(D.name) = LOWER(${table('cdn_permission')}.domain))`,
+      );
     });
     let msg = deleteCloud ? '已删除加速域名（含云端）' : '已删除本地记录（云端加速域名保留）';
     if (linked.orders) msg += `；已吊销并删除联动证书 ${linked.orders} 个、自动部署任务 ${linked.deployTasks} 个`;

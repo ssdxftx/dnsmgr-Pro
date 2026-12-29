@@ -142,6 +142,10 @@ export default async function authRoutes(app: FastifyInstance) {
     const b = req.body || {};
     const username = String(b.username ?? '').trim().slice(0, 128);
     const password = String(b.password ?? '');
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    if (!(await hitRateLimitDistributed(`auth:login:ip:${ip}`, 30, 60_000))) {
+      return { code: -1, msg: '请求过于频繁，请稍后再试' };
+    }
     if (!username || !password) {
       audit(req, {
         module: 'auth',
@@ -720,7 +724,7 @@ export default async function authRoutes(app: FastifyInstance) {
     const username = String(b.username ?? '').trim();
     const password = String(b.password ?? '');
     if (!token) return { code: -1, msg: '邀请链接无效或已使用' };
-    if (!hitRateLimitDistributed(`invite:accept:${req.ip || 'unknown'}`, 10, 10 * 60_000)) {
+    if (!(await hitRateLimitDistributed(`invite:accept:${req.ip || 'unknown'}`, 10, 10 * 60_000))) {
       return { code: -1, msg: '尝试过于频繁，请稍后再试' };
     }
     const hash = createHash('sha256').update(token).digest('hex');

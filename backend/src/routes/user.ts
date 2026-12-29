@@ -26,6 +26,8 @@ interface PermItem {
   sub: string | null;
   readonly: number;
   expiretime: string | null;
+  aid?: number;
+  domainId?: number;
 }
 
 interface CdnPermItem {
@@ -44,7 +46,7 @@ function normalizePermission(input: any[]): PermItem[] {
     if (typeof item === 'string') {
       const domain = String(item).trim().toLowerCase().replace(/\.$/, '').slice(0, 253);
       if (!domain) continue;
-      out.push({ domain, sub: null, readonly: 0, expiretime: null });
+      out.push({ domain, sub: null, readonly: 0, expiretime: null, aid: 0, domainId: 0 });
     } else if (item && typeof item === 'object' && item.domain) {
       const domain = String(item.domain).trim().toLowerCase().replace(/\.$/, '').slice(0, 253);
       if (!domain) continue;
@@ -53,6 +55,8 @@ function normalizePermission(input: any[]): PermItem[] {
         sub: item.sub ? String(item.sub).trim().toLowerCase().replace(/\.+$/, '').slice(0, 253) : null,
         readonly: Number(item.readonly || 0),
         expiretime: item.expiretime ? String(item.expiretime).slice(0, 32) : null,
+        aid: Math.max(0, Math.trunc(Number(item.aid || 0)) || 0),
+        domainId: Math.max(0, Math.trunc(Number(item.domain_id ?? item.domainId ?? 0)) || 0),
       });
     }
   }
@@ -94,11 +98,24 @@ function normalizeCdnPermission(input: any[]): CdnPermItem[] {
 async function applyPermissions(q: any, uid: number, input: any[]) {
   await q(`DELETE FROM ${table('permission')} WHERE uid = ?`, [uid]);
   const list = normalizePermission(input);
+  // 权限按域名名保存；若该域名在库中只属于一个账户，自动绑定 aid/domain_id，
+  // 避免同名域名跨账户互相授权。存在多个同名域名时保留 0（通配）以兼容旧行为。
+  for (const p of list) {
+    if (Number(p.aid) > 0 || Number(p.domainId) > 0) continue;
+    const rows: any[] = await q(
+      `SELECT id, aid FROM ${table('domain')} WHERE LOWER(name) = LOWER(?) LIMIT 2`,
+      [p.domain],
+    );
+    if (rows.length === 1) {
+      p.domainId = Number(rows[0].id || 0);
+      p.aid = Number(rows[0].aid || 0);
+    }
+  }
   if (list.length) {
     // 多值 INSERT 替代逐条插入
-    const values = list.map(() => '(?, ?, ?, ?, ?)').join(', ');
-    const params = list.flatMap((p: any) => [uid, p.domain, p.sub, p.readonly, p.expiretime]);
-    await q(`INSERT INTO ${table('permission')} (uid, domain, sub, readonly, expiretime) VALUES ${values}`, params);
+    const values = list.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const params = list.flatMap((p: any) => [uid, p.domain, p.sub, p.readonly, p.expiretime, p.aid || 0, p.domainId || 0]);
+    await q(`INSERT INTO ${table('permission')} (uid, domain, sub, readonly, expiretime, aid, domain_id) VALUES ${values}`, params);
   }
 }
 
@@ -389,8 +406,15 @@ export default async function userRoutes(app: FastifyInstance) {
     if (!row) return { code: -1, msg: '用户不存在' };
     const blocked = superBlocked(req, row as any);
     if (blocked) return { code: -1, msg: blocked };
-    const perms = await query(`SELECT domain, sub, readonly, expiretime FROM ${table('permission')} WHERE uid = ?`, [id]);
-    row.permission = perms.map((p: any) => ({ domain: p.domain, sub: p.sub || null, readonly: Number(p.readonly || 0), expiretime: p.expiretime || null }));
+    const perms = await query(`SELECT domain, sub, readonly, expiretime, aid, domain_id FROM ${table('permission')} WHERE uid = ?`, [id]);
+    row.permission = perms.map((p: any) => ({
+      domain: p.domain,
+      sub: p.sub || null,
+      readonly: Number(p.readonly || 0),
+      expiretime: p.expiretime || null,
+      aid: Number(p.aid || 0),
+      domain_id: Number(p.domain_id || 0),
+    }));
     const cdnPerms = await query(
       `SELECT aid, domain, include_sub, readonly, expiretime FROM ${table('cdn_permission')} WHERE uid = ? ORDER BY id ASC`,
       [id],

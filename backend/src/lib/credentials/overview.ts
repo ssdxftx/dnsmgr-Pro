@@ -119,9 +119,11 @@ export async function buildCredOverview(user: any): Promise<CredOverview> {
     ...build('cdn', cdnRows, siteCnt),
     ...build('cert', certCredRows, certCnt),
   ];
+  const visibleKeys = new Set(keys.map((k) => k.key));
 
   const plans: Record<string, any> = {};
   for (const p of planRows) {
+    if (!visibleKeys.has(String(p.cred_key))) continue;
     plans[String(p.cred_key)] = {
       date: p.plan_date ? String(p.plan_date).slice(0, 10) : '',
       window: String(p.run_window || 'low'),
@@ -133,6 +135,7 @@ export async function buildCredOverview(user: any): Promise<CredOverview> {
   const history: Record<string, any[]> = {};
   for (const r of rotRows) {
     const k = String(r.cred_key);
+    if (!visibleKeys.has(k)) continue;
     if (!history[k]) history[k] = [];
     if (history[k].length >= 12) continue;
     history[k].push({
@@ -145,5 +148,11 @@ export async function buildCredOverview(user: any): Promise<CredOverview> {
     });
   }
 
-  return { today, keys, plans, history, probesAvailable: probeRows.length > 0 };
+  return {
+    today,
+    keys,
+    plans,
+    history,
+    probesAvailable: probeRows.some((p: any) => visibleKeys.has(String(p.cred_key))),
+  };
 }

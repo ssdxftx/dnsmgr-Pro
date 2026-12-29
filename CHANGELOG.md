@@ -2,6 +2,37 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.9] - 2026-12-29
+
+### 安全与权限
+
+- **CDN 权限回退**：`authAid` 改为按 Fastify 路由模板判断，账户级接口（站点创建/检查、套餐实例、分析、诊断、账单、内容标识等）不再因请求额外携带 `zoneId` 回退到 zone 级权限。
+- **私有账户隔离**：`getDomainAccessLevel` 先判断私有账户所有者，管理员不再绕过他人私有账户；共享账户仍按管理员全权。
+- **域名权限绑定账户**：`permission` 增加 `aid`/`domain_id`，权限匹配按账户/域名 ID；旧数据启动时回填，同名域名在多个账户下保留通配。
+- **证书联动**：`logDeployResult` 只标记本次部署任务实际覆盖的域名；共享订单 CAS 冲突时不再回退删除整张订单。
+- **删除清理**：CDN 域名/账户删除清理 `cdn_permission`；DNS 域名删除事务内清理 `cdn_domain.did` 关联。
+- **数据隔离**：Pulse、任务健康、告警概览/派生、凭据概览、审批 decisions/hits/overview、事故失败任务、值班静默/历史按用户可见性过滤。
+- **审批**：服务端计算 `affected` 并强制 production/paid 审批；`decision` 强制校验 `need_roles_json`；默认规则首启单飞；审批页展示实际 `change.payload`。
+- **登录/邀请**：登录增加 IP 30 次/分钟限流；`accept-invite` 限流改为 `await`；个人改密保持分布式限流。
+
+### 功能与体验
+
+- **接入站点**：前端改为读取 `/plan-instances`，提交 `instanceId`/`planId`；ESA/EdgeOne 无套餐实例时禁用提交。
+- **站点策略**：编辑/禁用先撤销旧目标，删除失败保留 apply 记录，`forceHttps` 不再依据本地状态关闭 HTTPS；站点工作台缺少账户信息时拒绝暂停/添加域名。
+- **通知**：重发复用原正文，标题/备注转义；通知日志/概览查询收敛。
+- **任务与总览**：任务批量操作限 4 并发；Overview 当前小时定时刷新；证书 CSV 导出转义公式前缀。
+- **备份**：导入时 `cdn_permission.aid` 通过 `caidMap` 重映射，manifest 调整 `cdn_account` → `cdn_permission` → `cdn_domain` 顺序。
+
+### 性能
+
+- `fetchProviderRecordMap`、`zoneRecordIdSet`、`resolveCloudZone` 增加重复页保护，避免异常分页导致 O(页数×记录数) 放大。
+- `siteRules` 的 `loadRuleSites` 批量化；`sites` 聚合与审计日志按当前用户过滤。
+
+### 验证
+
+- 后端 `tsc --noEmit`；`check:sqlite`、`check:backup-api`、`check:backup-full`、`check:p1-api`、`check:p2-api`、`check:p3-api`、`check:taskday`、`check:activity`、`check:sites`、`check:pulse`、`check:lowpriority`、`check:cert-api`、`check:deploy-api`、`check:alerts`、`check:credentials`、`check:performance`、`check:audit` 通过。
+- 前端 `check:api`（631 路由 / 299 调用 / 0 未登记缺口）与 `build` 通过。
+
 ## [1.39.8] - 2026-12-29
 
 ### 修复
@@ -224,6 +255,7 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.9]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.9
 [1.39.8]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.8
 [1.39.7]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.7
 [1.39.6]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.6

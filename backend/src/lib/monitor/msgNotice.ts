@@ -337,7 +337,9 @@ export async function sendNotice(action: number, task: NoticeTask, result: Check
     mailContent += '。<br/>异常持续时间：' + lasttime;
   }
   if (task.remark) {
-    mailTitle += '(' + task.remark + ')';
+    // 标题会进入邮件 Subject、Telegram HTML 和 Webhook 标题；去掉换行和 HTML 元字符，避免注入/解析失败。
+    const remarkTitle = String(task.remark).replace(/[<>&\r\n]+/g, ' ').slice(0, 120);
+    mailTitle += '(' + remarkTitle + ')';
     mailContent += '<br/>备注：' + esc(task.remark);
   }
   mailContent += `<br/><font color="grey">${SITENAME}</font><br/><font color="grey">${fmtDateTime()}</font>`;
@@ -415,6 +417,8 @@ export async function sendNotice(action: number, task: NoticeTask, result: Check
       attempted,
       ms: r.ms,
       error: r.error || undefined,
+      // 重发时复用原正文；旧记录没有 body 时重发接口会退回 message。
+      body: plain(),
     },
   })));
 }

@@ -38,6 +38,29 @@ export async function migrate(): Promise<void> {
   await ensureColumn('cdn_preheat_task', 'owner_uid', "int(11) NOT NULL DEFAULT '0'");
   await ensureColumn('permission', 'readonly', "tinyint(1) NOT NULL DEFAULT '0'");
   await ensureColumn('permission', 'expiretime', 'datetime DEFAULT NULL');
+  await ensureColumn('permission', 'aid', "int(11) unsigned NOT NULL DEFAULT '0'");
+  await ensureColumn('permission', 'domain_id', "int(11) unsigned NOT NULL DEFAULT '0'");
+  // 历史域名权限只有名称。域名名在库里唯一时补上账户/域名 ID，避免同名跨账户授权；
+  // 同名域名仍保留 0（通配），由管理员显式选择账户后重新保存。
+  try {
+    const uniq: any[] = await query(
+      `SELECT LOWER(name) AS name, MIN(id) AS id, MIN(aid) AS aid
+         FROM ${table('domain')}
+        GROUP BY LOWER(name)
+       HAVING COUNT(*) = 1`,
+    );
+    for (const row of uniq) {
+      const name = String(row.name || '').trim().toLowerCase();
+      if (!name) continue;
+      await query(
+        `UPDATE ${table('permission')} SET aid = ?, domain_id = ?
+          WHERE LOWER(domain) = ? AND (aid = 0 OR aid IS NULL) AND (domain_id = 0 OR domain_id IS NULL)`,
+        [Number(row.aid) || 0, Number(row.id) || 0, name],
+      );
+    }
+  } catch {
+    /* 旧库字段/方言差异不应阻断启动，运行时仍按名称兼容匹配 */
+  }
   // CDN 加速域名授权：按主机名把共享 CDN 账户拆分给普通用户。
   // aid=0 表示全部共享账户，aid>0 表示指定账户；include_sub=1 覆盖子域名。
   await query(

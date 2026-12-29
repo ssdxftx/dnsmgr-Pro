@@ -1590,6 +1590,10 @@ async function flipHttps(d: SiteDomain) {
 
 async function flipPause() {
   if (!site.value || pauseBusy.value) return;
+  if (!Number(site.value.accountId)) {
+    toast.error('站点缺少加速账户信息，请先同步站点列表后重试');
+    return;
+  }
   pauseBusy.value = true;
   try {
     const next = !site.value.paused;
@@ -1633,6 +1637,10 @@ watch(originOpen, (open) => {
 
 async function submitDomain() {
   if (adding.value || !site.value || !domainForm.value.origin.trim()) return;
+  if (!Number(site.value.accountId)) {
+    toast.error('站点缺少加速账户信息，请先同步站点列表后重试');
+    return;
+  }
   adding.value = true;
   const prefix = domainForm.value.prefix.trim().replace(/^\.+|\.+$/g, '');
   const name = prefix ? `${prefix}.${site.value.name}` : site.value.name;

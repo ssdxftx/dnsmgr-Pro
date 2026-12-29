@@ -440,6 +440,10 @@
               <span class="ap-dtext">{{ dtext(d) }}</span>
             </div>
           </div>
+          <div v-if="detail.change.payload && Object.keys(detail.change.payload).length" class="ap-payload">
+            <span>执行参数</span>
+            <code>{{ JSON.stringify(detail.change.payload) }}</code>
+          </div>
         </div>
 
         <div class="ap-block">
@@ -1477,6 +1481,18 @@ onBeforeUnmount(() => {
   display: flex; flex-direction: column; gap: 3px; cursor: pointer;
 }
 .ap-diff.full { cursor: default; margin-top: 0; padding: 9px 11px; }
+.ap-payload {
+  display: flex; align-items: flex-start; gap: 8px;
+  margin-top: 9px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 10px; color: var(--text-3);
+}
+.ap-payload > span { flex: none; }
+.ap-payload > code {
+  min-width: 0; overflow-wrap: anywhere;
+  font-family: var(--font-mono); color: var(--text-2);
+}
 .ap-dline {
   display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px;
   font-family: var(--font-mono); font-size: 10px; line-height: 1.5;

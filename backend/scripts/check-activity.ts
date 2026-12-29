@@ -189,6 +189,8 @@ const total = mine.days.reduce((n: number, d: any) => n + d.hours.reduce((x: num
 assert(total === 1, `普通用户只统计自己的 1 条（实际 ${total}）`);
 assert(mine.users.length === 1 && mine.users[0].name === 'guest', '操作者列表也只含自己');
 
+// 任务心跳按可见资产过滤：五类都齐只有管理员能看到，普通用户没有预热门户和共享任务
+current = { uid: adminId, username: 'admin', level: 2, is_super: 1 };
 const t1 = await app.inject({ method: 'GET', url: '/api/tasks/health' });
 assert(t1.statusCode === 200 && t1.json().code === 0, 'GET /tasks/health 通过路由返回 200');
 assert(Object.keys(t1.json().data.beats).length >= 7, '五类任务都在心跳里');
