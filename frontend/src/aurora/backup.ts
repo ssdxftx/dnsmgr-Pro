@@ -317,10 +317,10 @@ export function nextRunIn(nextRun: string, now = Date.now()): string {
 /** 与后端 manifest.TABLES 同序（check-shell 第 14 节比对） */
 export const TABLE_ORDER = [
   'config', 'announcement', 'event_subscription',
-  'user', 'user_vault', 'api_key', 'permission', 'cdn_permission', 'domain_category',
+  'user', 'user_vault', 'api_key', 'permission', 'domain_category',
   'user_pref', 'user_invite', 'recovery_code',
   'account', 'domain', 'domain_alias',
-  'cdn_account', 'cdn_domain', 'cdn_cache_rule',
+  'cdn_account', 'cdn_permission', 'cdn_domain', 'cdn_cache_rule',
   'cert_account', 'cert_order', 'cert_domain', 'cert_cname', 'cert_deploy', 'cert_link_log',
   'cf_rule_credential',
   'dmtask', 'dmlog', 'optimizeip', 'sctask', 'dns_check_task',
