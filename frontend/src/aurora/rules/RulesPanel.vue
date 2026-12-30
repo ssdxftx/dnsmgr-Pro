@@ -376,7 +376,7 @@ async function fetchSchema(kind: string): Promise<any> {
     if (kind === ruleKind.value) ruleSchema.value = schemaCache.get(kind);
     return schemaCache.get(kind);
   }
-  const res = await api<any>('GET', `/cdn/accounts/${props.aid}/rule-schema`, { kind });
+  const res = await api<any>('GET', `/cdn/accounts/${props.aid}/rule-schema`, { kind, zoneId: props.zoneId });
   if (res?.code !== 0) throw new Error(res?.msg || '规则字段加载失败');
   schemaCache.set(kind, res.data);
   if (kind === ruleKind.value) ruleSchema.value = res.data;

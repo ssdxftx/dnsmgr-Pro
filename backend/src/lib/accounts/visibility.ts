@@ -1,5 +1,6 @@
 import { query, queryOne, table } from '../../db.js';
 import { checkLevel, getUserPermissions, matchPermission, onPermissionInvalidated, type SubPermission } from '../../auth.js';
+import { domainNameNorm } from '../domainNorm.js';
 
 const OWNED_DOMAINS_TTL_MS = 5000;
 const OWNED_DOMAINS_MAX = 2000;
@@ -98,6 +99,64 @@ export async function getEffectivePermissions(user: any): Promise<SubPermission[
     perms.push({ domain: name, sub: null, readonly: 0, expiretime: null, aid, domainId });
   }
   return perms;
+}
+
+/**
+ * 把「当前用户可见的域名」翻译成 SQL 条件，供仪表盘、图谱、风险待办等聚合查询复用。
+ * 与 getEffectivePermissions 保持同一口径：
+ *   - 管理员：共享账户 + 自己名下的私有账户
+ *   - 普通用户：自己的私有账户 + 显式授权域名；显式授权按 aid/domainId 收紧，
+ *     不能因为同名就把其他账户的域名带出来
+ *   - 旧版域名快捷登录：仅该 domainId
+ */
+export async function visibleDomainCondition(
+  user: any,
+  domainAlias = 'D',
+  accountAlias = 'A',
+  perms?: SubPermission[],
+): Promise<{ sql: string; params: any[] }> {
+  const uid = Number(user?.uid || 0);
+  const admin = checkLevel(user, 2);
+  const clauses: string[] = [];
+  const params: any[] = [];
+  const accountGuard = `(${accountAlias}.visibility IS NULL OR ${accountAlias}.visibility <> 'private' OR ${accountAlias}.owner_uid = ?)`;
+
+  if (admin) {
+    clauses.push(accountGuard);
+    params.push(uid);
+  } else {
+    clauses.push(`${domainAlias}.aid IN (SELECT id FROM ${table('account')} WHERE visibility = 'private' AND owner_uid = ?)`);
+    params.push(uid);
+    const effectivePerms = perms ?? await getEffectivePermissions(user);
+    const seen = new Set<string>();
+    for (const p of effectivePerms) {
+      const name = String(p?.domain || '').trim().toLowerCase().replace(/\.$/, '');
+      if (!name) continue;
+      const parts: string[] = [`${domainNameNorm(domainAlias)} = ?`];
+      const vals: any[] = [name];
+      const aid = Number((p as any).aid || 0);
+      const domainId = Number((p as any).domainId || 0);
+      if (aid > 0) {
+        parts.push(`${domainAlias}.aid = ?`);
+        vals.push(aid);
+      }
+      if (domainId > 0) {
+        parts.push(`${domainAlias}.id = ?`);
+        vals.push(domainId);
+      }
+      if (!isLegacyDomainSessionFor(user, domainId)) {
+        parts.push(accountGuard);
+        vals.push(uid);
+      }
+      const key = parts.join(' AND ') + JSON.stringify(vals);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      clauses.push(`(${parts.join(' AND ')})`);
+      params.push(...vals);
+    }
+  }
+
+  return { sql: clauses.length ? `(${clauses.join(' OR ')})` : '(1 = 0)', params };
 }
 
 /** 证书订单越权守卫：订单归属账户对当前用户不可见时按不存在处理 */

@@ -242,6 +242,7 @@ export function providerCapabilities(type: string): Record<string, boolean> {
   const has = (m: string) => typeof p[m] === 'function';
   return {
     zoneManage: has('createZone') || has('deleteZone') || has('createSite') || has('deleteSite'),
+    createZone: has('createZone'),
     originGroup: has('createOriginGroup') || has('createOriginPool'),
     loadBalancer: has('createLoadBalancer'),
     loadBalancerHealth: has('getLoadBalancerHealth'),

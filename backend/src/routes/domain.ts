@@ -12,7 +12,7 @@ import { ConfigDecryptError, decryptConfig, isEncryptedConfig, readAccountConfig
 import { findVaultDekForRequest } from '../lib/vault/service.js';
 import { audit } from '../lib/audit/context.js';
 import { diffFields } from '../lib/audit/mask.js';
-import { getEffectivePermissions, getVisibleAccount, isLegacyDomainSessionFor } from '../lib/accounts/visibility.js';
+import { getEffectivePermissions, getVisibleAccount, isLegacyDomainSessionFor, visibleDomainCondition } from '../lib/accounts/visibility.js';
 import { asText, clampLimit, clampOffset, escapeLike, fmtDateTime, hasOwn } from '../lib/util.js';
 import { hitRateLimitDistributed } from '../lib/rateLimit.js';
 import { getSysKey } from '../config.js';
@@ -269,8 +269,11 @@ async function fetchAccountMap(aids: number[]): Promise<Map<number, any>> {
   const map = new Map<number, any>();
   const uniq = [...new Set(aids.map((a) => Number(a)).filter((a) => Number.isFinite(a) && a > 0))];
   if (!uniq.length) return map;
-  const rows = await query(`SELECT * FROM ${table('account')} WHERE id IN (${uniq.map(() => '?').join(',')})`, uniq);
-  for (const r of rows as any[]) map.set(Number(r.id), r);
+  for (let i = 0; i < uniq.length; i += 400) {
+    const part = uniq.slice(i, i + 400);
+    const rows = await query(`SELECT * FROM ${table('account')} WHERE id IN (${part.map(() => '?').join(',')})`, part);
+    for (const r of rows as any[]) map.set(Number(r.id), r);
+  }
   return map;
 }
 
@@ -707,35 +710,21 @@ export default async function domainRoutes(app: FastifyInstance) {
     if (acc.admin) {
       rows = await query(`${select}${adminWhere} ORDER BY A.id DESC${pageSql}`, [...adminWhereParams, ...pageParams]);
       pageTotal = rows.length;
-    } else if (permNames.length) {
-      const legacyId = isLegacyDomainSessionFor(req.user, Number(req.user?.legacy_domain_id || 0))
-        ? Number(req.user.legacy_domain_id)
-        : 0;
-      const visibleParts = [`(B.visibility IS NULL OR B.visibility <> 'private' OR B.owner_uid = ?${legacyId ? ' OR A.id = ?' : ''})`];
-      const visibleParams = legacyId ? [req.user.uid, legacyId] : [req.user.uid];
-      const chunks: string[][] = [];
-      for (let i = 0; i < permNames.length; i += 400) chunks.push(permNames.slice(i, i + 400));
-      const limit = queryPageSize ? pageOffset + queryPageSize : 0;
-      const merged: any[] = [];
-      for (const chunk of chunks) {
-        const namesSql = `(${chunk.map(() => '?').join(',')})`;
-        const baseWhere = `${domainNameNorm('A')} IN ${namesSql} AND ${visibleParts.join(' AND ')}`;
-        const chunkSql = `${select} WHERE ${baseWhere} ORDER BY A.id DESC${limit ? ' LIMIT ?' : ''}`;
-        const chunkParams = [...chunk, ...visibleParams, ...(limit ? [limit] : [])];
-        merged.push(...(await queryDomainNorm(chunkSql, chunkParams)));
-        if (queryPageSize) {
-          const countRow = await queryOneDomainNorm(
-            `SELECT COUNT(*) AS total ${fromSql} WHERE ${baseWhere}`,
-            [...chunk, ...visibleParams],
-          );
-          pageTotal += Number(countRow?.total || 0);
-        }
-      }
-      merged.sort((a: any, b: any) => Number(b.id) - Number(a.id));
+    } else {
+      // 普通用户按有效权限精确下推：aid/domainId 必须参与，不能只按域名名称预过滤，
+      // 否则同名域名会把其他账户的行带进来，也让 pageTotal 算错。
+      const scope = await visibleDomainCondition(req.user, 'A', 'B', acc.perms);
+      rows = await queryDomainNorm(
+        `${select} WHERE ${scope.sql} ORDER BY A.id DESC${queryPageSize ? ' LIMIT ? OFFSET ?' : ''}`,
+        [...scope.params, ...(queryPageSize ? [queryPageSize, pageOffset] : [])],
+      );
       if (queryPageSize) {
-        rows = merged.slice(pageOffset, pageOffset + queryPageSize);
+        const countRow = await queryOneDomainNorm(
+          `SELECT COUNT(*) AS total ${fromSql} WHERE ${scope.sql}`,
+          scope.params,
+        );
+        pageTotal = Number(countRow?.total || 0);
       } else {
-        rows = merged;
         pageTotal = rows.length;
       }
     }
@@ -790,6 +779,7 @@ export default async function domainRoutes(app: FastifyInstance) {
         isLegacyDomainSessionFor(req.user, r.id),
     );
     const allowedRows = acc.admin ? visibleRows : visibleRows.filter((r: any) => domainPerms(acc.perms, r).length > 0);
+    if (!acc.admin && !queryPageSize) pageTotal = allowedRows.length;
     let data = allowedRows.map((r: any) => ({ ...r, category_name: catMap[r.cid] || '' }));
     // 轻量清单：记录页只需要域名名称，避免为了一个名称下载完整域名对象与云端统计
     if (basic) {
@@ -980,13 +970,16 @@ export default async function domainRoutes(app: FastifyInstance) {
     const MAX_SCAN_DOMAINS = 30;
     const scanTargets = visibleTargets.slice(0, MAX_SCAN_DOMAINS);
     const out: any[] = [];
+    let providerTruncated = false;
     let cursor = 0;
     const worker = async () => {
       while (cursor < scanTargets.length && out.length < LIMIT) {
         const d = scanTargets[cursor++];
         if (out.length >= LIMIT) return;
         try {
-          const list = (await fetchAllRecords(d, acctMap.get(Number(d.aid)))).list;
+          const res = await fetchAllRecords(d, acctMap.get(Number(d.aid)));
+          if (res.truncated) providerTruncated = true;
+          const list = res.list;
           for (const r of list || []) {
             // 命中上限即早停，避免为返回 200 条而全量拉取所有域名
             if (out.length >= LIMIT) return;
@@ -1011,7 +1004,7 @@ export default async function domainRoutes(app: FastifyInstance) {
     await Promise.all(Array.from({ length: Math.min(5, scanTargets.length) }, worker));
     // 并发早停会让「先跑到上限」的 worker 决定结果集，且可能丢弃后续匹配；
     // 明确返回 truncated 让前端提示「结果过多，请细化关键词」，避免用户误以为结果完整
-    const truncated = out.length >= LIMIT || visibleTargets.length > scanTargets.length;
+    const truncated = out.length >= LIMIT || visibleTargets.length > scanTargets.length || providerTruncated;
     return { code: 0, data: out.slice(0, LIMIT), truncated };
   });
 

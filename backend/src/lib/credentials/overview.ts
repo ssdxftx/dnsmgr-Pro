@@ -6,6 +6,7 @@ import { query, table } from '../../db.js';
 import { isSecretKey, readAccountConfig } from '../secret.js';
 import { getDekForWrite } from '../vault/service.js';
 import { listVisibleAccounts } from '../accounts/visibility.js';
+import { listCdnAccountsForUser } from '../cdn/access.js';
 import { todayStr, type CredKeyInput, type CredImpact } from './state.js';
 
 const KEY_COLUMNS = ['id', 'type', 'name', 'config', 'addtime', 'visibility'];
@@ -23,8 +24,8 @@ function tailOf(raw: string, dek: any): { tail: string; state: string } {
   }
 }
 
-async function countMap(sql: string): Promise<Map<number, number>> {
-  const rows = await query<any>(sql);
+async function countMap(sql: string, params: any[] = []): Promise<Map<number, number>> {
+  const rows = await query<any>(sql, params);
   const m = new Map<number, number>();
   for (const r of rows) m.set(Number(r.aid), Number(r.n || 0));
   return m;
@@ -42,23 +43,59 @@ export interface CredOverview {
 export async function buildCredOverview(user: any): Promise<CredOverview> {
   const today = todayStr();
 
-  const [dnsRows, cdnRows, certRows, metaRows, probeRows, rotRows, planRows] = await Promise.all([
+  const [dnsRows, cdnRows, certRows] = await Promise.all([
     listVisibleAccounts('account', user, KEY_COLUMNS),
-    listVisibleAccounts('cdn_account', user, KEY_COLUMNS),
+    listCdnAccountsForUser(user, KEY_COLUMNS),
     listVisibleAccounts('cert_account', user, [...KEY_COLUMNS, 'deploy']),
-    query<any>(`SELECT * FROM ${table('cred_meta')}`),
-    query<any>(`SELECT * FROM ${table('cred_probe')}`),
-    query<any>(
-      `SELECT id, cred_key, old_tail, new_tail, ok, note, by_name, addtime
-         FROM ${table('cred_rotation')} ORDER BY id DESC`,
-    ),
-    query<any>(`SELECT * FROM ${table('cred_plan')}`),
   ]);
 
+  // deploy=1 的 cert_account 是「部署账户」，有自己的页面与接口（/api/deploy-accounts）；
+  // 它们混进凭据中心会被算成证书账户，吊销页还会把它们当成解析/签发凭据去清密钥。
+  const certCredRows = (certRows as any[]).filter((r: any) => Number(r.deploy || 0) !== 1);
+  const visibleKeys = new Set<string>([
+    ...dnsRows.map((r: any) => `dns:${Number(r.id)}`),
+    ...cdnRows.map((r: any) => `cdn:${Number(r.id)}`),
+    ...certCredRows.map((r: any) => `cert:${Number(r.id)}`),
+  ]);
+  const keyList = [...visibleKeys];
+  const metaRows: any[] = [];
+  const probeRows: any[] = [];
+  const rotRows: any[] = [];
+  const planRows: any[] = [];
+  // IN 列表分块，避免大账户/多授权时超过 SQLite 参数上限
+  for (let i = 0; i < keyList.length; i += 400) {
+    const part = keyList.slice(i, i + 400);
+    const placeholders = part.map(() => '?').join(',');
+    const [m, p, r, pl] = await Promise.all([
+      query<any>(`SELECT * FROM ${table('cred_meta')} WHERE cred_key IN (${placeholders})`, part),
+      query<any>(`SELECT * FROM ${table('cred_probe')} WHERE cred_key IN (${placeholders})`, part),
+      query<any>(
+        `SELECT id, cred_key, old_tail, new_tail, ok, note, by_name, addtime
+           FROM ${table('cred_rotation')} WHERE cred_key IN (${placeholders}) ORDER BY id DESC`,
+        part,
+      ),
+      query<any>(`SELECT * FROM ${table('cred_plan')} WHERE cred_key IN (${placeholders})`, part),
+    ]);
+    metaRows.push(...m);
+    probeRows.push(...p);
+    rotRows.push(...r);
+    planRows.push(...pl);
+  }
+
+  const dnsIds = dnsRows.map((r: any) => Number(r.id)).filter((n: number) => n > 0);
+  const cdnIds = cdnRows.map((r: any) => Number(r.id)).filter((n: number) => n > 0);
+  const certIds = certCredRows.map((r: any) => Number(r.id)).filter((n: number) => n > 0);
+  const idsIn = (ids: number[]) => ids.map(() => '?').join(',');
   const [domCnt, siteCnt, certCnt] = await Promise.all([
-    countMap(`SELECT aid, COUNT(*) AS n FROM ${table('domain')} GROUP BY aid`),
-    countMap(`SELECT aid, COUNT(*) AS n FROM ${table('cdn_domain')} GROUP BY aid`),
-    countMap(`SELECT aid, COUNT(*) AS n FROM ${table('cert_order')} GROUP BY aid`),
+    dnsIds.length
+      ? countMap(`SELECT aid, COUNT(*) AS n FROM ${table('domain')} WHERE aid IN (${idsIn(dnsIds)}) GROUP BY aid`, dnsIds)
+      : Promise.resolve(new Map<number, number>()),
+    cdnIds.length
+      ? countMap(`SELECT aid, COUNT(*) AS n FROM ${table('cdn_domain')} WHERE aid IN (${idsIn(cdnIds)}) GROUP BY aid`, cdnIds)
+      : Promise.resolve(new Map<number, number>()),
+    certIds.length
+      ? countMap(`SELECT aid, COUNT(*) AS n FROM ${table('cert_order')} WHERE aid IN (${idsIn(certIds)}) GROUP BY aid`, certIds)
+      : Promise.resolve(new Map<number, number>()),
   ]);
 
   // 保险库锁着就拿不到 dek：尾号与失效判定都退化成「未知」，但不该让整个列表失败
@@ -111,15 +148,11 @@ export async function buildCredOverview(user: any): Promise<CredOverview> {
       } as CredKeyInput;
     });
 
-  // deploy=1 的 cert_account 是「部署账户」，有自己的页面与接口（/api/deploy-accounts）；
-  // 它们混进凭据中心会被算成证书账户，吊销页还会把它们当成解析/签发凭据去清密钥。
-  const certCredRows = (certRows as any[]).filter((r: any) => Number(r.deploy || 0) !== 1);
   const keys = [
     ...build('dns', dnsRows, domCnt),
     ...build('cdn', cdnRows, siteCnt),
     ...build('cert', certCredRows, certCnt),
   ];
-  const visibleKeys = new Set(keys.map((k) => k.key));
 
   const plans: Record<string, any> = {};
   for (const p of planRows) {

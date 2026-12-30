@@ -20,10 +20,17 @@
 
 import { query, queryOne, table } from '../../db.js';
 import { checkLevel } from '../../auth.js';
-import { listVisibleAccounts } from '../accounts/visibility.js';
+import { listVisibleAccounts, visibleDomainCondition } from '../accounts/visibility.js';
+import { queryOneDomainNorm } from '../domainNorm.js';
 import { buildAlertOverview } from '../alerts/overview.js';
 import { buildTaskHealth } from '../tasks/health.js';
-import { cdnDomainFilter } from '../cdn/access.js';
+import { cdnDomainFilter, listCdnAccountsForUser } from '../cdn/access.js';
+
+function chunkList<T>(list: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
 
 export interface PulseTodo {
   tone: string;
@@ -136,72 +143,83 @@ export async function buildPulse(user: any): Promise<PulsePayload> {
     else if (last === 'f') taskFailed++;
   }
 
-  /* 计数：与壳层 /dashboard/summary 口径一致，管理员看全量、其余只看自己那份 */
-  const visibleDomain = isAdmin
-    ? ''
-    : `AND (A.visibility IS NULL OR A.visibility <> 'private' OR A.owner_uid = ${uid})`;
+  /* 计数：与壳层 /dashboard/summary 口径一致。共享账户可见，别人的私有账户不可见；
+     普通用户还要按显式授权域名范围过滤，不能因为同名域名跨账户串数据。 */
+  const domainScope = await visibleDomainCondition(user, 'D', 'A');
   const cdnFilter = await cdnDomainFilter(user);
   const visibleCertAccounts = isAdmin ? [] : await listVisibleAccounts('cert_account', user, ['id']);
   const certIds = visibleCertAccounts.map((a: any) => Number(a.id)).filter((n: number) => n > 0);
-  const certWhere = isAdmin
-    ? ''
-    : certIds.length
-      ? `WHERE aid IN (${certIds.map(() => '?').join(',')})`
-      : 'WHERE 0 = 1';
-  const certParams = isAdmin ? [] : certIds;
   const credKeys: string[] = [];
   if (!isAdmin) {
-    for (const [source, tableName] of [
-      ['dns', 'account'],
-      ['cdn', 'cdn_account'],
-      ['cert', 'cert_account'],
-    ] as const) {
-      const rows = await listVisibleAccounts(tableName, user, ['id']);
-      for (const r of rows) credKeys.push(`${source}:${Number(r.id)}`);
-    }
+    const dnsRows = await listVisibleAccounts('account', user, ['id']);
+    const cdnRows = await listCdnAccountsForUser(user, ['id']);
+    const certRows = await listVisibleAccounts('cert_account', user, ['id']);
+    for (const r of dnsRows) credKeys.push(`dns:${Number(r.id)}`);
+    for (const r of cdnRows) credKeys.push(`cdn:${Number(r.id)}`);
+    for (const r of certRows) credKeys.push(`cert:${Number(r.id)}`);
   }
-  const probeWhere = isAdmin
-    ? ''
-    : credKeys.length
-      ? `WHERE cred_key IN (${credKeys.map(() => '?').join(',')})`
-      : 'WHERE 0 = 1';
-  const probeParams = isAdmin ? [] : credKeys;
-
   /* 到期判断不用 datetime('now')——那是 SQLite 方言，MySQL 上会直接语法错。
      datetime 字段按 'YYYY-MM-DD HH:mm:ss' 存，字符串比较在两套引擎上都成立。 */
   const nowSql = nowStr;
   const in30d = new Date(Date.now() + 30 * 86400_000).toISOString().replace('T', ' ').slice(0, 19);
 
-  const [domains, sites, accounts, certs] = await Promise.all([
-    queryOne<{ c: number }>(
+  const certParts: number[][] = isAdmin ? [[]] : chunkList(certIds, 400);
+  const probeParts: string[][] = isAdmin ? [[]] : chunkList(credKeys, 400);
+  const [domains, sites, accounts] = await Promise.all([
+    queryOneDomainNorm<{ c: number }>(
       `SELECT COUNT(*) AS c FROM ${table('domain')} D
         LEFT JOIN ${table('account')} A ON D.aid = A.id
-        WHERE 1=1 ${visibleDomain}`,
+        WHERE ${domainScope.sql}`,
+      domainScope.params,
     ),
     queryOne<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table('cdn_domain')} WHERE ${cdnFilter.sql}`, cdnFilter.params),
     queryOne<{ c: number }>(
       isAdmin
-        ? `SELECT COUNT(*) AS c FROM ${table('account')}`
+        ? `SELECT COUNT(*) AS c FROM ${table('account')} WHERE visibility = 'shared' OR (visibility = 'private' AND owner_uid = ?)`
         : `SELECT COUNT(*) AS c FROM ${table('account')} WHERE visibility = 'private' AND owner_uid = ?`,
-      isAdmin ? [] : [uid],
+      [uid],
     ),
-    /* 证书：status=3 是已签发。到期用 expiretime 现算，不另存状态 */
-    queryOne<{ total: number; expiring: number; expired: number }>(
-      `SELECT
-         SUM(CASE WHEN status = 3 THEN 1 ELSE 0 END) AS total,
-         SUM(CASE WHEN status = 3 AND expiretime IS NOT NULL AND expiretime > ?
-                   AND expiretime <= ? THEN 1 ELSE 0 END) AS expiring,
-       SUM(CASE WHEN status = 3 AND expiretime IS NOT NULL AND expiretime <= ? THEN 1 ELSE 0 END) AS expired
-       FROM ${table('cert_order')} ${certWhere}`,
-      [nowSql, in30d, nowSql, ...certParams],
-    ).catch(() => undefined),
   ]);
-
+  /* 证书：status=3 是已签发。到期用 expiretime 现算，不另存状态 */
+  const certResults = await Promise.all(
+    certParts.map((part) => {
+      const where = part.length ? `WHERE aid IN (${part.map(() => '?').join(',')})` : isAdmin ? '' : 'WHERE 0 = 1';
+      return queryOne<{ total: number; expiring: number; expired: number }>(
+        `SELECT
+           SUM(CASE WHEN status = 3 THEN 1 ELSE 0 END) AS total,
+           SUM(CASE WHEN status = 3 AND expiretime IS NOT NULL AND expiretime > ?
+                     AND expiretime <= ? THEN 1 ELSE 0 END) AS expiring,
+         SUM(CASE WHEN status = 3 AND expiretime IS NOT NULL AND expiretime <= ? THEN 1 ELSE 0 END) AS expired
+         FROM ${table('cert_order')} ${where}`,
+        [nowSql, in30d, nowSql, ...part],
+      ).catch(() => undefined);
+    }),
+  );
   /* 凭据：探活失败数。表可能是空的（还没跑过一轮探测），这时 total=0，不是「全都好」 */
-  const probe = await queryOne<{ total: number; bad: number }>(
-    `SELECT COUNT(*) AS total, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS bad FROM ${table('cred_probe')} ${probeWhere}`,
-    probeParams,
-  ).catch(() => undefined);
+  const probeResults = await Promise.all(
+    probeParts.map((part) => {
+      const where = part.length ? `WHERE cred_key IN (${part.map(() => '?').join(',')})` : isAdmin ? '' : 'WHERE 0 = 1';
+      return queryOne<{ total: number; bad: number }>(
+        `SELECT COUNT(*) AS total, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS bad FROM ${table('cred_probe')} ${where}`,
+        part,
+      ).catch(() => undefined);
+    }),
+  );
+  const certs = certResults.reduce<{ total: number; expiring: number; expired: number }>(
+    (acc, row) => ({
+      total: acc.total + Number(row?.total || 0),
+      expiring: acc.expiring + Number(row?.expiring || 0),
+      expired: acc.expired + Number(row?.expired || 0),
+    }),
+    { total: 0, expiring: 0, expired: 0 },
+  );
+  const probe = probeResults.reduce<{ total: number; bad: number }>(
+    (acc, row) => ({
+      total: acc.total + Number(row?.total || 0),
+      bad: acc.bad + Number(row?.bad || 0),
+    }),
+    { total: 0, bad: 0 },
+  );
 
   const certTotal = Number(certs?.total || 0);
   const certExpiring = Number(certs?.expiring || 0);

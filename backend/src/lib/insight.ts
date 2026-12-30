@@ -1,6 +1,7 @@
 import { query, table } from '../db.js';
 import { checkLevel } from '../auth.js';
-import { listVisibleAccounts, getEffectivePermissions } from './accounts/visibility.js';
+import { listVisibleAccounts, visibleDomainCondition } from './accounts/visibility.js';
+import { queryDomainNorm } from './domainNorm.js';
 
 /**
  * 资产图谱与风险待办共用的可见范围数据加载。
@@ -73,34 +74,14 @@ export async function loadInsightScope(user: any): Promise<InsightScope> {
   const admin = checkLevel(user, 2);
 
   // ---- 域名：可见 DNS 账户下的域名 + 普通用户显式授权的域名 ----
-  const dnsAccounts = await listVisibleAccounts('account', user, ['id']);
-  const dnsIds = dnsAccounts.map((r: any) => Number(r.id)).filter((n: number) => n > 0);
-  const clauses: string[] = [];
-  const params: any[] = [];
-  if (dnsIds.length) {
-    clauses.push(`aid IN (${placeholders(dnsIds)})`);
-    params.push(...dnsIds);
-  }
-  if (!admin) {
-    const perms = await getEffectivePermissions(user);
-    const names = [...new Set(
-      perms
-        .map((p) => String(p?.domain || '').trim().toLowerCase().replace(/\.$/, ''))
-        .filter(Boolean),
-    )];
-    if (names.length) {
-      clauses.push(`LOWER(name) IN (${placeholders(names)})`);
-      params.push(...names);
-    }
-  }
+  const scope = await visibleDomainCondition(user, 'D', 'A');
   let domains: any[] = [];
-  if (clauses.length) {
-    domains = await query(
-      `SELECT id, aid, cid, name, recordcount, checkstatus, expiretime, remark
-         FROM ${table('domain')} WHERE ${clauses.join(' OR ')} ORDER BY id DESC LIMIT ?`,
-      [...params, MAX_ROWS + 1],
-    );
-  }
+  domains = await queryDomainNorm(
+    `SELECT D.id, D.aid, D.cid, D.name, D.recordcount, D.checkstatus, D.expiretime, D.remark
+       FROM ${table('domain')} D LEFT JOIN ${table('account')} A ON D.aid = A.id
+      WHERE ${scope.sql} ORDER BY D.id DESC LIMIT ?`,
+    [...scope.params, MAX_ROWS + 1],
+  );
   let truncated = domains.length > MAX_ROWS;
   if (truncated) domains = domains.slice(0, MAX_ROWS);
 

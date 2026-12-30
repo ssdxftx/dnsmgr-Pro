@@ -14,7 +14,7 @@
 import { query, table } from '../../db.js';
 import { checkLevel } from '../../auth.js';
 import { cdnConfig } from './factory.js';
-import { cdnDomainFilter, listCdnAccountsForUser } from './access.js';
+import { cdnDomainFilter, listCdnAccountsForUser, resolveCdnZoneAccess } from './access.js';
 import { listVisibleAccounts } from '../accounts/visibility.js';
 import { siteSecurityCapability } from './siteSecurity.js';
 import { getCachedZones } from './zonesCache.js';
@@ -92,11 +92,14 @@ async function dnsDomainNames(dids: number[]): Promise<Map<number, string>> {
   const ids = [...new Set(dids.map(Number).filter((n) => n > 0))];
   if (!ids.length) return map;
   try {
-    const rows = await query<any>(
-      `SELECT id, name FROM ${table('domain')} WHERE id IN (${ids.map(() => '?').join(',')})`,
-      ids,
-    );
-    for (const r of rows) if (r.id && r.name) map.set(Number(r.id), String(r.name));
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      const rows = await query<any>(
+        `SELECT id, name FROM ${table('domain')} WHERE id IN (${part.map(() => '?').join(',')})`,
+        part,
+      );
+      for (const r of rows) if (r.id && r.name) map.set(Number(r.id), String(r.name));
+    }
   } catch {
     /* 表缺失或历史库结构差异时退回按加速域名推导 */
   }
@@ -272,33 +275,78 @@ function certFrom(cert: any): SiteCert {
  * 站点通常几十个、证书几百张，全量拉回内存比逐站点查（N+1）快得多，
  * 也不会因为某个域名没有证书而漏掉别的。
  */
-async function certIndex(user: any): Promise<Map<string, any>> {
+async function certIndex(user: any, names: string[] = []): Promise<Map<string, any>> {
   const map = new Map<string, any>();
-  let rows: any[] = [];
+  const wanted = [...new Set(names.map((n) => String(n || '').toLowerCase()).filter(Boolean))];
+  if (!wanted.length) return map;
+
+  // 精确域名之外，还要匹配“一层通配符”证书：www.example.com ← *.example.com。
+  // 通配符只覆盖一级，a.b.example.com 应匹配 *.b.example.com，而不是 *.example.com。
+  const candidates = new Set(wanted);
+  for (const host of wanted) {
+    const dot = host.indexOf('.');
+    if (dot <= 0) continue;
+    const rest = host.slice(dot + 1);
+    if (rest.includes('.')) candidates.add(`*.${rest}`);
+  }
+  const candidateList = [...candidates];
+
   try {
     const accounts = await listVisibleAccounts('cert_account', user, ['id']);
     const ids = accounts.map((a) => Number(a.id)).filter((n) => n > 0);
     const admin = checkLevel(user, 2);
-    const scope = ids.length
-      ? `AND (O.aid IN (${ids.map(() => '?').join(',')})${admin ? ' OR O.aid = 0' : ''})`
-      : admin
-        ? 'AND O.aid = 0'
-        : 'AND 0 = 1';
-    rows = await query<any>(
-      `SELECT O.id AS oid, O.issuer, O.expiretime, D.domain
-         FROM ${table('cert_order')} O JOIN ${table('cert_domain')} D ON D.oid = O.id
-        WHERE O.status = 3 ${scope}`,
-      ids,
-    );
+    const chunk = <T>(list: T[], size: number): T[][] => {
+      const out: T[][] = [];
+      for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+      return out;
+    };
+    const accountChunks = ids.length ? chunk(ids, 300) : [[]];
+    const rows: any[] = [];
+    for (const candidateChunk of chunk(candidateList, 300)) {
+      for (const accountChunk of accountChunks) {
+        const clauses: string[] = [];
+        const params: any[] = [];
+        if (accountChunk.length) {
+          clauses.push(`O.aid IN (${accountChunk.map(() => '?').join(',')})`);
+          params.push(...accountChunk);
+        }
+        // aid=0 的手工证书只在管理员范围里，且只查一次，避免每个账户分块重复查
+        if (admin && accountChunk === accountChunks[0]) clauses.push('O.aid = 0');
+        if (!clauses.length) continue;
+        const found = await query<any>(
+          `SELECT O.id AS oid, O.issuer, O.expiretime, D.domain
+             FROM ${table('cert_order')} O JOIN ${table('cert_domain')} D ON D.oid = O.id
+            WHERE O.status = 3 AND (${clauses.join(' OR ')})
+              AND LOWER(D.domain) IN (${candidateChunk.map(() => '?').join(',')})`,
+          [...params, ...candidateChunk],
+        );
+        rows.push(...found);
+      }
+    }
+    const byDomain = new Map<string, any>();
+    for (const r of rows) {
+      const host = String(r.domain || '').toLowerCase();
+      if (!host) continue;
+      const cur = byDomain.get(host);
+      // 同一域名有多张证书时取最快到期的：那是先要处理的
+      if (!cur || String(r.expiretime) < String(cur.expiretime)) byDomain.set(host, r);
+    }
+    for (const host of wanted) {
+      const matches = [host];
+      const dot = host.indexOf('.');
+      if (dot > 0) {
+        const rest = host.slice(dot + 1);
+        if (rest.includes('.')) matches.push(`*.${rest}`);
+      }
+      let best: any = null;
+      for (const key of matches) {
+        const r = byDomain.get(key);
+        if (r && (!best || String(r.expiretime) < String(best.expiretime))) best = r;
+      }
+      if (best) map.set(host, best);
+    }
   } catch {
     return map;
-  }
-  for (const r of rows) {
-    const host = String(r.domain || '').toLowerCase();
-    if (!host) continue;
-    const cur = map.get(host);
-    // 同一域名有多张证书时取最快到期的：那是先要处理的
-    if (!cur || String(r.expiretime) < String(cur.expiretime)) map.set(host, r);
   }
   return map;
 }
@@ -339,7 +387,7 @@ export async function buildSites(
   for (const a of accounts as any[]) acctById.set(Number(a.id), a);
 
   const rows = await visibleDomains(user);
-  const certs = await certIndex(user);
+  const certs = await certIndex(user, rows.map((r: any) => String(r.name || '')));
   const dnsNames = await dnsDomainNames(rows.map((r: any) => Number(r.did || 0)));
   const zoneNames = cachedZoneNames(accounts as any[]);
 
@@ -358,11 +406,18 @@ export async function buildSites(
 
   let withCert = 0;
   let expiring = 0;
-  const sites: any[] = [...zones.entries()].map(([key, domains]) => {
+  let domainCount = 0;
+  const sites: any[] = [];
+  for (const [key, domains] of zones.entries()) {
     const first = domains[0];
     const aid = Number(first.aid);
     const acct = acctById.get(aid);
     const route = String(first.route || acct?.type || '');
+    // 站点级接口要求整个 zone 的域名都可访问；只有部分域名授权时，
+    // 列表也不能把它当成一个可进入的站点，否则与 /accounts/:aid/sites 的 404 口径不一致。
+    const access = await resolveCdnZoneAccess(user, acct, String(first.zone_id || ''));
+    if (!access) continue;
+    domainCount += domains.length;
 
     // 站点证书 = 该 zone 下域名里最快到期的那张
     let cert: SiteCert = NO_CERT;
@@ -386,7 +441,7 @@ export async function buildSites(
         : bad.length <= 2
           ? `${bad.map((d) => d.name).join('、')} 配置失败`
           : `${bad.slice(0, 2).map((d) => d.name).join('、')} 等 ${bad.length} 个域名配置失败`;
-    return {
+    sites.push({
       id: key,
       name:
         zoneNames.get(key) ||
@@ -399,6 +454,7 @@ export async function buildSites(
       providerName: cdnConfig[route]?.name || route || '—',
       accountId: aid,
       accountName: String(acct?.name || '—'),
+      access,
       plan: '',
       area: String(first.service_area || ''),
       accessType: 'CNAME',
@@ -410,8 +466,8 @@ export async function buildSites(
       quota: null,
       createdAt: String(first.addtime || ''),
       updatedAt: '',
-    };
-  });
+    });
+  }
 
   if (opts.metrics) {
     const metricsMap = await loadSiteMetrics(
@@ -437,7 +493,7 @@ export async function buildSites(
     sites,
     stats: {
       zones: sites.length,
-      domains: rows.length,
+      domains: domainCount + unanchored,
       unanchored,
       withCert,
       expiring,
@@ -465,10 +521,12 @@ export async function buildSiteDetail(
   const rows = await visibleDomains(user);
   const domains = rows.filter((r) => Number(r.aid) === parsed.aid && String(r.zone_id || '') === parsed.zoneId);
   if (!domains.length) return null;
+  const zoneAccess = await resolveCdnZoneAccess(user, acct, parsed.zoneId);
+  if (!zoneAccess) return null;
   const dnsNames = await dnsDomainNames(domains.map((d) => Number(d.did || 0)));
   const cachedName = cachedZoneNames([acct]).get(key) || '';
 
-  const certs = await certIndex(user);
+  const certs = await certIndex(user, domains.map((d) => String(d.name || '')));
   const names = domains.map((d) => String(d.name));
   const cloudCerts = await loadCloudCerts(key, names, opts.cloudCertLoader);
   const dids = domains.map((d) => Number(d.id)).filter((n) => n > 0);
@@ -545,6 +603,7 @@ export async function buildSiteDetail(
     plan: '',
     area: String(first.service_area || ''),
     accessType: 'CNAME',
+    access: zoneAccess,
     status,
     paused,
     domainCount: domains.length,

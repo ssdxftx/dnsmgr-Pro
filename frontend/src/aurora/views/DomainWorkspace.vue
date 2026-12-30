@@ -1640,7 +1640,18 @@ function exportCsv() {
       rremark(r),
     ]),
   ];
-  const csv = rows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const csv = rows
+    .map((row) =>
+      row
+        .map((c) => {
+          let s = String(c ?? '');
+          // Excel/WPS 会把以公式前缀开头的单元格当公式执行，导出前强制按文本处理。
+          if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+          return `"${s.replace(/"/g, '""')}"`;
+        })
+        .join(','),
+    )
+    .join('\n');
   const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

@@ -909,6 +909,9 @@ async function toggle(p: Policy) {
 
 async function applyAll() {
   if (applying.value) return;
+  if (policies.value.some((p) => p.action?.type === 'cacheTTL')) {
+    if (!window.confirm('缓存 TTL 策略会按本地规则整体下发，可能覆盖云控制台里手工添加的缓存规则。确定继续？')) return;
+  }
   applying.value = true;
   try {
     const res = await api<any>('POST', '/site-rules/apply', {});
@@ -1121,6 +1124,9 @@ async function save() {
   if (form.scope === 'sites' && !form.siteIds.length) return toast('选「指定站点」时至少勾一个', 'warn');
   const bad = form.conditions.find((c) => !String(c.value).trim());
   if (bad) return toast('有条件没填值', 'warn');
+  if (form.action.type === 'cacheTTL') {
+    if (!window.confirm('缓存 TTL 策略会按本地规则整体下发，可能覆盖云控制台里手工添加的缓存规则。确定保存并下发？')) return;
+  }
 
   saveBusy.value = true;
   try {

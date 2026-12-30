@@ -2,10 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { query, queryOne, table, withTransaction, isDuplicateError } from '../db.js';
 import { checkLevel } from '../auth.js';
 import { getDnsProvider, dnsProviders, ADMIN_ONLY_DNS_TYPES } from '../lib/dns/factory.js';
-import { getCdnProvider, cdnConfig, getCdnConfigList, pickCdnConfig } from '../lib/cdn/factory.js';
+import { getCdnProvider, cdnConfig, getCdnConfigList, pickCdnConfig, providerCapabilities } from '../lib/cdn/factory.js';
 import { encryptAccountConfig, isSecretKey, maskConfig, mergeMaskedConfig, readAccountConfig, SECRET_MASK } from '../lib/secret.js';
 import { getVisibleAccount, listVisibleAccounts } from '../lib/accounts/visibility.js';
-import { canReadCdnAccount, getCdnPermissions, listCdnAccountsForUser } from '../lib/cdn/access.js';
+import { canReadCdnAccount, cdnAccessForName, getCdnPermissions, listCdnAccountsForUser } from '../lib/cdn/access.js';
 import { getDekForWrite } from '../lib/vault/service.js';
 import { bumpCdnAccountEpoch } from '../lib/cdn/cacheEpoch.js';
 import { getCachedZones, setCachedZones } from '../lib/cdn/zonesCache.js';
@@ -195,14 +195,12 @@ export default async function accountRoutes(app: FastifyInstance) {
     const rows = await listCdnAccountsForUser(req.user, ['id', 'type', 'name', 'config', 'remark', 'addtime', 'owner_uid', 'visibility']);
     const dek = await getDekForWrite(Number(req.user.uid), String(req.user.jti || ''));
     const typeNames = Object.fromEntries(Object.entries(cdnConfig).map(([k, v]) => [k, v.name]));
-    const cdnPerms = isAdmin(req.user) ? [] : await getCdnPermissions(Number(req.user.uid));
     const data = rows.map((r: any) => {
       const isOwner = Number(r.owner_uid) === Number(req.user.uid);
       const canEdit = isAdmin(req.user) || (r.visibility === 'private' && isOwner);
-      const canCreate =
-        canEdit ||
-        (r.visibility === 'shared' &&
-          cdnPerms.some((p) => Number(p.readonly) !== 1 && (Number(p.aid || 0) === 0 || Number(p.aid) === Number(r.id))));
+      // 创建站点是账户级操作：只允许管理员/私有账户所有者，共享账户的站点级授权用户不能创建。
+      const canCreate = canEdit;
+      const canCreateZone = canCreate && !!providerCapabilities(String(r.type || '')).createZone;
       // 授权用户只需要账户标识用于选择接入位置，共享账户凭证始终留在服务端。
       if (!canEdit && r.visibility === 'shared') {
         return {
@@ -211,7 +209,7 @@ export default async function accountRoutes(app: FastifyInstance) {
           config_state: 'delegated',
           is_owner: false,
           can_edit: false,
-          can_create: canCreate,
+          can_create: canCreateZone,
           typename: typeNames[r.type] || r.type,
         };
       }
@@ -222,7 +220,7 @@ export default async function accountRoutes(app: FastifyInstance) {
         config_state: state,
         is_owner: isOwner,
         can_edit: canEdit,
-        can_create: canCreate,
+        can_create: canCreateZone,
         typename: typeNames[r.type] || r.type,
       };
     });
@@ -388,6 +386,28 @@ export default async function accountRoutes(app: FastifyInstance) {
     if (zones === null) {
       zones = await provider.getZones();
       if (zones !== false) setCachedZones(Number(id), zones);
+    }
+    // 共享账户只返回当前用户授权覆盖的站点；否则只要有一条 CDN 权限，
+    // 就能通过该接口枚举整个账户下的全部站点名称。与站点级接口保持同一口径：
+    // zone 下所有加速域名都必须可读，才返回该 zone。
+    if (Array.isArray(zones) && acct.visibility !== 'private' && !checkLevel(req.user, 2)) {
+      const perms = await getCdnPermissions(Number(req.user.uid));
+      const domains: any[] = await query(
+        `SELECT zone_id, name FROM ${table('cdn_domain')} WHERE aid = ?`,
+        [Number(id)],
+      );
+      const byZone = new Map<string, string[]>();
+      for (const d of domains) {
+        const zid = String(d.zone_id || '');
+        if (!zid) continue;
+        const list = byZone.get(zid) || [];
+        list.push(String(d.name || ''));
+        byZone.set(zid, list);
+      }
+      zones = zones.filter((z: any) => {
+        const names = byZone.get(String(z?.zoneId || z?.id || '')) || [];
+        return names.length > 0 && names.every((name) => !!cdnAccessForName(req.user, acct, name, perms));
+      });
     }
     return { code: 0, data: zones };
   });

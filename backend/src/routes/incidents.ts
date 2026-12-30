@@ -62,6 +62,66 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
     }
 
     const incidents: any[] = [];
+    // 先把所有事故窗口需要的时间线数据批量取出来，避免每个事故再查一次（N+1）。
+    const windows = rows
+      .map((row) => {
+        const id = Number(row.id);
+        const startAt = row.start_at || row.created_at;
+        if (!startAt) return null;
+        return { id, startAt: String(startAt), endSql: String(row.end_at || sqlTime(new Date(now))) };
+      })
+      .filter(Boolean) as { id: number; startAt: string; endSql: string }[];
+    const jobsByIncident = new Map<number, any[]>();
+    const deploysByIncident = new Map<number, any[]>();
+    if (windows.length) {
+      const minStart = windows.reduce((m, w) => (w.startAt < m ? w.startAt : m), windows[0].startAt);
+      const maxEnd = windows.reduce((m, w) => (w.endSql > m ? w.endSql : m), windows[0].endSql);
+      const jobRows: any[] = admin
+        ? await query(
+            `SELECT id, type, error, finished_at FROM ${table('async_job')}
+              WHERE status IN ('failed', 'partial') AND finished_at >= ? AND finished_at <= ?
+              ORDER BY finished_at DESC`,
+            [minStart, maxEnd],
+          ).catch(() => [])
+        : await query(
+            `SELECT id, type, error, finished_at FROM ${table('async_job')}
+              WHERE uid = ? AND status IN ('failed', 'partial') AND finished_at >= ? AND finished_at <= ?
+              ORDER BY finished_at DESC`,
+            [uid, minStart, maxEnd],
+          ).catch(() => []);
+      let depRows: any[] = [];
+      if (admin) {
+        depRows = await query(
+          `SELECT id, error, lasttime FROM ${table('cert_deploy')}
+            WHERE error IS NOT NULL AND error <> '' AND lasttime >= ? AND lasttime <= ?
+            ORDER BY lasttime DESC`,
+          [minStart, maxEnd],
+        ).catch(() => []);
+      } else {
+        const certAccounts = await listVisibleAccounts('cert_account', req.user, ['id']).catch(() => []);
+        const aids = certAccounts.map((a: any) => Number(a.id)).filter((n: number) => n > 0);
+        if (aids.length) {
+          depRows = await query(
+            `SELECT id, error, lasttime FROM ${table('cert_deploy')}
+              WHERE aid IN (${aids.map(() => '?').join(',')})
+                AND error IS NOT NULL AND error <> '' AND lasttime >= ? AND lasttime <= ?
+              ORDER BY lasttime DESC`,
+            [...aids, minStart, maxEnd],
+          ).catch(() => []);
+        }
+      }
+      for (const w of windows) {
+        jobsByIncident.set(
+          w.id,
+          jobRows.filter((j) => String(j.finished_at || '') >= w.startAt && String(j.finished_at || '') <= w.endSql).slice(0, 3),
+        );
+        deploysByIncident.set(
+          w.id,
+          depRows.filter((d) => String(d.lasttime || '') >= w.startAt && String(d.lasttime || '') <= w.endSql).slice(0, 3),
+        );
+      }
+    }
+
     for (const row of rows) {
       const id = Number(row.id);
       const startAt = row.start_at || row.created_at;
@@ -105,19 +165,7 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
       }
       // 事故窗口内失败的后台作业与部署任务（最多各取 3 条，避免把无关任务全灌进时间线）
       if (startAt) {
-        const failedJobs: any[] = admin
-          ? await query(
-              `SELECT id, type, error, finished_at FROM ${table('async_job')}
-                WHERE status IN ('failed', 'partial') AND finished_at >= ? AND finished_at <= ?
-                ORDER BY finished_at DESC LIMIT 3`,
-              [startAt, endSql],
-            ).catch(() => [])
-          : await query(
-              `SELECT id, type, error, finished_at FROM ${table('async_job')}
-                WHERE uid = ? AND status IN ('failed', 'partial') AND finished_at >= ? AND finished_at <= ?
-                ORDER BY finished_at DESC LIMIT 3`,
-              [uid, startAt, endSql],
-            ).catch(() => []);
+        const failedJobs: any[] = jobsByIncident.get(id) || [];
         for (const j of failedJobs) {
           timeline.push({
             atMinAgo: minAgo(j.finished_at, now),
@@ -126,27 +174,7 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
             ref: { label: '运行记录', to: '/v2/runs' },
           });
         }
-        let failedDeploys: any[] = [];
-        if (admin) {
-          failedDeploys = await query(
-            `SELECT id, error, lasttime FROM ${table('cert_deploy')}
-              WHERE error IS NOT NULL AND error <> '' AND lasttime >= ? AND lasttime <= ?
-              ORDER BY lasttime DESC LIMIT 3`,
-            [startAt, endSql],
-          ).catch(() => []);
-        } else {
-          const certAccounts = await listVisibleAccounts('cert_account', req.user, ['id']).catch(() => []);
-          const aids = certAccounts.map((a: any) => Number(a.id)).filter((n: number) => n > 0);
-          if (aids.length) {
-            failedDeploys = await query(
-              `SELECT id, error, lasttime FROM ${table('cert_deploy')}
-                WHERE aid IN (${aids.map(() => '?').join(',')})
-                  AND error IS NOT NULL AND error <> '' AND lasttime >= ? AND lasttime <= ?
-                ORDER BY lasttime DESC LIMIT 3`,
-              [...aids, startAt, endSql],
-            ).catch(() => []);
-          }
-        }
+        const failedDeploys: any[] = deploysByIncident.get(id) || [];
         for (const d of failedDeploys) {
           timeline.push({
             atMinAgo: minAgo(d.lasttime, now),
@@ -221,20 +249,18 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
       alertIds.push(id);
     }
     const year = new Date().getFullYear();
-    const seqRow: any = await queryOne(
-      `SELECT COUNT(*) AS c FROM ${table('incident')} WHERE code LIKE ?`,
-      [`INC-${year}-%`],
-    );
-    const code = `INC-${year}-${String(Number(seqRow?.c || 0) + 1).padStart(3, '0')}`;
     const nowStr = sqlTime();
     const res: any = await query(
       `INSERT INTO ${table('incident')}
         (code, title, sev, state, summary, root_cause, good_json, bad_json, owner_uid, owner_name, alert_ids_json, related_json,
          announced, start_at, end_at, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, 'ongoing', ?, '', '[]', '[]', ?, ?, ?, '[]', 0, ?, NULL, ?, ?, ?)`,
-      [code, title, sev, summary, Number(req.user.uid), String(req.user.username || ''), JSON.stringify(alertIds), nowStr, Number(req.user.uid), nowStr, nowStr],
+       VALUES ('', ?, ?, 'ongoing', ?, '', '[]', '[]', ?, ?, ?, '[]', 0, ?, NULL, ?, ?, ?)`,
+      [title, sev, summary, Number(req.user.uid), String(req.user.username || ''), JSON.stringify(alertIds), nowStr, Number(req.user.uid), nowStr, nowStr],
     );
     const id = Number(res?.insertId || 0);
+    // 用自增 id 生成编号，避免并发下 COUNT(*)+1 撞号；编号在插入后补写。
+    const code = `INC-${year}-${String(id).padStart(3, '0')}`;
+    await query(`UPDATE ${table('incident')} SET code = ? WHERE id = ?`, [code, id]);
     await addEvent(id, 'detect', `记录事故：${title}${alertIds.length ? `（关联告警 ${alertIds.map((x) => `#${x}`).join(' ')}）` : ''}`, String(req.user.username || ''), nowStr);
     audit(req, { summary: `记录事故 ${code}：${title}`, targetType: 'incident', targetId: id, targetName: code, detail: { sev, alertIds } });
     return { code: 0, msg: '已记录事故', data: { id, code } };

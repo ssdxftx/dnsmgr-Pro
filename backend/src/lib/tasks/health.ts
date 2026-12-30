@@ -152,38 +152,43 @@ export async function buildTaskHealth(user?: any): Promise<TaskHealthPayload> {
   const { keys, labels } = recentDays();
   const today = keys[keys.length - 1];
 
-  const [swRows, optRows, chkRows, depRows, preRows, logged] = await Promise.all([
-    query<any>(`SELECT id, active, updatetime, type FROM ${table('sctask')}`).catch(() => []),
-    query<any>(`SELECT id, active, updatetime, status, errmsg FROM ${table('optimizeip')}`).catch(() => []),
-    query<any>(`SELECT id, active, last_run, last_status, issue_count FROM ${table('dns_check_task')}`).catch(() => []),
-    query<any>(`SELECT id, active, lasttime, status, error FROM ${table('cert_deploy')}`).catch(() => []),
-    query<any>(`SELECT id, active, last_run FROM ${table('cdn_preheat_task')}`).catch(() => []),
-    readDays(keys),
-  ]);
-  let sw = swRows as any[];
-  let opt = optRows as any[];
-  let chk = chkRows as any[];
-  let dep = depRows as any[];
-  let pre = preRows as any[];
+  let swWhere = '';
+  let optWhere = '';
+  let chkWhere = '';
+  let depWhere = '';
+  let preWhere = '';
+  let swParams: any[] = [];
+  let optParams: any[] = [];
+  let chkParams: any[] = [];
+  let depParams: any[] = [];
   if (user && !checkLevel(user, 2)) {
     const perms = await getEffectivePermissions(user).catch(() => []);
     const domains: any[] = await query(`SELECT id, name, aid FROM ${table('domain')}`).catch(() => []);
-    const allowedDids = new Set(
-      domains
-        .filter((d) =>
-          perms.some((p: any) =>
-            permissionMatchesDomain(p, String(d.name || ''), {
-              id: Number(d.id),
-              aid: Number(d.aid),
-              domainId: Number(d.id),
-            }),
-          ),
-        )
-        .map((d) => Number(d.id)),
-    );
-    sw = sw.filter((r) => allowedDids.has(Number(r.did)));
-    opt = opt.filter((r) => allowedDids.has(Number(r.did)));
-    chk = chk.filter((r) => allowedDids.has(Number(r.did)) || Number(r.uid) === Number(user?.uid));
+    const allowedDids = domains
+      .filter((d) =>
+        perms.some((p: any) =>
+          permissionMatchesDomain(p, String(d.name || ''), {
+            id: Number(d.id),
+            aid: Number(d.aid),
+            domainId: Number(d.id),
+          }),
+        ),
+      )
+      .map((d) => Number(d.id));
+    if (allowedDids.length) {
+      const ph = allowedDids.map(() => '?').join(',');
+      swWhere = `WHERE did IN (${ph})`;
+      optWhere = `WHERE did IN (${ph})`;
+      chkWhere = `WHERE (did IN (${ph}) OR uid = ?)`;
+      swParams = [...allowedDids];
+      optParams = [...allowedDids];
+      chkParams = [...allowedDids, Number(user?.uid || 0)];
+    } else {
+      swWhere = 'WHERE 0=1';
+      optWhere = 'WHERE 0=1';
+      chkWhere = 'WHERE uid = ?';
+      chkParams = [Number(user?.uid || 0)];
+    }
     const certAccounts = await listVisibleAccounts('cert_account', user, ['id']).catch(() => []);
     const certAids = certAccounts.map((a: any) => Number(a.id)).filter((n) => n > 0);
     const orders: any[] = certAids.length
@@ -192,11 +197,30 @@ export async function buildTaskHealth(user?: any): Promise<TaskHealthPayload> {
           certAids,
         ).catch(() => [])
       : [];
-    const orderIds = new Set(orders.map((o: any) => Number(o.id)));
-    dep = dep.filter((r) => orderIds.has(Number(r.oid)));
+    const orderIds = orders.map((o: any) => Number(o.id)).filter((n: number) => n > 0);
+    if (orderIds.length) {
+      depWhere = `WHERE oid IN (${orderIds.map(() => '?').join(',')})`;
+      depParams = orderIds;
+    } else {
+      depWhere = 'WHERE 0=1';
+    }
     // 预热任务没有账户/所有者字段，只有管理员能看到。
-    pre = [];
+    preWhere = 'WHERE 0=1';
   }
+
+  const [swRows, optRows, chkRows, depRows, preRows, logged] = await Promise.all([
+    query<any>(`SELECT id, active, updatetime, type FROM ${table('sctask')} ${swWhere}`, swParams).catch(() => []),
+    query<any>(`SELECT id, active, updatetime, status, errmsg FROM ${table('optimizeip')} ${optWhere}`, optParams).catch(() => []),
+    query<any>(`SELECT id, active, last_run, last_status, issue_count FROM ${table('dns_check_task')} ${chkWhere}`, chkParams).catch(() => []),
+    query<any>(`SELECT id, active, lasttime, status, error FROM ${table('cert_deploy')} ${depWhere}`, depParams).catch(() => []),
+    query<any>(`SELECT id, active, last_run FROM ${table('cdn_preheat_task')} ${preWhere}`).catch(() => []),
+    readDays(keys),
+  ]);
+  const sw = swRows as any[];
+  const opt = optRows as any[];
+  const chk = chkRows as any[];
+  const dep = depRows as any[];
+  const pre = preRows as any[];
 
   const beats: Record<string, TaskBeat> = {
     // sctask.type=1 才是周期任务；单次 / 手动任务今天没跑是正常的，不该记成漏跑

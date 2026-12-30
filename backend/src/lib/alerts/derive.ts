@@ -8,6 +8,7 @@
 // 只是主 IP 坏了——这不是 P1。而一张证书只剩 3 天，自动续签又一直失败，那是真的要断。
 
 import { query, table } from '../../db.js';
+import { permissionMatchesDomain, sameDomain, type SubPermission } from '../../auth.js';
 import { getEffectivePermissions, listVisibleAccounts } from '../accounts/visibility.js';
 import { buildCredOverview } from '../credentials/overview.js';
 import { buildCredAlerts } from '../credentials/alerts.js';
@@ -82,27 +83,47 @@ const normDomain = (v: any) => String(v || '').trim().toLowerCase().replace(/^\*
  * 普通用户只看得到自己域名上的告警。管理员看全部。
  * 这一层不能省：告警标题里就带着域名，等于把别人的资产清单念出来。
  */
-async function allowedOf(user: any): Promise<Set<string> | null> {
+async function allowedOf(user: any): Promise<SubPermission[] | null> {
   if (Number(user?.level || 0) >= 2) return null;
-  const perms = await getEffectivePermissions(user);
-  return new Set(perms.map((p: any) => normDomain(p.domain)).filter(Boolean));
+  return getEffectivePermissions(user);
 }
 
-function inScope(allowed: Set<string> | null, domain: string): boolean {
+function inScope(
+  allowed: SubPermission[] | null,
+  domain: string,
+  scope?: { id?: number; aid?: number },
+): boolean {
   if (!allowed) return true;
-  return allowed.has(normDomain(domain));
+  return allowed.some((p) => permissionMatchesDomain(p, normDomain(domain), scope));
 }
 
-async function taskAlerts(allowed: Set<string> | null): Promise<DerivedAlert[]> {
+function inScopeName(allowed: SubPermission[] | null, domain: string): boolean {
+  if (!allowed) return true;
+  return allowed.some((p) => sameDomain(p.domain, normDomain(domain)));
+}
+
+async function taskAlerts(allowed: SubPermission[] | null): Promise<DerivedAlert[]> {
+  const domains = await query<any>(`SELECT id, aid, name FROM ${table('domain')}`);
+  const dname = new Map<number, string>();
+  const daid = new Map<number, number>();
+  for (const d of domains) dname.set(Number(d.id), String(d.name || ''));
+  for (const d of domains) daid.set(Number(d.id), Number(d.aid || 0));
+  const visibleDids = allowed
+    ? domains
+        .filter((d) =>
+          inScope(allowed, String(d.name || ''), { id: Number(d.id), aid: Number(d.aid || 0) }),
+        )
+        .map((d) => Number(d.id))
+        .filter((n) => n > 0)
+    : null;
+  if (visibleDids && !visibleDids.length) return [];
   const rows = await query<any>(
     `SELECT id, did, rr, status, errcount, checktime, switchtime, remark, main_value, backup_value
-       FROM ${table('dmtask')} WHERE active = 1`,
+       FROM ${table('dmtask')} WHERE active = 1
+       ${visibleDids ? `AND did IN (${visibleDids.map(() => '?').join(',')})` : ''}`,
+    visibleDids || [],
   );
   if (!rows.length) return [];
-
-  const domains = await query<any>(`SELECT id, name FROM ${table('domain')}`);
-  const dname = new Map<number, string>();
-  for (const d of domains) dname.set(Number(d.id), String(d.name || ''));
 
   // 近 7 天失败次数：用来判断「第一次响」还是「反复响」，两者处置优先级不同
   const since = new Date(Date.now() - 7 * 86400_000);
@@ -124,7 +145,7 @@ async function taskAlerts(allowed: Set<string> | null): Promise<DerivedAlert[]> 
     const switched = Number(r.switchtime || 0) > 0 && status === 1;
     const did = Number(r.did || 0);
     const name = dname.get(did) || `域名 #${did}`;
-    if (!inScope(allowed, name)) continue;
+    if (!inScope(allowed, name, { id: did, aid: daid.get(did) })) continue;
     const host = String(r.rr || '') && String(r.rr) !== '@' ? `${r.rr}.${name}` : name;
     const key = `task:${r.id}`;
     const ago = minAgoFromTs(r.checktime) ?? minAgoFromTs(r.switchtime) ?? 30;
@@ -164,14 +185,14 @@ async function taskAlerts(allowed: Set<string> | null): Promise<DerivedAlert[]> 
   return out;
 }
 
-async function domainAlerts(today: string, allowed: Set<string> | null): Promise<DerivedAlert[]> {
+async function domainAlerts(today: string, allowed: SubPermission[] | null): Promise<DerivedAlert[]> {
   const rows = await query<any>(
-    `SELECT id, name, expiretime FROM ${table('domain')} WHERE expiretime IS NOT NULL AND expiretime <> ''`,
+    `SELECT id, aid, name, expiretime FROM ${table('domain')} WHERE expiretime IS NOT NULL AND expiretime <> ''`,
   );
   if (process.env.ALERT_DEBUG) console.log('[dbg] domain rows', rows.length, 'allowed', allowed ? [...allowed] : null, 'today', today);
   const out: DerivedAlert[] = [];
   for (const r of rows) {
-    if (!inScope(allowed, String(r.name || ''))) continue;
+    if (!inScope(allowed, String(r.name || ''), { id: Number(r.id), aid: Number(r.aid || 0) })) continue;
     const due = String(r.expiretime).slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) continue;
     const left = dayDiff(today, due); // b - a：正数=还有几天
@@ -207,10 +228,27 @@ async function domainAlerts(today: string, allowed: Set<string> | null): Promise
   return out;
 }
 
-async function certAlerts(today: string, allowed: Set<string> | null, user: any): Promise<DerivedAlert[]> {
+async function certAlerts(today: string, allowed: SubPermission[] | null, user: any): Promise<DerivedAlert[]> {
   const visibleCertAids = allowed
     ? new Set((await listVisibleAccounts('cert_account', user, ['id'])).map((a: any) => Number(a.id)))
     : null;
+  const domainRows = allowed
+    ? await query<any>(`SELECT id, aid, name FROM ${table('domain')}`)
+    : [];
+  const domainByName = new Map<string, { id: number; aid: number }[]>();
+  for (const d of domainRows) {
+    const key = normDomain(d.name);
+    const list = domainByName.get(key) || [];
+    list.push({ id: Number(d.id), aid: Number(d.aid || 0) });
+    domainByName.set(key, list);
+  }
+  const certDomainAllowed = (name: string): boolean => {
+    if (!allowed) return true;
+    const rows = domainByName.get(normDomain(name)) || [];
+    if (rows.length) return rows.some((r) => inScope(allowed, name, r));
+    // 证书域名没有对应 DNS 域名记录（例如外部证书）时，只能按未绑定账户的通配授权判断。
+    return inScopeName(allowed, name);
+  };
   const rows = await query<any>(
     `SELECT id, aid, status, expiretime, error, issuer, isauto, updatetime
        FROM ${table('cert_order')}`,
@@ -235,7 +273,7 @@ async function certAlerts(today: string, allowed: Set<string> | null, user: any)
     const host = nameOf(oid);
     // 一张证书可能覆盖多个域名，任一在范围内就该看到它
     const certNames = names.get(oid) || [];
-    if (allowed && certNames.length && !certNames.some((n) => inScope(allowed, n))) continue;
+    if (allowed && certNames.length && !certNames.some(certDomainAllowed)) continue;
 
     if (CERT_FAIL.has(status)) {
       const key = `cert-fail:${oid}`;
@@ -312,7 +350,7 @@ const SEV_RANK: Record<string, number> = { critical: 4, major: 3, minor: 2, info
 /** 四类合并。数量上限是为了极端数据下页面不卡：1000 条告警没人看得完，也没人修得完 */
 export async function deriveAlerts(user: any): Promise<DerivedAlert[]> {
   const today = todayStr();
-  const allowed = await allowedOf(user).catch(() => new Set<string>());
+  const allowed = await allowedOf(user).catch(() => []);
   const [tasks, domains, certs, creds] = await Promise.all([
     taskAlerts(allowed).catch(() => []),
     domainAlerts(today, allowed).catch(() => []),

@@ -134,6 +134,8 @@ export interface SecurityInfo {
 }
 
 export interface SiteDetail extends SiteSummary {
+  /** 当前用户对该站点的实际访问级别：admin/owner/write/readonly */
+  access?: string;
   domains: SiteDomain[];
   cacheRules: any[];
   events: { time: string; type: string; text: string }[];

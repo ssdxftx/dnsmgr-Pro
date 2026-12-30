@@ -9,7 +9,7 @@
       </div>
       <div class="page-actions">
         <AButton :loading="loading" @click="reload"><RefreshOutline />同步状态</AButton>
-        <AButton variant="primary" @click="openCreate()"><AddOutline />接入站点</AButton>
+        <AButton v-if="createAccounts.length" variant="primary" @click="openCreate()"><AddOutline />接入站点</AButton>
       </div>
     </div>
 
@@ -310,7 +310,7 @@
           <div>{{ sites.length ? '没有匹配的站点' : '还没有加速站点' }}</div>
           <span>{{ sites.length ? '换个账户或状态筛选试试' : '接入站点后，流量、证书与缓存配置都会汇总到这里' }}</span>
           <AButton v-if="sites.length" size="sm" @click="clearFilter">清空筛选条件</AButton>
-          <AButton v-else size="sm" variant="primary" @click="openCreate()">接入第一个站点</AButton>
+          <AButton v-else-if="createAccounts.length" size="sm" variant="primary" @click="openCreate()">接入第一个站点</AButton>
         </div>
       </div>
     </div>
@@ -328,12 +328,12 @@
       <div class="field">
         <label>加速账户<span class="req">*</span></label>
         <div class="provider-pick">
-          <button v-for="a in accounts" :key="a.id" class="pick" :class="{ on: form.aid === a.id }" @click="selectAccount(a.id)">
+          <button v-for="a in createAccounts" :key="a.id" class="pick" :class="{ on: form.aid === a.id }" @click="selectAccount(a.id)">
             <span class="lg" :style="{ background: providerMeta(a.type).color }">{{ providerMeta(a.type).initial }}</span>
             {{ a.name }}
           </button>
         </div>
-        <div v-if="accounts.length" class="hint">没有想要的账户？先到「服务商」里添加，一次授权即可复用。</div>
+        <div v-if="createAccounts.length" class="hint">没有想要的账户？先到「服务商」里添加，一次授权即可复用。</div>
         <div v-else class="hint" style="color: var(--warn)">还没有可用的加速账户，请先到「服务商」添加。</div>
       </div>
       <div class="field">
@@ -535,6 +535,7 @@ const planOptions = ref<{ id: string; name: string }[]>([]);
 const planLoading = ref(false);
 const form = ref({ aid: 0, name: '', access: 'NS', area: 'domestic', planId: '' });
 const selectedAccount = computed(() => accounts.value.find((a: any) => Number(a.id) === Number(form.value.aid)));
+const createAccounts = computed(() => accounts.value.filter((a: any) => a?.can_create === true));
 const needsPlan = computed(() => ['aliyun_esa', 'tencent_edgeone'].includes(String(selectedAccount.value?.type || '')));
 
 async function loadPlans(aid: number) {
@@ -567,7 +568,7 @@ function selectAccount(aid: number) {
 }
 
 function openCreate(domainName = '') {
-  const aid = accounts.value[0]?.id || 0;
+  const aid = createAccounts.value[0]?.id || 0;
   form.value = { aid, name: String(domainName || ''), access: 'NS', area: 'domestic', planId: '' };
   createOpen.value = true;
   void loadPlans(aid);
@@ -577,10 +578,15 @@ async function submitCreate() {
   if (creating.value || !form.value.aid || !form.value.name.trim()) return;
   creating.value = true;
   try {
+    const providerType = String(selectedAccount.value?.type || '');
+    const edgeOne = providerType === 'tencent_edgeone';
+    const area = edgeOne && form.value.area === 'domestic' ? 'mainland' : form.value.area;
     const res = await api<any>('POST', `/cdn/accounts/${form.value.aid}/sites`, {
       siteName: form.value.name.trim(),
       accessType: form.value.access,
-      coverage: form.value.area,
+      coverage: area,
+      area,
+      type: edgeOne ? (form.value.access === 'NS' ? 'full' : 'partial') : undefined,
       instanceId: form.value.planId || undefined,
       planId: form.value.planId || undefined,
     });

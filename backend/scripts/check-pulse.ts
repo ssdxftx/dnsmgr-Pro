@@ -194,7 +194,7 @@ await db.query(
 const adminUser = { uid: Number(admin.id), username: 'admin', level: Number(admin.level), is_super: 1 };
 const p = await buildPulse(adminUser);
 
-assert(p.counts.domains === 2, `管理员看到全部 2 个域名（实际 ${p.counts.domains}）`);
+assert(p.counts.domains === 1, `管理员看不到别人私有账户，只看到共享的 1 个域名（实际 ${p.counts.domains}）`);
 assert(p.counts.sites === 1, `站点计数 1（实际 ${p.counts.sites}）`);
 assert(p.counts.certs === 3, `已签发证书 3 张，没签发完的那张不算（实际 ${p.counts.certs}）`);
 assert(p.counts.tasks >= 3, `任务总数来自心跳覆盖的五类来源（实际 ${p.counts.tasks}）`);
@@ -262,8 +262,8 @@ const po = await buildPulse(opsUser);
 assert(po.activity.length === 1, `普通用户只看到自己的 1 条审计（实际 ${po.activity.length}）`);
 assert(po.me.role !== '管理员', `普通用户的角色不是管理员（实际 ${po.me.role}）`);
 assert(
-  po.counts.domains === 1,
-  `普通用户只看得到共享账户那 1 个域名，看不到别人私有账户的（实际 ${po.counts.domains}）`,
+  po.counts.domains === 0,
+  `普通用户没有显式授权时看不到共享域名，也看不到别人私有账户（实际 ${po.counts.domains}）`,
 );
 assert(po.counts.domains < p.counts.domains, '看得比管理员少，不会更多');
 assert(

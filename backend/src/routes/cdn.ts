@@ -682,13 +682,13 @@ export default async function cdnRoutes(app: FastifyInstance) {
       // 注意：必须按路由模板判断，不能只看请求里是否“顺手”带了 zoneId，否则
       // 账户级接口（如创建站点、套餐实例、账单）会被站点级授权绕过。
       const routePath = String(req.routeOptions?.url || req.routerPath || '');
-      const zoneScoped = /^\/api\/cdn\/accounts\/[^/]+\/(?:sites\/(?!check(?:\/|$)).+|functions(?:\/|$)|function-rules(?:\/|$)|kv(?:\/|$)|multipath(?:\/|$)|inference(?:\/|$)|media(?:\/|$)|shared-cnames(?:\/|$)|alias-domains(?:\/|$)|error-pages(?:\/|$)|origin-groups(?:\/|$)|load-balancers(?:\/|$)|rules(?:\/|$)|rule-configs(?:\/|$)|security(?:\/|$)|l4-proxies(?:\/|$)|tasks(?:\/|$)|logs(?:\/|$)|quota(?:\/|$)|cache(?:\/|$))/.test(routePath);
+      const zoneScoped = /^\/api\/cdn\/accounts\/[^/]+\/(?:sites\/(?!check(?:\/|$)).+|functions(?:\/|$)|function-rules(?:\/|$)|kv(?:\/|$)|multipath(?:\/|$)|inference(?:\/|$)|media(?:\/|$)|shared-cnames(?:\/|$)|alias-domains(?:\/|$)|error-pages(?:\/|$)|origin-groups(?:\/|$)|load-balancers(?:\/|$)|rules(?:\/|$)|rule-configs(?:\/|$)|rule-schema(?:\/|$)|security(?:\/|$)|l4-proxies(?:\/|$)|tasks(?:\/|$)|logs(?:\/|$)|quota(?:\/|$)|cache(?:\/|$))/.test(routePath);
       if (!zoneScoped || /^\/api\/cdn\/accounts\/[^/]+\/rules\/setting$/.test(routePath)) {
         return reply.code(404).send({ code: -1, msg: '账户不存在' });
       }
       const zoneId = String(
         req.params?.zoneId ?? req.params?.siteId ?? req.query?.zoneId ?? req.query?.zone_id ?? req.body?.zoneId ?? req.body?.zone_id ?? '',
-      ).trim();
+      ).trim() || String(req.query?.zoneIds || '').split(',')[0].trim();
       if (zoneId) {
         const raw = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [Number(req.params.aid)]);
         const access = await resolveCdnZoneAccess(req.user, raw, zoneId);
@@ -703,6 +703,25 @@ export default async function cdnRoutes(app: FastifyInstance) {
       }
       return reply.code(404).send({ code: -1, msg: '账户不存在' });
     },
+  };
+
+  // 离线日志等接口允许一次查询多个 zone/域名；authAid 只校验了入口 zone，
+  // 这里逐个校验实际请求的 zone，并把站点级用户可选的域名限制在其可见站点内。
+  const authorizeLogTargets = async (req: any, zoneIds: string[], domains: string[]): Promise<boolean> => {
+    if (req.cdnAccess === 'admin' || req.cdnAccess === 'owner') return true;
+    if (!zoneIds.length || !req.account) return false;
+    const aid = Number(req.params.aid);
+    const allowed = new Set<string>();
+    for (const zid of zoneIds) {
+      if (!(await resolveCdnZoneAccess(req.user, req.account, zid))) return false;
+      const rows: any[] = await query(
+        `SELECT name FROM ${table('cdn_domain')} WHERE aid = ? AND zone_id = ?`,
+        [aid, zid],
+      );
+      for (const row of rows) allowed.add(String(row.name || '').toLowerCase());
+    }
+    if (!domains.length) return true;
+    return domains.every((domain) => allowed.has(String(domain || '').toLowerCase()));
   };
 
   // 授权用户读取共享账户元数据：只放行账户存在性、站点列表等只读入口。
@@ -1238,9 +1257,25 @@ export default async function cdnRoutes(app: FastifyInstance) {
     // 本次补齐的 paused 值（包括请求超时被记为 false 的值）。
     let zones = (rawZones as any[]).map((z) => ({ ...z }));
     // 共享账户的普通用户只能看到自己域名授权覆盖的站点，不能因任意一条授权枚举整个账户。
+    // 与站点级接口保持同一口径：zone 下所有域名都可读才显示该站点。
     if (!checkLevel(req.user, 2) && req.account?.visibility !== 'private') {
       const perms = await getCdnPermissions(Number(req.user.uid));
-      zones = zones.filter((z) => !!cdnAccessForName(req.user, req.account, z.zoneName || z.name, perms));
+      const domains: any[] = await query(
+        `SELECT zone_id, name FROM ${table('cdn_domain')} WHERE aid = ?`,
+        [aid],
+      );
+      const byZone = new Map<string, string[]>();
+      for (const d of domains) {
+        const zid = String(d.zone_id || '');
+        if (!zid) continue;
+        const list = byZone.get(zid) || [];
+        list.push(String(d.name || ''));
+        byZone.set(zid, list);
+      }
+      zones = zones.filter((z) => {
+        const names = byZone.get(String(z.zoneId || '')) || [];
+        return names.length > 0 && names.every((name) => !!cdnAccessForName(req.user, req.account, name, perms));
+      });
     }
     // 尽力补齐暂停状态：provider 已在列表里返回布尔 paused 时直接沿用，避免逐站再查一次（N+1）。
     // 缺失状态时用 4 并发补齐，站点多时不再串行等待。
@@ -1280,6 +1315,9 @@ export default async function cdnRoutes(app: FastifyInstance) {
     const aid = Number((req.params as any).aid);
     const name = String((req.body || {}).siteName || '').trim();
     if (!name) return { code: -1, msg: '站点名称不能为空' };
+    if (!isCdnWriteAccess(await resolveCdnCreationAccess(req.user, aid, name))) {
+      return { code: -1, msg: '无权在该账户创建该站点' };
+    }
     const provider: any = await cdnForZone(aid, null);
     if (!provider) return { code: -1, msg: '账户不存在' };
     if (typeof provider.checkSiteName === 'function') {
@@ -1303,10 +1341,24 @@ export default async function cdnRoutes(app: FastifyInstance) {
     const b = req.body || {};
     const name = String(b.name || b.siteName || '').trim();
     if (!name) return { code: -1, msg: '站点名称不能为空' };
+    const createAccess = await resolveCdnCreationAccess(req.user, aid, name);
+    if (!isCdnWriteAccess(createAccess)) return { code: -1, msg: '无权在该账户创建该站点' };
+    // EdgeOne 的创建参数与 ESA 不同：type=full/partial、area=mainland/global/overseas。
+    // 旧前端/其他调用方可能仍传 accessType/coverage，这里统一做一次适配。
+    const edgeOne = String(req.account?.type || '') === 'tencent_edgeone';
+    const rawArea = String(b.area || b.coverage || '').trim();
+    const createArea = edgeOne
+      ? rawArea === 'domestic'
+        ? 'mainland'
+        : rawArea || 'global'
+      : rawArea;
+    const createType = edgeOne
+      ? b.type || (String(b.accessType || '').toUpperCase() === 'NS' ? 'full' : 'partial')
+      : b.type;
     const zone = await provider.createZone({
       name,
-      type: b.type,
-      area: b.area || b.coverage,
+      type: createType,
+      area: createArea,
       planId: b.planId,
       accessType: b.accessType,
       instanceId: b.instanceId,
@@ -2142,6 +2194,8 @@ export default async function cdnRoutes(app: FastifyInstance) {
     const aid = Number((req.params as any).aid);
     const zoneId = String(req.query.zoneId || '').trim();
     if (!zoneId) return { code: -1, msg: '缺少 zoneId' };
+    // 接入密钥属于写操作敏感数据；只读站点授权不能读取，否则可借只读权限拿到回源鉴权密钥。
+    if (!isCdnWriteAccess(req.cdnAccess)) return { code: -1, msg: '只读授权，无法读取接入密钥' };
     const provider: any = await cdnForZone(aid, zoneId);
     if (!provider || typeof provider.getMultiPathGatewaySecretKey !== 'function') return { code: -1, msg: '该 CDN 类型不支持多通道安全网关' };
     const data = await provider.getMultiPathGatewaySecretKey(zoneId);
@@ -3872,7 +3926,11 @@ export default async function cdnRoutes(app: FastifyInstance) {
   app.get('/api/cdn/accounts/:aid/logs/offline/l7', authAid, async (req: any) => {
     const aid = Number((req.params as any).aid);
     const zoneIds = String(req.query.zoneIds || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 200);
+    const entryZoneId = String(req.query.zoneId || '').trim();
+    if (!zoneIds.length && entryZoneId) zoneIds.push(entryZoneId);
     const domains = String(req.query.domains || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 200);
+    if (!zoneIds.length) return { code: -1, msg: '缺少 zoneId' };
+    if (!(await authorizeLogTargets(req, zoneIds, domains))) return { code: -1, msg: '无权访问指定站点日志' };
     const provider: any = await cdnForZone(aid, zoneIds[0] || null);
     if (!provider || typeof provider.downloadL7Logs !== 'function') return { code: -1, msg: '该 CDN 类型不支持离线日志' };
     const r = await provider.downloadL7Logs(
@@ -3890,7 +3948,11 @@ export default async function cdnRoutes(app: FastifyInstance) {
   app.get('/api/cdn/accounts/:aid/logs/offline/l4', authAid, async (req: any) => {
     const aid = Number((req.params as any).aid);
     const zoneIds = String(req.query.zoneIds || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 200);
+    const entryZoneId = String(req.query.zoneId || '').trim();
+    if (!zoneIds.length && entryZoneId) zoneIds.push(entryZoneId);
     const proxyIds = String(req.query.proxyIds || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 200);
+    if (!zoneIds.length) return { code: -1, msg: '缺少 zoneId' };
+    if (!(await authorizeLogTargets(req, zoneIds, []))) return { code: -1, msg: '无权访问指定站点日志' };
     const provider: any = await cdnForZone(aid, zoneIds[0] || null);
     if (!provider || typeof provider.downloadL4Logs !== 'function') return { code: -1, msg: '该 CDN 类型不支持四层离线日志' };
     const r = await provider.downloadL4Logs(
@@ -6166,7 +6228,10 @@ export default async function cdnRoutes(app: FastifyInstance) {
         if (!visibleCache.has(aid)) {
           visibleCache.set(aid, !!(await getVisibleAccount('cdn_account', aid, user)));
         }
-        if (visibleCache.get(aid)) visible.push(candidate);
+        if (!visibleCache.get(aid)) continue;
+        // 缓存刷新/预热是写操作：共享账户的只读站点授权不能借可见性绕过。
+        if (!isCdnWriteAccess(await resolveCdnDomainAccess(user, candidate))) continue;
+        visible.push(candidate);
       }
       if (!visible.length) {
         reject(url, `未找到加速域名 ${domain}`);
@@ -6242,7 +6307,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
 const MAX_CACHE_OP_URLS = 100;
 
 // 缓存刷新
-  app.post('/api/cdn/purge', adminAuth, async (req: any) => {
+  app.post('/api/cdn/purge', auth, async (req: any) => {
     const { type, urls } = req.body || {};
     const list = dedupe(Array.isArray(urls) ? urls : []);
     if (!list.length) return { code: -1, msg: '请填写需要刷新的 URL' };
@@ -6257,7 +6322,7 @@ const MAX_CACHE_OP_URLS = 100;
   });
 
   // 缓存预热
-  app.post('/api/cdn/preheat', adminAuth, async (req: any) => {
+  app.post('/api/cdn/preheat', auth, async (req: any) => {
     const { urls } = req.body || {};
     const list = dedupe(Array.isArray(urls) ? urls : []);
     if (!list.length) return { code: -1, msg: '请填写需要预热的 URL' };

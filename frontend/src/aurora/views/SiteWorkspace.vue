@@ -155,7 +155,7 @@
       <div class="ws-actions">
         <AButton :loading="loading" @click="load(true)"><RefreshOutline />刷新站点</AButton>
         <AButton @click="router.push('/v2/site-rules')"><OpenOutline />站点策略</AButton>
-        <AButton variant="primary" @click="goPurge"><FlashOutline />刷新缓存</AButton>
+        <AButton v-if="canWrite" variant="primary" @click="goPurge"><FlashOutline />刷新缓存</AButton>
       </div>
     </div>
 
@@ -481,7 +481,7 @@
       </div>
 
       <aside class="ws-side">
-        <div class="card rail-card">
+        <div v-if="canWrite" class="card rail-card">
           <h4><FlashOutline />刷新缓存</h4>
           <div class="seg" style="width: 100%; margin-bottom: 10px">
             <button style="flex: 1" :class="{ on: purge.type === 'url' }" @click="purge.type = 'url'">URL</button>
@@ -749,7 +749,7 @@
                 <span>24h 命中</span>
               </div>
               <span class="chip" :class="r.enabled ? 'neutral' : 'muted'">{{ r.enabled ? r.action : '停用' }}</span>
-              <button class="switch" :class="{ on: r.enabled, 'is-busy': ruleBusy === r.id }" :disabled="!!ruleBusy" :title="r.enabled ? '暂停这条规则' : '启用这条规则'" @click="toggleRule(r)" />
+              <button class="switch" :class="{ on: r.enabled, 'is-busy': ruleBusy === r.id }" :disabled="!isAdmin || !!ruleBusy" :title="isAdmin ? (r.enabled ? '暂停这条规则' : '启用这条规则') : '站点安全配置仅管理员可用'" @click="toggleRule(r)" />
             </div>
           </div>
         </div>
@@ -789,7 +789,7 @@
         <div class="card rail-card">
           <h4><ShieldCheckmarkOutline />防护模式</h4>
           <div class="so-modes">
-            <button v-for="m in WAF_MODES" :key="m.key" :class="{ on: sec?.wafMode === m.key, 'is-busy': wafBusy === m.key }" :disabled="!canProtect || !!wafBusy" @click="setWaf(m.key)">
+            <button v-for="m in WAF_MODES" :key="m.key" :class="{ on: sec?.wafMode === m.key, 'is-busy': wafBusy === m.key }" :disabled="!isAdmin || !canProtect || !!wafBusy" @click="setWaf(m.key)">
               <b>{{ m.label }}</b>
               <span>{{ m.desc }}</span>
             </button>
@@ -1098,6 +1098,7 @@ const domainForm = ref({ prefix: '', origin: '', originType: 'ipaddr', cert: 'fr
 const originForm = ref({ domainId: '', origin: '', protocol: 'HTTPS', port: 443 });
 const cacheForm = ref({ domainId: '', text: '' });
 const isAdmin = computed(() => Number(auth.user?.level || 0) >= 2);
+const canWrite = computed(() => ['admin', 'owner', 'write'].includes(String(site.value?.access || '')));
 
 const purge = ref({ type: 'url', text: '' });
 const purging = ref(false);
@@ -1493,6 +1494,10 @@ function focusRule(id: string) {
 }
 
 async function toggleRule(r: { id: string; name: string; enabled: boolean }) {
+  if (!isAdmin.value) {
+    toast.error('站点安全配置仅管理员可用');
+    return;
+  }
   if (ruleBusy.value) return;
   const next = !r.enabled;
   ruleBusy.value = r.id;
@@ -1509,6 +1514,10 @@ async function toggleRule(r: { id: string; name: string; enabled: boolean }) {
 }
 
 async function setWaf(mode: string) {
+  if (!isAdmin.value) {
+    toast.error('站点安全配置仅管理员可用');
+    return;
+  }
   if (!sec.value || sec.value.wafMode === mode || wafBusy.value) return;
   wafBusy.value = mode;
   try {
@@ -1773,10 +1782,15 @@ async function submitPurge() {
   if (purging.value || !site.value) return;
   purging.value = true;
   try {
-    const urls = purge.value.text.split('\n').map((s) => s.trim()).filter(Boolean);
+    // 厂商只接受 url/dir 两种类型；“全站”用各加速域名根目录的目录刷新表达。
+    const urls =
+      purge.value.type === 'all'
+        ? (site.value.domains || []).map((d) => `https://${d.name}/`)
+        : purge.value.text.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!urls.length) throw new Error('请填写需要刷新的地址');
     const res = await api<any>('POST', '/cdn/purge', {
-      type: purge.value.type === 'dir' ? 'directory' : purge.value.type === 'all' ? 'all' : 'url',
-      urls: purge.value.type === 'all' ? [] : urls,
+      type: purge.value.type === 'url' ? 'url' : 'dir',
+      urls,
     });
     if (res?.code !== 0) throw new Error(res?.msg || '提交失败');
     const label = purge.value.type === 'all' ? '全站缓存' : `${urls.length} 个${purge.value.type === 'dir' ? '目录' : ' URL'}`;
