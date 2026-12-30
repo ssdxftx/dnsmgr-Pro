@@ -2,6 +2,18 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.10] - 2026-12-30
+
+### 修复
+
+- **GoEdge 线路查询**：`findAllNSRoutes` 改为传空对象，不再按集群/域名过滤，避免 GoEdge v1.3.x 返回空线路列表。
+- **Cloudflare URI 记录**：只修改目标时保留已有 `priority`/`weight`，不再回退为默认 `10/1`；显式填写“优先级 权重 目标”仍原样提交。
+- **新增记录占位 ID**：部分厂商返回 `'ok'` 而非真实 RecordId 时，不再继续用该值调用备注更新接口。
+
+### 验证
+
+- 后端 `tsc --noEmit`、`check:dns-providers`、`check:lowpriority` 通过。
+
 ## [1.39.9] - 2026-12-29
 
 ### 安全与权限
@@ -255,6 +267,7 @@ Aurora UI 整体替换旧版界面，并把此前登记在 `frontend/src/aurora/
 - 数据兼容：MariaDB 10.11 下 `check:mysql` 与 `check:cross`（SQLite → MySQL → SQLite）通过；`1.37.8` 真实库升级演练通过。
 - 浏览器巡检：`check:v2` 在真实后端与 mock 模式下各 43 条 `/v2` 路由通过。
 
+[1.39.10]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.10
 [1.39.9]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.9
 [1.39.8]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.8
 [1.39.7]: https://github.com/ssdxftx/dnsmgr-Pro/releases/tag/v1.39.7

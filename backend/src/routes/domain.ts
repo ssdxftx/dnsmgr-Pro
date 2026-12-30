@@ -1534,7 +1534,8 @@ export default async function domainRoutes(app: FastifyInstance) {
     const recordLine = line === undefined || line === null || line === '' ? defaultRecordLine(info.account.type) : String(line);
     const recordId = await provider.addDomainRecord(name, type, value, recordLine, Number(ttl || 600), mxOrDefault(mx), weight ?? null, remarkText);
     if (!recordId) return { code: -1, msg: provider.getError() };
-    if (remarkText && typeof (provider as any).updateDomainRecordRemark === 'function') {
+    // 部分厂商新增接口只返回 'ok'，不是真实 RecordId，不能继续拿它查/改备注。
+    if (recordId !== 'ok' && remarkText && typeof (provider as any).updateDomainRecordRemark === 'function') {
       await (provider as any).updateDomainRecordRemark(recordId, remarkText);
     }
     await bumpRecordCount(id, 1);

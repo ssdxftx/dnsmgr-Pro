@@ -1,6 +1,6 @@
 {
   "name": "dnsmgr-backend",
-  "version": "1.39.9",
+  "version": "1.39.10",
   "private": true,
   "type": "module",
   "scripts": {
@@ -32,6 +32,7 @@
     "check:p1-api": "tsx scripts/check-p1-api.ts",
     "check:p2-api": "tsx scripts/check-p2-api.ts",
     "check:p3-api": "tsx scripts/check-p3-api.ts",
+    "check:dns-providers": "tsx scripts/check-dns-provider-regressions.ts",
     "check:lowpriority": "tsx scripts/check-lowpriority.ts",
     "check:performance": "tsx scripts/check-performance.ts"
   },

@@ -355,7 +355,9 @@ export class GoEdgeDns implements DnsProvider {
         }
       }
       if (this.domainid) {
-        const data = await this.request('/NSRouteService/findAllNSRoutes', this.withUserId({ nsClusterId: this.nsClusterId, nsDomainId: Number(this.domainid) }));
+        // 上游要求空对象：按 cluster/domain 过滤在 GoEdge v1.3.x 会返回空，
+        // 导致 id:48 等线路编码没有显示名。
+        const data = await this.request('/NSRouteService/findAllNSRoutes', {});
         for (const route of data.nsRoutes || []) {
           if (!route?.code || map.has(route.code)) continue;
           map.set(route.code, route.name || route.code);

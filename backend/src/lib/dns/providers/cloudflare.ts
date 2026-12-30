@@ -152,6 +152,18 @@ export class CloudflareDns implements DnsProvider {
     // 暂停状态由名称后缀表达；编辑时沿用当前状态，避免提交剥离后的名称把记录静默启用。
     const current = await this.getDomainRecordInfo(RecordId);
     const paused = pausedState === undefined ? (current ? current.Status === '0' : false) : pausedState;
+    // URI 记录的列表/详情只保留 target。若用户没有重新填写「优先级 权重 目标」，
+    // 更新前取回原始 data，沿用现有 priority/weight，避免被 convertValue 的默认值 10/1 覆盖。
+    if (this.isUrlType(Type) && !this.parseUrlValue(Value)) {
+      const raw = await this.send('GET', '/zones/' + this.config.domainid + '/dns_records/' + RecordId);
+      const d = raw && raw.result && raw.result.data;
+      if (d && d.target !== undefined && d.target !== null) {
+        Value = `${d.priority ?? 10} ${d.weight ?? 1} ${String(Value ?? '').trim()}`;
+      } else if (current && this.isUrlType(current.Type)) {
+        this.error = '无法读取当前 URI 记录，已取消更新以避免丢失优先级/权重';
+        return false;
+      }
+    }
     const name = this.wireRecordName(Name, paused);
     const body: Record<string, any> = { name, type: this.convertType(Type), content: Value, proxied: Line === '1', ttl: Number(TTL), comment: Remark ?? null };
     if (Type === 'MX') body.priority = Number(MX);
@@ -217,14 +229,18 @@ export class CloudflareDns implements DnsProvider {
     return { service: labels[0], proto: labels[1], name: rest || '@' };
   }
 
+  private parseUrlValue(value: string): { priority: number; weight: number; target: string } | null {
+    const m = String(value ?? '').trim().match(/^(\d+)\s+(\d+)\s+(.+)$/s);
+    return m
+      ? { priority: Number(m[1]), weight: Number(m[2]), target: m[3].trim() }
+      : null;
+  }
+
   private convertValue(value: string, type: string, name?: string): Record<string, any> {
     if (this.isUrlType(type)) {
       // Cloudflare URI 记录要求 data.target；允许用户填写「优先级 权重 目标」，
       // 仅填写目标时使用 Cloudflare 的默认优先级和权重。
-      const m = value.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/s);
-      return m
-        ? { priority: Number(m[1]), weight: Number(m[2]), target: m[3].trim() }
-        : { priority: 10, weight: 1, target: value.trim() };
+      return this.parseUrlValue(value) ?? { priority: 10, weight: 1, target: String(value ?? '').trim() };
     }
     const arr = value.split(' ');
     if (type === 'SRV') {
