@@ -2,6 +2,28 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.11] - 2026-12-31
+
+### 安全与权限
+
+- **跨账户聚合隔离**：`insight`、`dashboard`、`pulse`、凭据概览、告警派生、任务健康、事故列表统一按 `permissionMatchesDomain` / 可见证书账户 / 用户私有账户收口，修复同名域名和共享账户数据串户。
+- **CDN 站点权限一致**：站点列表/详情按 `resolveCdnZoneAccess` 过滤部分授权并返回 `access`；站点级写操作、日志接口、`/sites/check`、创建站点与 `authAid` 回退逻辑统一。
+- **CDN 账户 zones**：`GET /api/cdn/accounts/:id/zones` 按 `cdnAccessForName` 过滤，不再向普通权限用户返回整账户所有 zone。
+- **域名分页**：非管理员域名列表按 `visibleDomainCondition` 精确下推，`pageTotal` 使用同条件计数，修复 offset 分页与同名跨账户串户。
+- **前端写权限**：`SiteWorkspace` 按站点 `access` 控制写操作；`Sites` 创建表单按 provider 映射 `type/area/instanceId/planId`，非管理员不请求 plan-instances。
+
+### 性能与一致性
+
+- `certIndex` 支持一层通配符并分块查询；`buildSites`/`buildSiteDetail` 减少重复账户/域名查询。
+- 凭据、证书、CDN 站点/域名等 IN 查询按 400 分块，避免 SQLite 参数上限。
+- `fetchAccountMap`、`dnsDomainNames` 分块；域名搜索 `truncated` 合并 provider 截断标记。
+- `DomainWorkspace` CSV 导出防止公式注入；`RulesPanel` 传递 zoneId。
+
+### 验证
+
+- 后端 `tsc --noEmit`、`check:pulse`、`check:sites`、`check:performance`、`check:taskday`、`check:credentials`、`check:alerts`、`check:activity`、`check:lowpriority`、`check:p0-api`、`check:p1-api`、`check:p2-api`、`check:p3-api` 通过。
+- 前端 `check:api`、`build` 通过。
+
 ## [1.39.10] - 2026-12-30
 
 ### 修复
