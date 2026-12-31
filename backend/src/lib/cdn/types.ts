@@ -125,7 +125,35 @@ export interface L4ProxyItem {
   [k: string]: any;
 }
 
-export interface CdnProvider {
+// 统一高级域名配置：各服务商只回填自身支持的字段，未实现的字段留空
+export interface AdvancedDomainConfig {
+  https?: boolean;
+  forceHttps?: boolean;
+  http2?: boolean;
+  http3?: boolean;
+  hsts?: boolean;
+  hstsMaxAge?: number;
+  tlsMinVersion?: string;
+  compression?: boolean;
+  ignoreQuery?: boolean;
+  followRedirect?: boolean;
+  originTimeout?: number;
+  originSni?: string;
+  ipRateLimit?: number;
+  areaBan?: string[];
+  urlAuth?: { type: string; key?: string; ttl?: number } | null;
+}
+
+export const ADVANCED_CONFIG_FIELDS = [
+  'https', 'forceHttps', 'http2', 'http3', 'hsts', 'hstsMaxAge', 'tlsMinVersion',
+  'compression', 'ignoreQuery', 'followRedirect', 'originTimeout', 'originSni',
+  'ipRateLimit', 'areaBan', 'urlAuth',
+] as const;
+
+export type AdvancedConfigField = (typeof ADVANCED_CONFIG_FIELDS)[number];
+
+// 按能力拆分的组合式接口：厂商按自身能力实现，CdnProvider 保持向后兼容
+export interface CdnCoreProvider {
   getError(): string;
   check(): Promise<boolean>;
   createDomain(domain: string, origin: string, originType: string, serviceArea: string, zoneId?: string | null): Promise<string | false>;
@@ -144,60 +172,48 @@ export interface CdnProvider {
   preheat?(urls: string[]): Promise<string | false>;
   getAccess?(domain: string): Promise<Record<string, any> | false>;
   setAccess?(domain: string, config: Record<string, any>): Promise<boolean>;
-  // 是否支持使用厂商提供的免费证书（如腾讯云 EdgeOne）
   supportsFreeCert?(): boolean;
-  // 为加速域名申请并部署平台免费证书
   applyFreeCert?(domain: string): Promise<FreeCertResult>;
-  // 检查免费证书申请结果，通过后完成部署
   checkFreeCert?(domain: string): Promise<FreeCertResult>;
-  // 返回站点级证书作用域（站点根域 + 通配符域名集），用于按站点申请一张通配符证书
   getCertScope?(domain: string): Promise<CertScope | false>;
-  // 生成自动部署任务计划（复用 CDN 账户密钥），证书签发/续签后由部署任务自动上传
   getCertDeployPlan?(domain: string, scope: CertScope): Promise<CertDeployPlan | false>;
-  // 查询加速域名在云端的当前证书配置（用于证书管理弹窗展示云端真实状态）
   getDomainCertInfo?(domain: string): Promise<DomainCertInfo | false>;
-  // 批量查询站点内多个加速域名的云端证书状态（一次拉取，站点工作台用）
   listDomainCertInfos?(domains: string[]): Promise<Record<string, DomainCertInfo> | false>;
+}
 
-  // ===== 站点生命周期（EO Zone / ESA Site）=====
-  // 创建站点/区域；EO: {name,type,area,planId}，ESA: {name,area(coverage),accessType,instanceId}
+// 统一高级域名配置与日志下载（传统 CDN 为主，EO/ESA 可按需实现）
+export interface CdnAdvancedConfigProvider {
+  getAdvancedConfig?(domain: string): Promise<Partial<AdvancedDomainConfig> | false>;
+  setAdvancedConfig?(domain: string, patch: Partial<AdvancedDomainConfig>): Promise<boolean>;
+  listDomainLogs?(domain: string, startTime: string, endTime: string, page?: number, size?: number): Promise<PagedResult<any> | false>;
+}
+
+export interface CdnSiteLifecycleProvider {
   createZone?(params: Record<string, any>): Promise<ZoneSummary | false>;
   deleteZone?(zoneId: string): Promise<boolean>;
   setZonePaused?(zoneId: string, paused: boolean): Promise<boolean>;
   getZonePaused?(zoneId: string): Promise<boolean | false>;
-  // 归属识别（EO IdentifyZone）：返回 Ascription 等
   identifyZone?(zoneName: string): Promise<Record<string, any> | false>;
-  // 归属/所有权验证（EO VerifyOwnership 用域名 / ESA VerifySite 用 SiteId）
   verifyOwnership?(zoneId: string, domain?: string): Promise<Record<string, any> | false>;
-  // 校验 CNAME 生效状态（EO CheckCnameStatus）
   checkCnameStatus?(zoneId: string, recordNames: string[]): Promise<any[] | false>;
-  // 站点 NS 列表（ESA GetSiteCurrentNS）
   getSiteNs?(zoneId: string): Promise<string[] | false>;
-  // 站点完整属性（ESA GetSite / EO DescribeZones + 名称独占 + 自定义 NS）
   getSiteProperties?(zoneId: string): Promise<Record<string, any> | false>;
-  // EO ModifyZone：接入方式 / 区域 / 同名站点标识 / 自定义 NS
   modifyZone?(zoneId: string, params: Record<string, any>): Promise<boolean>;
-  // EO 站点配置导出/导入/结果
   exportZoneConfig?(zoneId: string, types?: string[]): Promise<string | false>;
   importZoneConfig?(zoneId: string, content: string): Promise<string | false>;
   getZoneConfigImportResult?(zoneId: string, taskId: string): Promise<Record<string, any> | false>;
-  // 自定义 NS（ESA UpdateSiteVanityNS）
   updateSiteVanityNS?(zoneId: string, nsList: string[] | string): Promise<boolean>;
-  // 通用官方 API 执行器（阿里云 ESA 全量 OpenAPI）
   runEsaApi?(action: string, params: Record<string, any>): Promise<Record<string, any> | false>;
-  // 站点名校验（ESA CheckSiteName）
   checkSiteName?(siteName: string): Promise<{ passed: boolean; reason?: string } | false>;
-  // 接入类型 / 覆盖范围 / 站点名独占（ESA）
   updateSiteAccessType?(zoneId: string, accessType: string): Promise<boolean>;
   updateSiteCoverage?(zoneId: string, coverage: string): Promise<boolean>;
   updateSiteNameExclusive?(zoneId: string, enable: boolean): Promise<boolean>;
   getSiteNameExclusive?(zoneId: string): Promise<boolean | false>;
-  // 套餐实例列表（ESA ListUserRatePlanInstances / EO DescribePlans），供创建站点选择
   listPlanInstances?(): Promise<any[] | false>;
-  // 为未绑定套餐的站点绑定套餐（EO BindZoneToPlan）
   bindZoneToPlan?(zoneId: string, planId: string): Promise<boolean>;
+}
 
-  // ===== 源站组 / 负载均衡 =====
+export interface CdnOriginGroupProvider {
   listOriginGroups?(zoneId: string, page?: number, size?: number): Promise<PagedResult<OriginGroupItem> | false>;
   createOriginGroup?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   updateOriginGroup?(zoneId: string, groupId: string, params: Record<string, any>): Promise<boolean>;
@@ -206,27 +222,23 @@ export interface CdnProvider {
   createLoadBalancer?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   updateLoadBalancer?(zoneId: string, instanceId: string, params: Record<string, any>): Promise<boolean>;
   deleteLoadBalancer?(zoneId: string, instanceId: string): Promise<boolean>;
-  // 负载均衡下源站组健康状态（EO DescribeOriginGroupHealthStatus）
   getLoadBalancerHealth?(zoneId: string, instanceId: string): Promise<any[] | false>;
+}
 
-  // ===== 规则引擎 =====
-  // EO：规则引擎可选匹配项/动作元数据（DescribeRulesSetting）
+export interface CdnRuleEngineProvider {
   getRulesSetting?(): Promise<Record<string, any> | false>;
   listRules?(zoneId: string): Promise<RuleItem[] | false>;
-  // 规则较多时由服务端分页，避免一次拉全量再在前端切片
   listRulesPaged?(zoneId: string, page?: number, size?: number): Promise<PagedResult<RuleItem> | false>;
   createRule?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   updateRule?(zoneId: string, ruleId: string, params: Record<string, any>): Promise<boolean>;
   deleteRules?(zoneId: string, ruleIds: string[]): Promise<boolean>;
-  // EO：调整 L7 加速规则优先级（ModifyL7AccRulePriority，按数组顺序重排）
   setRulePriority?(zoneId: string, ruleIds: string[]): Promise<boolean>;
-  // EO：站点级自定义变量
   getZoneCustomVariables?(zoneId: string): Promise<Record<string, any> | false>;
   setZoneCustomVariables?(zoneId: string, params: Record<string, any>): Promise<boolean>;
-  // EO：规则引擎可用定制动作元数据
   getAvailableRuleActions?(): Promise<any[] | false>;
+}
 
-  // ===== EO 边缘函数 / KV =====
+export interface CdnEdgeFunctionProvider {
   listFunctions?(zoneId: string): Promise<any[] | false>;
   createFunction?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   updateFunction?(zoneId: string, functionId: string, params: Record<string, any>): Promise<boolean>;
@@ -251,8 +263,9 @@ export interface CdnProvider {
   kvPut?(zoneId: string, namespace: string, key: string, value: string, expiration?: number, ttl?: number): Promise<boolean>;
   kvDelete?(zoneId: string, namespace: string, keys: string[]): Promise<boolean>;
   kvList?(zoneId: string, namespace: string, prefix?: string, cursor?: string, limit?: number): Promise<Record<string, any> | false>;
+}
 
-  // ===== EO 版本管理 / API 防护 =====
+export interface CdnVersionApiProvider {
   listEnvironments?(zoneId: string): Promise<any[] | false>;
   listConfigGroupVersions?(zoneId: string, groupId: string, page?: number, size?: number): Promise<PagedResult<any> | false>;
   getConfigGroupVersionDetail?(zoneId: string, versionId: string): Promise<Record<string, any> | false>;
@@ -268,8 +281,9 @@ export interface CdnProvider {
   createApiResource?(zoneId: string, resource: Record<string, any>): Promise<string | false>;
   updateApiResource?(zoneId: string, resource: Record<string, any>): Promise<boolean>;
   deleteApiResource?(zoneId: string, id: string): Promise<boolean>;
+}
 
-  // ===== EO 日志服务 / 安全扩展 / 内容标识符 =====
+export interface CdnLogsProvider {
   listRealtimeLogTasks?(zoneId: string, page?: number, size?: number): Promise<PagedResult<any> | false>;
   createRealtimeLogTask?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   updateRealtimeLogTask?(zoneId: string, taskId: string, params: Record<string, any>): Promise<boolean>;
@@ -288,8 +302,6 @@ export interface CdnProvider {
   createContentIdentifier?(params: Record<string, any>): Promise<string | false>;
   updateContentIdentifier?(contentId: string, description: string): Promise<boolean>;
   deleteContentIdentifier?(contentId: string): Promise<boolean>;
-
-  // ===== EO 共享 CNAME / 别称域名 / 自定义响应页 =====
   listSharedCnames?(zoneId: string, page?: number, size?: number): Promise<PagedResult<any> | false>;
   createSharedCname?(zoneId: string, prefix: string, description?: string): Promise<string | false>;
   updateSharedCname?(zoneId: string, sharedCname: string, description?: string): Promise<boolean>;
@@ -304,12 +316,12 @@ export interface CdnProvider {
   createCustomErrorPage?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   updateCustomErrorPage?(zoneId: string, pageId: string, params: Record<string, any>): Promise<boolean>;
   deleteCustomErrorPage?(zoneId: string, pageId: string): Promise<boolean>;
-  // ESA：按规则类型（kind，如 RedirectRule）统一 List/Update/Create/Delete
   listRuleConfigs?(zoneId: string, kind: string, page?: number, size?: number): Promise<PagedResult<RuleItem> | false>;
   upsertRuleConfig?(zoneId: string, kind: string, params: Record<string, any>): Promise<boolean>;
   deleteRuleConfig?(zoneId: string, kind: string, configId: string): Promise<boolean>;
+}
 
-  // ===== 安全 =====
+export interface CdnSecurityProvider {
   listSecurityIpGroups?(zoneId: string): Promise<SecurityIpGroupItem[] | false>;
   createSecurityIpGroup?(zoneId: string, name: string, content: string[]): Promise<number | false>;
   updateSecurityIpGroup?(zoneId: string, groupId: number, name: string, content: string[], mode?: string): Promise<boolean>;
@@ -319,18 +331,17 @@ export interface CdnProvider {
   setDdosProtection?(zoneId: string, config: Record<string, any>): Promise<boolean>;
   getWafInfo?(zoneId: string): Promise<Record<string, any> | false>;
   setWafInfo?(zoneId: string, config: Record<string, any>): Promise<boolean>;
-  // EO 安全策略模板详情 / 删除 / 绑定关系 / 绑定解绑
   getWafTemplate?(zoneId: string, templateId: string): Promise<Record<string, any> | false>;
   deleteWafTemplate?(zoneId: string, templateId: string): Promise<boolean>;
   getWafTemplateBindings?(zoneId: string, templateIds: string[]): Promise<any[] | false>;
   bindWafTemplate?(zoneId: string, templateId: string, entities: string[], operate: string, overWrite?: boolean): Promise<boolean>;
-  // 源站防护（ESA / EO）
   getOriginProtection?(zoneId: string): Promise<Record<string, any> | false>;
   setOriginProtection?(zoneId: string, config: Record<string, any>): Promise<boolean>;
   confirmOriginAclUpdate?(zoneId: string): Promise<boolean>;
   getOriginAclFamilies?(zoneId: string): Promise<any[] | false>;
+}
 
-  // ===== 四层代理 =====
+export interface CdnL4Provider {
   listL4Proxies?(zoneId: string, page?: number, size?: number): Promise<PagedResult<L4ProxyItem> | false>;
   createL4Proxy?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   updateL4Proxy?(zoneId: string, proxyId: string, params: Record<string, any>): Promise<boolean>;
@@ -341,8 +352,9 @@ export interface CdnProvider {
   updateL4ProxyRules?(zoneId: string, proxyId: string, rules: any[]): Promise<boolean>;
   setL4ProxyRulesStatus?(zoneId: string, proxyId: string, ruleIds: string[], status: string): Promise<boolean>;
   deleteL4ProxyRules?(zoneId: string, proxyId: string, ruleIds: string[]): Promise<boolean>;
+}
 
-  // ===== 任务 / 配额 / 统计增强 =====
+export interface CdnTaskProvider {
   listPurgeTasks?(zoneId: string | null, page?: number, size?: number): Promise<PagedResult<any> | false>;
   listPrefetchTasks?(zoneId: string | null, page?: number, size?: number): Promise<PagedResult<any> | false>;
   getContentQuota?(zoneId: string): Promise<Record<string, any> | false>;
@@ -358,13 +370,13 @@ export interface CdnProvider {
   updateTieredCache?(zoneId: string, mode: string): Promise<boolean>;
   topAnalysis?(zoneIds: string[], startTime: string, endTime: string, metricName: string, limit?: number): Promise<any[] | false>;
   timingCacheData?(zoneIds: string[], startTime: string, endTime: string, metricNames: string[]): Promise<any[] | false>;
-  // EO：DDoS 攻击事件 / Top、L4 时序、IP 归属
   getDdosAttackEvents?(zoneIds: string[], startTime: string, endTime: string, limit?: number): Promise<any[] | false>;
   getDdosAttackTop?(zoneIds: string[], startTime: string, endTime: string, metricName: string, limit?: number): Promise<any[] | false>;
   getL4TimingData?(zoneIds: string[], startTime: string, endTime: string, metricNames: string[], interval?: string): Promise<any[] | false>;
   getIpRegion?(ips: string[]): Promise<any[] | false>;
+}
 
-  // ===== EO 多通道安全网关 =====
+export interface CdnMultiPathProvider {
   listMultiPathGatewayRegions?(zoneId: string): Promise<any[] | false>;
   listMultiPathGateways?(zoneId: string, page?: number, size?: number): Promise<PagedResult<any> | false>;
   createMultiPathGateway?(zoneId: string, params: Record<string, any>): Promise<string | false>;
@@ -382,8 +394,9 @@ export interface CdnProvider {
   refreshMultiPathGatewaySecretKey?(zoneId: string): Promise<boolean>;
   getMultiPathGatewayOriginAcl?(zoneId: string, gatewayId: string): Promise<Record<string, any> | false>;
   confirmMultiPathGatewayOriginAcl?(zoneId: string, gatewayId: string, version: number): Promise<boolean>;
+}
 
-  // ===== EO 边缘推理 =====
+export interface CdnInferenceProvider {
   listInferenceServices?(zoneId: string, page?: number, size?: number): Promise<PagedResult<any> | false>;
   createInferenceService?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   updateInferenceService?(zoneId: string, serviceId: string, params: Record<string, any>): Promise<boolean>;
@@ -398,8 +411,9 @@ export interface CdnProvider {
   createInferenceDomain?(zoneId: string, params: Record<string, any>): Promise<boolean>;
   operateInferenceDomain?(zoneId: string, params: Record<string, any>): Promise<boolean>;
   listInferenceHardwareSpecifications?(zoneId: string): Promise<any[] | false>;
+}
 
-  // ===== EO 即时转码 / 套餐计费 =====
+export interface CdnBillingProvider {
   listJitTranscodeTemplates?(zoneId: string, page?: number, size?: number): Promise<PagedResult<any> | false>;
   createJitTranscodeTemplate?(zoneId: string, params: Record<string, any>): Promise<string | false>;
   deleteJitTranscodeTemplates?(zoneId: string, templateIds: string[]): Promise<boolean>;
@@ -412,4 +426,21 @@ export interface CdnProvider {
   upgradePlan?(planId: string, planType: string, autoUseVoucher?: string): Promise<boolean>;
   destroyPlan?(planId: string): Promise<boolean>;
   increasePlanQuota?(planId: string, quotaType: string, quotaNumber: number): Promise<boolean>;
+}
+
+export interface CdnProvider
+  extends CdnCoreProvider,
+    CdnAdvancedConfigProvider,
+    CdnSiteLifecycleProvider,
+    CdnOriginGroupProvider,
+    CdnRuleEngineProvider,
+    CdnEdgeFunctionProvider,
+    CdnVersionApiProvider,
+    CdnLogsProvider,
+    CdnSecurityProvider,
+    CdnL4Provider,
+    CdnTaskProvider,
+    CdnMultiPathProvider,
+    CdnInferenceProvider,
+    CdnBillingProvider {
 }

@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { query, table } from '../db.js';
+import { getDriver, query, table } from '../db.js';
 import { safeFetch } from './netGuard.js';
 import { decryptText } from './secret.js';
 
@@ -159,13 +159,16 @@ async function flushDeliveryLogs(): Promise<void> {
         logs.flatMap((r) => [r.subId, r.event, r.status, r.httpStatus, r.error, r.durationMs]),
       );
     }
-    for (const [subId, value] of updates) {
-      await query(
-        `UPDATE ${table('event_subscription')}
-            SET last_status = ?, last_error = ?, last_sent_at = NOW()
-          WHERE id = ?`,
-        [value.ok ? 1 : 0, value.error, subId],
-      );
+    if (updates.length) {
+      const stmts = updates.map(([subId, value]) => ({
+        sql: `UPDATE ${table('event_subscription')}
+                 SET last_status = ?, last_error = ?, last_sent_at = NOW()
+               WHERE id = ?`,
+        params: [value.ok ? 1 : 0, value.error, subId],
+      }));
+      const driver: any = getDriver();
+      if (typeof driver.runWriteBatch === 'function') await driver.runWriteBatch(stmts);
+      else for (const st of stmts) await query(st.sql, st.params);
     }
   } catch (e: any) {
     console.error('[events] 投递记录批量写入失败:', e?.message || e);

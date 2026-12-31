@@ -42,11 +42,31 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
     const uid = Number(req.user?.uid || 0);
     // 事故复盘是全员可读的值班资料；写操作才按管理员/事故负责人限制。
     const rows: any[] = await query(`SELECT * FROM ${table('incident')} ORDER BY id DESC LIMIT 100`);
-    const allActions: any[] = await query(`SELECT * FROM ${table('incident_action')} ORDER BY id ASC`);
-    const allEvents: any[] = await query(`SELECT * FROM ${table('incident_event')} ORDER BY at ASC, id ASC`);
-    const actions = allActions;
-    const events = allEvents;
-    const states: any[] = await query(`SELECT * FROM ${table('alert_state')}`);
+    // 只取这 100 条事故相关的子表行与告警状态，避免明细表和历史状态整表进入内存
+    const incIds = rows.map((r) => Number(r.id)).filter((n) => n > 0);
+    const alertIdSet = new Set<number>();
+    for (const r of rows) {
+      for (const a of parseJson<number[]>(r.alert_ids_json, [])) {
+        const n = Number(a);
+        if (n > 0) alertIdSet.add(n);
+      }
+    }
+    const incActions: any[] = [];
+    const incEvents: any[] = [];
+    const states: any[] = [];
+    for (let i = 0; i < incIds.length; i += 400) {
+      const part = incIds.slice(i, i + 400);
+      const ph = part.map(() => '?').join(',');
+      incActions.push(...(await query<any>(`SELECT * FROM ${table('incident_action')} WHERE incident_id IN (${ph}) ORDER BY id ASC`, part).catch(() => [])));
+      incEvents.push(...(await query<any>(`SELECT * FROM ${table('incident_event')} WHERE incident_id IN (${ph}) ORDER BY at ASC, id ASC`, part).catch(() => [])));
+    }
+    const alertIdsAll = [...alertIdSet];
+    for (let i = 0; i < alertIdsAll.length; i += 400) {
+      const part = alertIdsAll.slice(i, i + 400);
+      states.push(...(await query<any>(`SELECT * FROM ${table('alert_state')} WHERE alert_id IN (${part.map(() => '?').join(',')})`, part).catch(() => [])));
+    }
+    const actions = incActions;
+    const events = incEvents;
     const stateByAlert = new Map(states.map((s) => [Number(s.alert_id), s]));
     const byIncActions = new Map<number, any[]>();
     for (const a of actions) {
@@ -100,15 +120,18 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
       } else {
         const certAccounts = await listVisibleAccounts('cert_account', req.user, ['id']).catch(() => []);
         const aids = certAccounts.map((a: any) => Number(a.id)).filter((n: number) => n > 0);
-        if (aids.length) {
-          depRows = await query(
+        for (let i = 0; i < aids.length; i += 400) {
+          const part = aids.slice(i, i + 400);
+          const chunk = await query<any>(
             `SELECT id, error, lasttime FROM ${table('cert_deploy')}
-              WHERE aid IN (${aids.map(() => '?').join(',')})
+              WHERE aid IN (${part.map(() => '?').join(',')})
                 AND error IS NOT NULL AND error <> '' AND lasttime >= ? AND lasttime <= ?
               ORDER BY lasttime DESC`,
-            [...aids, minStart, maxEnd],
+            [...part, minStart, maxEnd],
           ).catch(() => []);
+          depRows.push(...chunk);
         }
+        depRows.sort((a: any, b: any) => String(b.lasttime || '').localeCompare(String(a.lasttime || '')));
       }
       for (const w of windows) {
         jobsByIncident.set(

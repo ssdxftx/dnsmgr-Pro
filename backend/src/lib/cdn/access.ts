@@ -132,16 +132,20 @@ export async function resolveCdnZoneAccess(
   user: any,
   account: any,
   zoneId: string,
+  /** 调用方手里已有该 zone 的域名列表时直接传入，避免每个 zone 再查一次库（N+1） */
+  presetDomains?: Array<{ id?: number; aid?: number; name: string }>,
 ): Promise<CdnAccess | null> {
   if (!account || !zoneId) return null;
   if (account.visibility === 'private') {
     return Number(account.owner_uid) === Number(user?.uid) ? 'owner' : null;
   }
   if (checkLevel(user, 2)) return 'admin';
-  const rows: any[] = await query(
-    `SELECT id, aid, name FROM ${table('cdn_domain')} WHERE aid = ? AND zone_id = ?`,
-    [Number(account.id), zoneId],
-  );
+  const rows: any[] = presetDomains?.length
+    ? presetDomains
+    : await query(
+        `SELECT id, aid, name FROM ${table('cdn_domain')} WHERE aid = ? AND zone_id = ?`,
+        [Number(account.id), zoneId],
+      );
   if (!rows.length) return null;
   const accesses = await Promise.all(rows.map((row) => resolveCdnDomainAccess(user, row, account)));
   if (accesses.some((access) => !access)) return null;

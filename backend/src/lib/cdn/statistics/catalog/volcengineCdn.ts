@@ -1,0 +1,30 @@
+import type { ProviderCatalog } from './types.js';
+
+export const volcengineCdnCatalog: ProviderCatalog = {
+  route: 'volcengine_cdn',
+  name: '火山引擎 CDN',
+  icon: 'volcengine',
+  tone: 'info',
+  delayMinutes: 5,
+  siteScoped: false,
+  groups: ['overview', 'traffic', 'bandwidth', 'request', 'origin', 'status'],
+  filters: ['domain'],
+  basicKeys: ['flux', 'bw', 'bs_flux', 'req'],
+  metrics: [
+    { key: 'flux', group: 'traffic', unit: 'byte', agg: 'sum', chart: 'area', basic: true, api: { action: 'DescribeCdnData', metric: 'flux' } },
+    { key: 'bw', group: 'bandwidth', unit: 'bps', agg: 'max', chart: 'line', basic: true, api: { action: 'DescribeCdnData', metric: 'bandwidth' } },
+    { key: 'bs_flux', group: 'origin', unit: 'byte', agg: 'sum', chart: 'area', basic: true, api: { action: 'DescribeCdnOriginData', metric: 'flux' } },
+    { key: 'origin_bw', group: 'origin', unit: 'bps', agg: 'max', chart: 'line', api: { action: 'DescribeCdnOriginData', metric: 'bandwidth' } },
+    { key: 'req', group: 'request', unit: 'count', agg: 'sum', chart: 'line', basic: true, api: { action: 'DescribeCdnData', metric: 'pv' } },
+    { key: 'origin_req', group: 'request', unit: 'count', agg: 'sum', chart: 'line', api: { action: 'DescribeCdnOriginData', metric: 'pv' } },
+    { key: 'sc_2xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'edge', api: { action: 'DescribeCdnData', metric: 'status_2xx' } },
+    { key: 'sc_3xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'edge', api: { action: 'DescribeCdnData', metric: 'status_3xx' } },
+    { key: 'sc_4xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'edge', api: { action: 'DescribeCdnData', metric: 'status_4xx' } },
+    { key: 'sc_5xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'edge', api: { action: 'DescribeCdnData', metric: 'status_5xx' } },
+    { key: 'origin_sc_2xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'origin', api: { action: 'DescribeCdnOriginData', metric: 'status_2xx' } },
+    { key: 'origin_sc_3xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'origin', api: { action: 'DescribeCdnOriginData', metric: 'status_3xx' } },
+    { key: 'origin_sc_4xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'origin', api: { action: 'DescribeCdnOriginData', metric: 'status_4xx' } },
+    { key: 'origin_sc_5xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'origin', api: { action: 'DescribeCdnOriginData', metric: 'status_5xx' } },
+  ],
+  breakdowns: [{ key: 'domain', titleKey: 'statistics.top.domain', metricName: 'flux', unit: 'byte', limit: 10 }],
+};

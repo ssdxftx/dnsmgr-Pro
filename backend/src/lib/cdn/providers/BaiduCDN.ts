@@ -1,5 +1,5 @@
 import { BaiduCloud } from '../../clients/BaiduCloud.js';
-import type { CdnProvider, CdnDomainItem } from '../types.js';
+import type { CdnProvider, CdnDomainItem, AdvancedDomainConfig } from '../types.js';
 import { catalogPath, fileExtensions, normalizeValue, parsePathRule } from '../pathRule.js';
 import { mapPool } from '../../util.js';
 import { cachedDetail, credentialCacheId } from '../detailCache.js';
@@ -129,27 +129,47 @@ export class BaiduCDN implements CdnProvider {
   }
 
   async updateOrigin(domain: string, origin: string, originType: string, originHost: string, originProtocol: string, httpPort: number, httpsPort: number) {
-    const originList = origin
+    const hp = Number(httpPort) || 80;
+    const hsp = Number(httpsPort) || 443;
+    const proto = originProtocol === 'https' ? 'https' : originProtocol === 'follow' ? '*' : 'http';
+    const hosts = origin
       .split(';')
       .map((v) => v.trim())
       .filter((v) => v !== '')
-      .flatMap((v) => {
-        const host = v.replace(/^https?:\/\//, '').split(':')[0];
-        return [
-          { peer: `http://${host}:${httpPort || 80}`, backup: false, weight: 100 },
-          { peer: `https://${host}:${httpsPort || 443}`, backup: false, weight: 100 },
-        ];
-      });
-    const body: Record<string, any> = { origin: originList };
-    if (originHost) body.defaultHost = originHost;
-    if ((await this.call('PUT', `/v2/domain/${domain}/config`, { origin: '' }, body)) === false) return false;
+      .map((v) => v.replace(/^https?:\/\//, '').split(':')[0]);
 
-    const proto = originProtocol === 'https' ? 'https' : originProtocol === 'follow' ? '*' : 'http';
+    // 新版 originConfig 接口：逐源站指定类型、协议与端口
+    const originConfig = hosts.map((host) => {
+      const item: Record<string, any> = {
+        addr: host,
+        type: isIp(host) ? 'IP' : 'DOMAIN',
+        weight: 100,
+        upstreamProtocol: proto,
+        backup: false,
+        httpPort: hp,
+        httpsPort: hsp,
+      };
+      if (originHost) item.host = originHost;
+      return item;
+    });
+    let ok = await this.call('PUT', `/v2/domain/${domain}/config`, { originConfig: '' }, { originConfig });
+    if (ok === false) {
+      // 新版校验不通过时回退旧版 ?origin，避免多域名源站等场景回归失败
+      const originList = hosts.flatMap((host) => [
+        { peer: `http://${host}:${hp}`, backup: false, weight: 100 },
+        { peer: `https://${host}:${hsp}`, backup: false, weight: 100 },
+      ]);
+      const legacy: Record<string, any> = { origin: originList };
+      if (originHost) legacy.defaultHost = originHost;
+      ok = await this.call('PUT', `/v2/domain/${domain}/config`, { origin: '' }, legacy);
+      if (ok === false) return false;
+    }
+
     return (await this.call('PUT', `/v2/domain/${domain}/config`, { originProtocol: '' }, { originProtocol: { value: proto } })) !== false;
   }
 
   async setCacheRules(domain: string, rules: any[]) {
-    const cacheTTL = rules
+    const cacheTtl = rules
       .map((r, idx) => {
         const parsed = parsePathRule(r?.path);
         const ttl = Math.max(0, Number(r?.ttl) || 0);
@@ -167,10 +187,10 @@ export class BaiduCDN implements CdnProvider {
           type = 'path';
           value = catalogPath(parsed.value) + '/';
         }
-        return { type, value, ttl, weight: rules.length - idx };
+        return { type, value, ttl, weight: rules.length - idx, overrideOrigin: true };
       })
       .filter(Boolean);
-    return (await this.call('PUT', `/v2/domain/${domain}/config`, { cacheTtl: '' }, { cacheTTL })) !== false;
+    return (await this.call('PUT', `/v2/domain/${domain}/config`, { cacheTtl: '' }, { cacheTtl })) !== false;
   }
 
   async setHttps(domain: string, enabled: boolean, forceRedirect: boolean) {
@@ -190,7 +210,11 @@ export class BaiduCDN implements CdnProvider {
   }
 
   async purge(urls: string[], type: 'url' | 'dir'): Promise<string | false> {
-    const tasks = type === 'dir' ? urls.map((u) => ({ directory: u })) : urls.map((u) => ({ url: u }));
+    // 目录刷新任务项为 { url, type: 'directory' }，且目录 URL 必须以 / 结尾
+    const tasks =
+      type === 'dir'
+        ? urls.map((u) => ({ url: /\/$/.test(u) ? u : u + '/', type: 'directory' }))
+        : urls.map((u) => ({ url: u }));
     const data = await this.call('POST', '/v2/cache/purge', null, { tasks });
     if (data === false) return false;
     return (data && data.id) ? String(data.id) : 'ok';
@@ -200,6 +224,126 @@ export class BaiduCDN implements CdnProvider {
     const data = await this.call('POST', '/v2/cache/prefetch', null, { tasks: urls.map((u) => ({ url: u })) });
     if (data === false) return false;
     return (data && data.id) ? String(data.id) : 'ok';
+  }
+
+
+  // ===== 统一高级域名配置（百度云按 ?https / ?hsts / ?follow302 分组读写）=====
+  async getAdvancedConfig(domain: string): Promise<Partial<AdvancedDomainConfig> | false> {
+    const httpsRes = await this.call('GET', `/v2/domain/${domain}/config`, { https: '' });
+    if (!httpsRes) return false;
+    const h = (httpsRes as any).https || {};
+    const out: Partial<AdvancedDomainConfig> = {
+      https: h.enabled === true,
+      forceHttps: h.httpRedirect === true,
+      http2: h.http2Enabled === true,
+    };
+    if (Array.isArray(h.sslProtocols) && h.sslProtocols.length) out.tlsMinVersion = String(h.sslProtocols[0]);
+    const hstsRes: any = await this.call('GET', `/v2/domain/${domain}/config`, { hsts: '' });
+    if (hstsRes && hstsRes !== false) {
+      const hs = hstsRes.hsts || {};
+      const days = Number(hs.maxAge ?? -1);
+      out.hsts = days >= 0;
+      if (days >= 0) out.hstsMaxAge = days * 86400;
+    }
+    // 回源跟随 302 有独立配置分组：GET /v2/domain/{domain}/config?follow302
+    const followRes: any = await this.call('GET', `/v2/domain/${domain}/config`, { follow302: '' });
+    if (followRes && followRes !== false && followRes.follow302 !== undefined) {
+      out.followRedirect = followRes.follow302 === true;
+    }
+    return out;
+  }
+
+  async setAdvancedConfig(domain: string, patch: Partial<AdvancedDomainConfig>): Promise<boolean> {
+    if (!patch || typeof patch !== 'object') return false;
+    let touched = 0;
+    if (
+      patch.https !== undefined || patch.forceHttps !== undefined || patch.http2 !== undefined ||
+      patch.tlsMinVersion !== undefined
+    ) {
+      const cur: any = await this.call('GET', `/v2/domain/${domain}/config`, { https: '' });
+      if (cur === false) return false;
+      const https: Record<string, any> = { ...((cur as any).https || {}) };
+      if (patch.https !== undefined) https.enabled = !!patch.https;
+      if (patch.forceHttps !== undefined) {
+        https.httpRedirect = !!patch.forceHttps;
+        if (patch.forceHttps) https.httpRedirectCode = 301;
+      }
+      if (patch.http2 !== undefined) https.http2Enabled = !!patch.http2;
+      if (patch.tlsMinVersion !== undefined) {
+        const v = String(patch.tlsMinVersion || '').trim();
+        https.sslProtocols = v ? [v] : [];
+      }
+      if ((await this.call('PUT', `/v2/domain/${domain}/config`, { https: '' }, { https })) === false) return false;
+      touched++;
+    }
+    if (patch.hsts !== undefined || patch.hstsMaxAge !== undefined) {
+      const sec = Math.max(0, Math.floor(Number(patch.hstsMaxAge ?? 31536000) || 0));
+      const days = sec > 0 ? Math.max(1, Math.round(sec / 86400)) : 0;
+      const on = patch.hsts === undefined ? true : !!patch.hsts;
+      const hsts = { maxAge: on ? days : -1, includeSubDomains: false, preload: false };
+      if ((await this.call('PUT', `/v2/domain/${domain}/config`, { hsts: '' }, { hsts })) === false) return false;
+      touched++;
+    }
+    if (patch.followRedirect !== undefined) {
+      if ((await this.call('PUT', `/v2/domain/${domain}/config`, { follow302: '' }, { follow302: !!patch.followRedirect })) === false) return false;
+      touched++;
+    }
+    if (!touched) {
+      this.error = '没有可下发的百度智能云 CDN 高级配置字段';
+      return false;
+    }
+    return true;
+  }
+
+  // ===== 刷新 / 预热任务与日志下载 =====
+  private taskRange() {
+    const end = new Date();
+    const start = new Date(end.getTime() - 24 * 3600_000);
+    return { startTime: start.toISOString(), endTime: end.toISOString() };
+  }
+
+  // 百度按时间范围查询单次最多返回 100 条，需按 nextMarker 翻页拉取后再本地分页
+  private async fetchAllTasks(path: string, cap = 1000): Promise<any[] | false> {
+    const out: any[] = [];
+    let marker = '';
+    for (let i = 0; i < 20 && out.length < cap; i++) {
+      const query: Record<string, any> = { ...this.taskRange() };
+      if (marker) query.marker = marker;
+      const data: any = await this.call('GET', path, query);
+      if (!data) return out.length ? out : false;
+      const detail = Array.isArray(data.details) ? data.details : [];
+      out.push(...detail);
+      if (!data.isTruncated || !data.nextMarker || !detail.length) break;
+      marker = String(data.nextMarker);
+    }
+    return out.slice(0, cap);
+  }
+
+  async listPurgeTasks(_zoneId: string | null, page = 1, size = 20) {
+    const all = await this.fetchAllTasks('/v2/cache/purge');
+    if (all === false) return false;
+    const list = all.slice((page - 1) * size, page * size);
+    return { total: all.length, list };
+  }
+
+  async listPrefetchTasks(_zoneId: string | null, page = 1, size = 20) {
+    const all = await this.fetchAllTasks('/v2/cache/prefetch');
+    if (all === false) return false;
+    const list = all.slice((page - 1) * size, page * size);
+    return { total: all.length, list };
+  }
+
+  async listDomainLogs(domain: string, startTime: string, endTime: string, page = 1, size = 20) {
+    const data: any = await this.call('POST', '/v2/log/list', null, {
+      startTime,
+      endTime,
+      domains: [domain],
+      pageNo: page,
+      pageSize: size,
+    });
+    if (!data) return false;
+    const list = data.urls || [];
+    return { total: Number(data.totalCount || list.length), list };
   }
 
   async getAccess(domain: string): Promise<Record<string, any> | false> {

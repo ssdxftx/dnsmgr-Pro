@@ -2605,6 +2605,88 @@ export const deployConfig: Record<string, any> = {
       }
     }
   },
+  "cdnetworks": {
+    "name": "CDNetworks",
+    "class": 2,
+    "icon": "wangsu.ico",
+    "desc": "支持部署到 CDNetworks CDN / CDN Pro，并管理云端证书",
+    "note": "与网宿科技同源，共用 CDN Pro 与证书管理接口协议；API 域名为 api.cdnetworks.com。",
+    "inputs": {
+      "username": {
+        "name": "账号",
+        "type": "input",
+        "placeholder": "",
+        "required": true
+      },
+      "apiKey": {
+        "name": "APIKEY",
+        "type": "input",
+        "placeholder": "在 CDNetworks 控制台申请",
+        "required": true
+      },
+      "spKey": {
+        "name": "特殊KEY",
+        "type": "input",
+        "placeholder": "特殊场景下才需要使用的APIKEY，留空默认同APIKEY"
+      },
+      "proxy": {
+        "name": "使用代理服务器",
+        "type": "radio",
+        "options": [
+          "否",
+          "是"
+        ],
+        "value": "0"
+      }
+    },
+    "taskinputs": {
+      "product": {
+        "name": "要部署的产品",
+        "type": "select",
+        "options": [
+          {
+            "value": "cdn",
+            "label": "CDN"
+          },
+          {
+            "value": "cdnpro",
+            "label": "CDN Pro"
+          },
+          {
+            "value": "cdnpro_certificate",
+            "label": "CDN Pro证书管理"
+          },
+          {
+            "value": "certificate",
+            "label": "证书管理"
+          }
+        ],
+        "value": "cdn",
+        "required": true
+      },
+      "domains": {
+        "name": "绑定的域名",
+        "type": "input",
+        "show": "product=='cdn'",
+        "placeholder": "多个域名可使用,分隔",
+        "required": true
+      },
+      "domain": {
+        "name": "绑定的域名",
+        "type": "input",
+        "show": "product=='cdnpro'",
+        "placeholder": "不支持输入多个域名",
+        "required": true
+      },
+      "cert_id": {
+        "name": "证书ID",
+        "type": "input",
+        "show": "product=='certificate'||product=='cdnpro_certificate'",
+        "placeholder": "",
+        "required": true
+      }
+    }
+  },
   "baishan": {
     "name": "白山云",
     "class": 2,

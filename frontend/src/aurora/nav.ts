@@ -75,6 +75,7 @@ export const SECTIONS: NavSection[] = [
     icon: LayersOutline,
     items: [
       { label: '域名', path: '/v2/domains', icon: GlobeOutline, ready: true, count: 0 },
+      { label: '加速域名', path: '/v2/cdn-domains', icon: GlobeOutline, ready: true, count: 0 },
       { label: '站点', path: '/v2/sites', icon: CloudOutline, ready: true, count: 0 },
       { label: '站点策略', path: '/v2/site-rules', icon: ExtensionPuzzleOutline, ready: true },
       { label: '边缘任务', path: '/v2/edge-tasks', icon: CloudDownloadOutline, ready: true },
@@ -95,6 +96,7 @@ export const SECTIONS: NavSection[] = [
       { label: '域名解析', path: '/v2/providers?cap=dns', icon: GlobeOutline },
       { label: '加速与边缘', path: '/v2/providers?cap=cdn', icon: FlashOutline },
       { label: '证书颁发', path: '/v2/providers?cap=ca', icon: ShieldCheckmarkOutline },
+      { label: 'ESA 接口控制台', path: '/v2/esa-console', icon: CloudOutline },
       { label: '部署账户', path: '/v2/deploy-accounts', icon: KeyOutline, ready: true },
       { label: '对象存储', path: '/v2/providers?cap=storage', icon: ServerOutline },
     ],
@@ -185,6 +187,8 @@ export function sectionOf(path: string, sectionQuery?: string): NavSection {
   if (path.startsWith('/v2/graph')) return SECTIONS[1];
   if (path.startsWith('/v2/domains')) return SECTIONS[1];
   if (path.startsWith('/v2/sites')) return SECTIONS[1];
+  if (path.startsWith('/v2/cdn-domains')) return SECTIONS[1];
+  if (path.startsWith('/v2/esa-console')) return SECTIONS[2];
   if (path.startsWith('/v2/site-rules')) return SECTIONS[1];
   if (path.startsWith('/v2/edge-tasks')) return SECTIONS[1];
   if (path.startsWith('/v2/certificates')) return SECTIONS[1];

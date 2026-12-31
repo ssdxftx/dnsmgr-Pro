@@ -362,19 +362,32 @@ export interface SitesStats {
   metricsAvailable: boolean;
 }
 
-async function visibleDomains(user: any): Promise<any[]> {
+async function visibleDomains(user: any, narrow?: { aid?: number; zoneId?: string }): Promise<any[]> {
   const accounts = await listCdnAccountsForUser(user, ['id', 'name', 'type']);
-  const ids = accounts.map((a: any) => Number(a.id)).filter((n: number) => n > 0);
+  let ids = accounts.map((a: any) => Number(a.id)).filter((n: number) => n > 0);
+  if (narrow?.aid) ids = ids.filter((id) => id === Number(narrow.aid));
   if (!ids.length) return [];
   const filter = await cdnDomainFilter(user);
-  const rows = await query<any>(
-    `SELECT id, aid, did, name, route, zone_id, origin, origin_type, origin_protocol,
-            http_port, https_port, service_area, cname, dns_record, status, https_enabled, addtime
-       FROM ${table('cdn_domain')}
-      WHERE aid IN (${ids.map(() => '?').join(',')})${filter.sql ? ` AND ${filter.sql}` : ''}
-      ORDER BY aid ASC, zone_id ASC, id ASC`,
-    [...ids, ...filter.params],
-  );
+  const extra: string[] = [];
+  const extraParams: any[] = [];
+  if (narrow?.zoneId) {
+    extra.push('AND zone_id = ?');
+    extraParams.push(String(narrow.zoneId));
+  }
+  // 账户多时一次性 IN 会超过 SQLite 的绑定参数上限（999），分块查询再合并
+  const rows: any[] = [];
+  for (let i = 0; i < ids.length; i += 400) {
+    const part = ids.slice(i, i + 400);
+    const chunk = await query<any>(
+      `SELECT id, aid, did, name, route, zone_id, origin, origin_type, origin_protocol,
+              http_port, https_port, service_area, cname, dns_record, status, https_enabled, addtime
+         FROM ${table('cdn_domain')}
+        WHERE aid IN (${part.map(() => '?').join(',')})${filter.sql ? ` AND ${filter.sql}` : ''}${extra.join(' ')}
+        ORDER BY aid ASC, zone_id ASC, id ASC`,
+      [...part, ...filter.params, ...extraParams],
+    );
+    rows.push(...chunk);
+  }
   return rows;
 }
 
@@ -415,7 +428,7 @@ export async function buildSites(
     const route = String(first.route || acct?.type || '');
     // 站点级接口要求整个 zone 的域名都可访问；只有部分域名授权时，
     // 列表也不能把它当成一个可进入的站点，否则与 /accounts/:aid/sites 的 404 口径不一致。
-    const access = await resolveCdnZoneAccess(user, acct, String(first.zone_id || ''));
+    const access = await resolveCdnZoneAccess(user, acct, String(first.zone_id || ''), domains);
     if (!access) continue;
     domainCount += domains.length;
 
@@ -518,10 +531,9 @@ export async function buildSiteDetail(
   const acct = (accounts as any[]).find((a) => Number(a.id) === parsed.aid);
   if (!acct) return null;
 
-  const rows = await visibleDomains(user);
-  const domains = rows.filter((r) => Number(r.aid) === parsed.aid && String(r.zone_id || '') === parsed.zoneId);
+  const domains = await visibleDomains(user, { aid: parsed.aid, zoneId: parsed.zoneId });
   if (!domains.length) return null;
-  const zoneAccess = await resolveCdnZoneAccess(user, acct, parsed.zoneId);
+  const zoneAccess = await resolveCdnZoneAccess(user, acct, parsed.zoneId, domains);
   if (!zoneAccess) return null;
   const dnsNames = await dnsDomainNames(domains.map((d) => Number(d.did || 0)));
   const cachedName = cachedZoneNames([acct]).get(key) || '';
@@ -532,11 +544,15 @@ export async function buildSiteDetail(
   const dids = domains.map((d) => Number(d.id)).filter((n) => n > 0);
   let cacheRows: any[] = [];
   try {
-    cacheRows = await query<any>(
-      `SELECT id, did, path, ttl FROM ${table('cdn_cache_rule')}
-        WHERE did IN (${dids.map(() => '?').join(',')}) ORDER BY ttl ASC, id ASC`,
-      dids,
-    );
+    for (let i = 0; i < dids.length; i += 400) {
+      const part = dids.slice(i, i + 400);
+      const chunk = await query<any>(
+        `SELECT id, did, path, ttl FROM ${table('cdn_cache_rule')}
+          WHERE did IN (${part.map(() => '?').join(',')}) ORDER BY ttl ASC, id ASC`,
+        part,
+      );
+      cacheRows.push(...chunk);
+    }
   } catch {
     cacheRows = [];
   }
@@ -568,13 +584,20 @@ export async function buildSiteDetail(
   let events: any[] = [];
   try {
     const admin = checkLevel(user, 2);
-    const logs = await query<any>(
-      `SELECT addtime, action, summary, result, target_name
-         FROM ${table('audit_log')}
-        WHERE target_name IN (${names.map(() => '?').join(',')})${admin ? '' : ' AND uid = ?'}
-        ORDER BY addtime DESC, id DESC LIMIT 20`,
-      admin ? names : [...names, user.uid],
-    );
+    let logs: any[] = [];
+    for (let i = 0; i < names.length; i += 400) {
+      const part = names.slice(i, i + 400);
+      const chunk = await query<any>(
+        `SELECT addtime, action, summary, result, target_name
+           FROM ${table('audit_log')}
+          WHERE target_name IN (${part.map(() => '?').join(',')})${admin ? '' : ' AND uid = ?'}
+          ORDER BY addtime DESC, id DESC LIMIT 20`,
+        admin ? part : [...part, user.uid],
+      );
+      logs.push(...chunk);
+    }
+    logs.sort((a, b) => String(b.addtime || '').localeCompare(String(a.addtime || '')));
+    logs = logs.slice(0, 20);
     // 按 addtime 倒序，不是按 id：补录/导入的历史数据 id 与时间顺序经常对不上
     events = logs.map((l) => ({
       time: String(l.addtime || ''),

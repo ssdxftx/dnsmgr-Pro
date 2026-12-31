@@ -21,7 +21,8 @@ export default async function auditRoutes(app: FastifyInstance) {
   app.get('/api/audit/logs', auth, async (req: any) => {
     const q = req.query || {};
     const limit = Math.min(100, Math.max(1, Number(q.limit) || 20));
-    const offset = Math.max(0, Number(q.offset) || 0);
+    // 深分页上限：审计表按时间索引，翻到上万里之后没有意义且会拖慢数据库
+    const offset = Math.min(10000, Math.max(0, Number(q.offset) || 0));
     const now = new Date();
     const defStart = new Date(now.getTime() - 7 * 86400_000);
 
@@ -196,34 +197,49 @@ export default async function auditRoutes(app: FastifyInstance) {
       where += ' AND uid = ?';
       params.push(Number(req.user.uid));
     }
-    const rows = await query<any>(
-      `SELECT uid, username, action, addtime FROM ${table('audit_log')}${where} ORDER BY id DESC LIMIT 50000`,
+    // 聚合下推到 SQL：substr 在 SQLite 与 MySQL 上语法一致，避免把 5 万行日志读进 Node 内存
+    const bucketRows = await query<any>(
+      `SELECT substr(addtime, 1, 10) AS d, substr(addtime, 12, 2) AS h, COUNT(*) AS c
+         FROM ${table('audit_log')}${where} GROUP BY substr(addtime, 1, 10), substr(addtime, 12, 2)`,
       params,
     );
-
     const idx = new Map(keys.map((k, i) => [k, i]));
     const hours: number[][] = keys.map(() => Array.from({ length: 24 }, () => 0));
-    const users = new Map<number, any>();
-    const actions = new Map<string, number>();
-
-    for (const r of rows) {
-      const s = String(r.addtime || '');
-      const i = idx.get(s.slice(0, 10));
-      if (i === undefined) continue;
-      const h = Number(s.slice(11, 13));
-      if (Number.isFinite(h) && h >= 0 && h < 24) hours[i][h] += 1;
-      const act = String(r.action || '');
-      if (act) actions.set(act, (actions.get(act) || 0) + 1);
-      const uid = Number(r.uid || 0);
-      if (!uid) continue;
-      const prev = users.get(uid) || { uid, name: String(r.username || '未知'), role: '', count: 0, last: '' };
-      prev.count += 1;
-      if (s > prev.last) prev.last = s;
-      users.set(uid, prev);
+    let totalRows = 0;
+    for (const r of bucketRows) {
+      const i = idx.get(String(r.d || ''));
+      const h = Number(r.h);
+      const c = Number(r.c || 0);
+      totalRows += c;
+      if (i === undefined || !Number.isFinite(h) || h < 0 || h >= 24) continue;
+      hours[i][h] += c;
     }
 
-    // 角色一次查表补齐：审计表只存 username，等级在 user 表里
-    const uids = [...users.keys()];
+    const actionRows = await query<any>(
+      `SELECT action, COUNT(*) AS c FROM ${table('audit_log')}${where} AND action <> '' GROUP BY action ORDER BY c DESC LIMIT 6`,
+      params,
+    );
+    const userRows = await query<any>(
+      `SELECT uid, username, COUNT(*) AS c, MAX(addtime) AS last
+         FROM ${table('audit_log')}${where} AND uid <> 0 GROUP BY uid, username ORDER BY c DESC LIMIT 20`,
+      params,
+    );
+    const users = new Map<number, any>();
+    for (const r of userRows) {
+      const uid = Number(r.uid || 0);
+      if (!uid) continue;
+      const prev = users.get(uid);
+      if (!prev) {
+        users.set(uid, { uid, name: String(r.username || '未知'), role: '', count: Number(r.c || 0), last: String(r.last || '') });
+      } else {
+        prev.count += Number(r.c || 0);
+        if (String(r.last || '') > prev.last) prev.last = String(r.last || '');
+      }
+    }
+    const topUsers = [...users.values()].sort((a, b) => b.count - a.count).slice(0, 5);
+
+    // 角色一次查表补齐：审计表只存 username，等级在 user 表里；ID 数量有限（前 5）不需要分块
+    const uids = topUsers.map((u) => u.uid);
     if (uids.length) {
       const us = await query<any>(
         `SELECT id, level, is_super FROM ${table('user')} WHERE id IN (${uids.map(() => '?').join(',')})`,
@@ -231,19 +247,16 @@ export default async function auditRoutes(app: FastifyInstance) {
       );
       const role = new Map<number, string>();
       for (const u of us) role.set(Number(u.id), Number(u.level) >= 2 || Number(u.is_super) === 1 ? '管理员' : '运维');
-      for (const [id, v] of users) v.role = role.get(id) || '';
+      for (const u of topUsers) u.role = role.get(u.uid) || '';
     }
 
     return {
       code: 0,
       data: {
         days: metas.map((m, i) => ({ ...m, hours: hours[i] })),
-        users: [...users.values()].sort((a, b) => b.count - a.count).slice(0, 5),
-        actions: [...actions.entries()]
-          .map(([action, count]) => ({ action, count }))
-          .sort((a, b) => b.count - a.count)
-          .slice(0, 6),
-        truncated: rows.length >= 50000,
+        users: topUsers,
+        actions: actionRows.map((r) => ({ action: String(r.action || ''), count: Number(r.c || 0) })),
+        truncated: totalRows >= 50000,
       },
     };
   });

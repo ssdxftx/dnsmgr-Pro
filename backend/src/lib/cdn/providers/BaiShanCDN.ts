@@ -39,20 +39,31 @@ export class BaiShanCDN implements CdnProvider {
   }
 
   async check() {
-    return (await this.call('GET', '/v2/domain')) !== false;
+    return (await this.call('GET', '/v2/domain/list', { page_number: 1, page_size: 1 })) !== false;
   }
 
   private async query(domain: string): Promise<any | false> {
     const data = await this.call('GET', '/v2/domain', { domains: domain });
-    if (!data || !Array.isArray(data) || !data.length) return false;
-    return data[0];
+    if (!data) return false;
+    if (Array.isArray(data)) return data[0] || false;
+    if (typeof data === 'object' && data.domain) return data;
+    return false;
   }
 
+  // 域名列表为分页接口：GET /v2/domain/list?page_number=&page_size=，返回 data.list / data.total_number
   private async listAll(): Promise<any[] | false> {
-    const data = await this.call('GET', '/v2/domain');
-    if (!data) return false;
-    if (Array.isArray(data)) return data;
-    return [];
+    const out: any[] = [];
+    const pageSize = 100;
+    for (let page = 1; page <= 200; page++) {
+      const data = await this.call('GET', '/v2/domain/list', { page_number: page, page_size: pageSize });
+      if (data === false) return false;
+      const list = Array.isArray(data) ? data : Array.isArray(data?.list) ? data.list : [];
+      out.push(...list);
+      const total = Number((!Array.isArray(data) && data?.total_number) || 0);
+      if (list.length < pageSize) break;
+      if (total > 0 && out.length >= total) break;
+    }
+    return out;
   }
 
   async createDomain(domain: string, origin: string, originType: string, serviceArea: string): Promise<string | false> {
@@ -65,7 +76,7 @@ export class BaiShanCDN implements CdnProvider {
         origin_host: { host: domain },
       },
     };
-    if (!(await this.call('POST', '/v2/domain', null, body))) return false;
+    if ((await this.call('POST', '/v2/domain', null, body)) === false) return false;
     // 创建后 CNAME 由上游异步分配：立即查一次，短暂等待后再查一次即可。
     // 原来 10 次 × 1 秒的同步轮询会让批量接入 50 个域名阻塞约 500 秒。
     for (let i = 0; i < 2; i++) {
@@ -166,7 +177,11 @@ export class BaiShanCDN implements CdnProvider {
 
   async setHttps(domain: string, enabled: boolean, forceRedirect: boolean) {
     const info = await this.query(domain);
-    const certId = info?.config?.https?.cert_id || 0;
+    const certId = info?.config?.https?.cert_id || info?.config?.https?.certId || info?.cert_id || 0;
+    if (enabled && !certId) {
+      this.error = '该域名未绑定证书，请先部署证书后再开启 HTTPS';
+      return false;
+    }
     const https: Record<string, any> = {
       cert_id: enabled ? certId : 0,
       http2: 'off',
@@ -212,14 +227,15 @@ export class BaiShanCDN implements CdnProvider {
     const refererMode = config.referer_mode || 'off';
     const refererType = refererMode === 'blacklist' ? 1 : refererMode === 'whitelist' ? 2 : 0;
     const cfg: Record<string, any> = {};
+    // 删除配置接口要求把 domains / config 放在请求体（token 同时走 query 与 body）
     if (refererType === 0) {
-      if ((await this.call('DELETE', '/v2/domain/config', null, { domains: domain, config: ['referer'] })) === false) return false;
+      if ((await this.call('DELETE', '/v2/domain/config', { domains: domain }, { domains: domain, config: ['referer'] })) === false) return false;
     } else {
       cfg.referer = { type: refererType, list: config.referer_list || [], allow_empty: (config.referer_list || []).length === 0 };
     }
     const ipMode = config.ip_mode || 'off';
     if (ipMode === 'off') {
-      if ((await this.call('DELETE', '/v2/domain/config', null, { domains: domain, config: ['ip_black_list', 'ip_white_list'] })) === false) return false;
+      if ((await this.call('DELETE', '/v2/domain/config', { domains: domain }, { domains: domain, config: ['ip_black_list', 'ip_white_list'] })) === false) return false;
     } else if (ipMode === 'blacklist') {
       cfg.ip_black_list = { list: config.ip_list || [], mode: 'cover' };
     } else if (ipMode === 'whitelist') {

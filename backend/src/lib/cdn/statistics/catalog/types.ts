@@ -53,7 +53,7 @@ export interface BreakdownDef {
 export interface ProviderCatalog {
   route: string;
   name: string;
-  icon: 'tencent' | 'aliyun' | 'cloudflare';
+  icon: string;
   tone: 'primary' | 'info' | 'success' | 'warning';
   metrics: MetricDef[];
   groups: MetricGroup[];

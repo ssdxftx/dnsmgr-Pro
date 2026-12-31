@@ -561,11 +561,7 @@
             <label>静默范围</label>
             <div class="control">
               <select v-model="silence.target">
-                <option>全部告警</option>
-                <option>证书</option>
-                <option value="解析">解析记录</option>
-                <option>站点</option>
-                <option value="账户">解析账户</option>
+                <option v-for="opt in silenceOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
               </select>
             </div>
           </div>
@@ -748,7 +744,20 @@ const handoffEl = ref<HTMLElement | null>(null);
 
 const swap = reactive({ offset: 1, withWho: '', reason: '' });
 const shiftDraft = reactive({ offset: 0, role: 'primary' as ShiftRole, username: '' });
-const silence = reactive({ target: '全部告警', minutes: 60, reason: '' });
+const silence = reactive({ target: '证书', minutes: 60, reason: '' });
+
+// 「全部告警」是全局静默，后端只允许管理员设置；普通用户只能按类别静默。
+const SILENCE_CATEGORIES = [
+  { value: '证书', label: '证书' },
+  { value: '解析', label: '域名解析' },
+  { value: '解析记录', label: '解析记录' },
+  { value: '站点', label: '站点' },
+  { value: '任务', label: '任务' },
+  { value: '账户', label: '解析账户' },
+];
+const silenceOptions = computed(() =>
+  canManage.value ? [{ value: '全部告警', label: '全部告警' }, ...SILENCE_CATEGORIES] : SILENCE_CATEGORIES,
+);
 
 let timer: any = null;
 
@@ -1059,7 +1068,7 @@ async function doSwap() {
 
 /* ---------------- 静默 ---------------- */
 function openSilence() {
-  silence.target = '全部告警';
+  silence.target = canManage.value ? '全部告警' : '证书';
   silence.minutes = 60;
   silence.reason = '';
   touched.value = false;

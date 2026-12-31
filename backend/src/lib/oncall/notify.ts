@@ -18,8 +18,10 @@ function silenceMatches(target: string, alert: any): boolean {
   const name = String(alert?.target?.name || '');
   const title = String(alert?.title || '');
   const kind = String(alert?.target?.kind || '');
+  // 「解析记录」是「解析」的别称（后端静默白名单与前端下拉都接受），统一按同一类别匹配。
+  const alias = t === '解析记录' ? '解析' : t;
   // 只允许按类别标签或完整对象名/标题匹配；子串匹配会让一个很短的静默目标吞掉大量无关告警。
-  if (kind && (t === kind || t === KIND_LABEL[kind])) return true;
+  if (kind && (t === kind || t === KIND_LABEL[kind] || alias === kind || alias === KIND_LABEL[kind])) return true;
   return (!!name && t === name) || (!!title && t === title);
 }
 

@@ -60,6 +60,7 @@
         </template>
         <template v-if="stats.unanchored">
           另有 <b>{{ stats.unanchored }}</b> 个加速域名没有 zone 归属，归不到站点，列表里看不到。
+          <router-link class="site-note-link" to="/v2/cdn-domains">到加速域名页查看</router-link>
         </template>
       </div>
     </div>
@@ -487,8 +488,17 @@ const stat = computed(() => {
   };
 });
 
+// 模板里多处调用 statusCount：一次遍历建计数表，避免每个徽标各扫一遍站点列表
+const statusCounts = computed(() => {
+  const m: Record<string, number> = { active: 0, error: 0, pending: 0, paused: 0 };
+  for (const s of sites.value) {
+    const k = siteStatus(s);
+    m[k] = (m[k] || 0) + 1;
+  }
+  return m;
+});
 function statusCount(key: string) {
-  return sites.value.filter((s) => siteStatus(s) === key).length;
+  return statusCounts.value[key] || 0;
 }
 
 function hasMetrics(s: SiteSummary) {
@@ -644,7 +654,16 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-/* 口径不成立的 KPI：灰掉数值，但仍占位——移除会让四个卡变三个，布局跳动 */
+.site-note-link {
+  margin-left: 4px;
+  color: var(--accent);
+  text-decoration: none;
+}
+.site-note-link:hover {
+  text-decoration: underline;
+}
+
+/* 口径不成立的 KPI：灰掉数值，但仍占位——会让四个卡变三个，布局跳动 */
 .kpi-na .v {
   color: var(--text-4);
 }

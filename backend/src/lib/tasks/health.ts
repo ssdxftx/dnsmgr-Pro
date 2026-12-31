@@ -148,23 +148,32 @@ function beatsFromRows(
   return out;
 }
 
+// SQLite 的绑定参数上限是 999：按 400 分块查询再合并，避免域名/证书订单一多就报参数过多
+async function queryInChunks<T = any>(sqlPrefix: string, column: string, ids: number[], suffix = '', extraParams: any[] = []): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 400) {
+    const part = ids.slice(i, i + 400);
+    const rows = await query<any>(
+      `${sqlPrefix} ${column} IN (${part.map(() => '?').join(',')})${suffix}`,
+      [...part, ...extraParams],
+    );
+    out.push(...(rows as T[]));
+  }
+  return out;
+}
+
 export async function buildTaskHealth(user?: any): Promise<TaskHealthPayload> {
   const { keys, labels } = recentDays();
   const today = keys[keys.length - 1];
 
-  let swWhere = '';
-  let optWhere = '';
-  let chkWhere = '';
-  let depWhere = '';
-  let preWhere = '';
-  let swParams: any[] = [];
-  let optParams: any[] = [];
-  let chkParams: any[] = [];
-  let depParams: any[] = [];
-  if (user && !checkLevel(user, 2)) {
+  const isAdmin = !user || checkLevel(user, 2);
+  let allowedDids: number[] = [];
+  let orderIds: number[] = [];
+  let certAids: number[] = [];
+  if (!isAdmin) {
     const perms = await getEffectivePermissions(user).catch(() => []);
     const domains: any[] = await query(`SELECT id, name, aid FROM ${table('domain')}`).catch(() => []);
-    const allowedDids = domains
+    allowedDids = domains
       .filter((d) =>
         perms.some((p: any) =>
           permissionMatchesDomain(p, String(d.name || ''), {
@@ -175,45 +184,51 @@ export async function buildTaskHealth(user?: any): Promise<TaskHealthPayload> {
         ),
       )
       .map((d) => Number(d.id));
-    if (allowedDids.length) {
-      const ph = allowedDids.map(() => '?').join(',');
-      swWhere = `WHERE did IN (${ph})`;
-      optWhere = `WHERE did IN (${ph})`;
-      chkWhere = `WHERE (did IN (${ph}) OR uid = ?)`;
-      swParams = [...allowedDids];
-      optParams = [...allowedDids];
-      chkParams = [...allowedDids, Number(user?.uid || 0)];
-    } else {
-      swWhere = 'WHERE 0=1';
-      optWhere = 'WHERE 0=1';
-      chkWhere = 'WHERE uid = ?';
-      chkParams = [Number(user?.uid || 0)];
-    }
     const certAccounts = await listVisibleAccounts('cert_account', user, ['id']).catch(() => []);
-    const certAids = certAccounts.map((a: any) => Number(a.id)).filter((n) => n > 0);
-    const orders: any[] = certAids.length
-      ? await query(
-          `SELECT id FROM ${table('cert_order')} WHERE aid IN (${certAids.map(() => '?').join(',')})`,
-          certAids,
-        ).catch(() => [])
-      : [];
-    const orderIds = orders.map((o: any) => Number(o.id)).filter((n: number) => n > 0);
-    if (orderIds.length) {
-      depWhere = `WHERE oid IN (${orderIds.map(() => '?').join(',')})`;
-      depParams = orderIds;
-    } else {
-      depWhere = 'WHERE 0=1';
+    certAids = certAccounts.map((a: any) => Number(a.id)).filter((n) => n > 0);
+    if (certAids.length) {
+      const orders = await queryInChunks<any>(`SELECT id FROM ${table('cert_order')} WHERE`, 'aid', certAids);
+      orderIds = orders.map((o: any) => Number(o.id)).filter((n: number) => n > 0);
     }
-    // 预热任务没有账户/所有者字段，只有管理员能看到。
-    preWhere = 'WHERE 0=1';
   }
 
+  const safe = async <T>(p: Promise<T[]>, fallback: T[] = []): Promise<T[]> => p.catch(() => fallback);
+  const chkQuery = !isAdmin
+    ? allowedDids.length
+      ? (async () => {
+          const byDid = await safe(queryInChunks<any>(`SELECT id, active, last_run, last_status, issue_count FROM ${table('dns_check_task')} WHERE`, 'did', allowedDids));
+          const byUid = await safe(query<any>(
+            `SELECT id, active, last_run, last_status, issue_count FROM ${table('dns_check_task')} WHERE uid = ?`,
+            [Number(user?.uid || 0)],
+          ));
+          const seen = new Set(byDid.map((r) => Number(r.id)));
+          return [...byDid, ...byUid.filter((r) => !seen.has(Number(r.id)))];
+        })()
+      : safe(query<any>(
+          `SELECT id, active, last_run, last_status, issue_count FROM ${table('dns_check_task')} WHERE uid = ?`,
+          [Number(user?.uid || 0)],
+        ))
+    : safe(query<any>(`SELECT id, active, last_run, last_status, issue_count FROM ${table('dns_check_task')}`));
+
   const [swRows, optRows, chkRows, depRows, preRows, logged] = await Promise.all([
-    query<any>(`SELECT id, active, updatetime, type FROM ${table('sctask')} ${swWhere}`, swParams).catch(() => []),
-    query<any>(`SELECT id, active, updatetime, status, errmsg FROM ${table('optimizeip')} ${optWhere}`, optParams).catch(() => []),
-    query<any>(`SELECT id, active, last_run, last_status, issue_count FROM ${table('dns_check_task')} ${chkWhere}`, chkParams).catch(() => []),
-    query<any>(`SELECT id, active, lasttime, status, error FROM ${table('cert_deploy')} ${depWhere}`, depParams).catch(() => []),
-    query<any>(`SELECT id, active, last_run FROM ${table('cdn_preheat_task')} ${preWhere}`).catch(() => []),
+    isAdmin
+      ? safe(query<any>(`SELECT id, active, updatetime, type FROM ${table('sctask')}`))
+      : allowedDids.length
+        ? safe(queryInChunks<any>(`SELECT id, active, updatetime, type FROM ${table('sctask')} WHERE`, 'did', allowedDids))
+        : Promise.resolve([]),
+    isAdmin
+      ? safe(query<any>(`SELECT id, active, updatetime, status, errmsg FROM ${table('optimizeip')}`))
+      : allowedDids.length
+        ? safe(queryInChunks<any>(`SELECT id, active, updatetime, status, errmsg FROM ${table('optimizeip')} WHERE`, 'did', allowedDids))
+        : Promise.resolve([]),
+    chkQuery,
+    isAdmin
+      ? safe(query<any>(`SELECT id, active, lasttime, status, error FROM ${table('cert_deploy')}`))
+      : orderIds.length
+        ? safe(queryInChunks<any>(`SELECT id, active, lasttime, status, error FROM ${table('cert_deploy')} WHERE`, 'oid', orderIds))
+        : Promise.resolve([]),
+    // 预热任务没有账户/所有者字段，只有管理员能看到。
+    isAdmin ? safe(query<any>(`SELECT id, active, last_run FROM ${table('cdn_preheat_task')}`)) : Promise.resolve([]),
     readDays(keys),
   ]);
   const sw = swRows as any[];

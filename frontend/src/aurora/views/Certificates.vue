@@ -84,7 +84,10 @@
       <button v-if="kw || status !== 'all'" class="btn btn-sm btn-ghost" @click="clearFilter">清除</button>
       <span class="dim" style="font-size: 11.5px; margin-left: auto">
         <template v-if="firstLoading">正在加载证书列表…</template>
-        <template v-else>显示 {{ filtered.length }} / {{ orders.length }}</template>
+        <template v-else>
+          显示 {{ filtered.length }} / {{ orders.length }}
+          <template v-if="ordersTruncated">（共 {{ orderTotal }} 张，当前只加载了最近 {{ orders.length }} 张，筛选与搜索仅作用于已加载的数据）</template>
+        </template>
       </span>
     </div>
 
@@ -658,6 +661,8 @@ const selected = ref<any>(null);
 const revokeTarget = ref<any>(null);
 const filesTarget = ref<any>(null);
 const kw = ref('');
+const orderTotal = ref(0);
+const ordersTruncated = computed(() => orderTotal.value > orders.value.length);
 const status = ref('all');
 
 const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
@@ -1186,6 +1191,7 @@ async function load(force = false) {
     ]);
     if (res?.code !== undefined && res.code !== 0) throw new Error(res.msg || '证书列表加载失败');
     orders.value = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    orderTotal.value = Number(res?.total ?? orders.value.length);
     const depData = dep?.data !== undefined ? dep.data : dep;
     deployments.value = Array.isArray(depData) ? depData : Array.isArray(depData?.list) ? depData.list : [];
     loadedOnce.value = true;

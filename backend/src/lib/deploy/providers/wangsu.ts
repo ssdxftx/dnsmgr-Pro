@@ -9,6 +9,7 @@ export class WangsuDeploy implements DeployProvider {
   private apiKey: string;
   private spKey: string;
   private logger: ((txt: string) => void) | null = null;
+  protected baseUrl = 'https://open.chinanetcenter.com';
 
   constructor(config: Record<string, any>) {
     this.username = config.username || '';
@@ -79,7 +80,7 @@ export class WangsuDeploy implements DeployProvider {
       headers['Content-Type'] = 'application/json';
     }
 
-    const res = await safeFetchDeploy('https://open.chinanetcenter.com' + path, {
+    const res = await safeFetchDeploy(this.baseUrl + path, {
       method: method || (body ? 'POST' : 'GET'),
       headers,
       body,

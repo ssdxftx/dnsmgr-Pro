@@ -1,5 +1,5 @@
 import { HuaweiCloud } from '../../clients/HuaweiCloud.js';
-import type { CdnProvider, CdnDomainItem } from '../types.js';
+import type { CdnProvider, CdnDomainItem, AdvancedDomainConfig } from '../types.js';
 import { catalogPath, fileExtensions, normalizeValue, parsePathRule } from '../pathRule.js';
 import { mapPool } from '../../util.js';
 import { cachedDetail, credentialCacheId } from '../detailCache.js';
@@ -252,6 +252,120 @@ export class HuaweiCDN implements CdnProvider {
     });
     if (data === false) return false;
     return 'ok';
+  }
+
+
+  // ===== 统一高级域名配置 =====
+  async getAdvancedConfig(domain: string): Promise<Partial<AdvancedDomainConfig> | false> {
+    const cfg = await this.getFullConfig(domain);
+    if (!cfg) return false;
+    const truthy = (v: any) => v === true || v === 'on' || v === 1 || v === '1' || v === 'true';
+    const https = cfg.https || {};
+    const fr = cfg.force_redirect || {};
+    const hsts = cfg.hsts || {};
+    const out: Partial<AdvancedDomainConfig> = {
+      https: truthy(https.https_status ?? https.status),
+      forceHttps: truthy(fr.status) && String(fr.type || 'https').toLowerCase() === 'https',
+      http2: truthy(https.http2 ?? https.http2_enabled),
+      compression: truthy(cfg.compress?.status),
+      ignoreQuery: truthy(cfg.cache_url_parameter_filter?.status) || String(cfg.cache_url_parameter_filter?.type || '').startsWith('ignore'),
+      followRedirect: truthy(cfg.origin_follow302_status),
+      originTimeout: cfg.origin_receive_timeout ? Number(cfg.origin_receive_timeout) : undefined,
+      originSni: truthy(cfg.sni?.status) ? String(cfg.sni?.server_name || '') : '',
+      hsts: truthy(hsts.status),
+      ipRateLimit: truthy(cfg.ip_frequency_limit?.status) ? Number(cfg.ip_frequency_limit?.qps) || 0 : 0,
+    };
+    if (https.tls_version) out.tlsMinVersion = String(Array.isArray(https.tls_version) ? https.tls_version[0] : https.tls_version);
+    if (hsts.max_age !== undefined) out.hstsMaxAge = Number(hsts.max_age) || undefined;
+    const area = cfg.access_area_filter;
+    if (Array.isArray(area) && area.length) {
+      out.areaBan = area
+        .flatMap((x: any) => String(typeof x === 'string' ? x : x?.area || x?.value || '').split(','))
+        .map((x) => x.trim())
+        .filter(Boolean);
+    }
+    if (truthy(cfg.url_auth?.status)) {
+      out.urlAuth = { type: String(cfg.url_auth.type || 'A'), key: String(cfg.url_auth.key || ''), ttl: Number(cfg.url_auth.expire_time || cfg.url_auth.ttl) || undefined };
+    }
+    return out;
+  }
+
+  async setAdvancedConfig(domain: string, patch: Partial<AdvancedDomainConfig>): Promise<boolean> {
+    if (!patch || typeof patch !== 'object') return false;
+    const updates: Record<string, any> = {};
+    const onOff = (v: any) => (v === true || v === 'on' || v === 'true' ? 'on' : 'off');
+    if (patch.https !== undefined || patch.http2 !== undefined || patch.tlsMinVersion !== undefined) {
+      const cur = (await this.getFullConfig(domain))?.https || {};
+      const next: Record<string, any> = { ...cur };
+      if (patch.https !== undefined) next.https_status = onOff(patch.https);
+      if (patch.http2 !== undefined) next.http2 = patch.http2 ? 1 : 0;
+      if (patch.tlsMinVersion !== undefined) next.tls_version = String(patch.tlsMinVersion || '');
+      updates.https = next;
+    }
+    if (patch.forceHttps !== undefined) {
+      updates.force_redirect = { status: onOff(patch.forceHttps), type: 'https', redirect_code: 301 };
+    }
+    if (patch.hsts !== undefined || patch.hstsMaxAge !== undefined) {
+      updates.hsts = {
+        status: onOff(patch.hsts === undefined ? true : patch.hsts),
+        max_age: Math.max(0, Math.floor(Number(patch.hstsMaxAge ?? 31536000) || 0)),
+        include_subdomains: 'on',
+      };
+    }
+    if (patch.compression !== undefined) updates.compress = { status: onOff(patch.compression) };
+    if (patch.ignoreQuery !== undefined) {
+      updates.cache_url_parameter_filter = { type: patch.ignoreQuery ? 'ignore_url_params' : 'del_params', value: '' };
+    }
+    if (patch.followRedirect !== undefined) updates.origin_follow302_status = onOff(patch.followRedirect);
+    if (patch.originTimeout !== undefined) {
+      updates.origin_receive_timeout = Math.max(5, Math.min(300, Math.floor(Number(patch.originTimeout) || 30)));
+    }
+    if (patch.originSni !== undefined) {
+      const sni = String(patch.originSni || '').trim();
+      updates.sni = { status: sni ? 'on' : 'off', server_name: sni };
+    }
+    if (patch.ipRateLimit !== undefined) {
+      const qps = Math.max(0, Math.floor(Number(patch.ipRateLimit) || 0));
+      updates.ip_frequency_limit = { status: qps > 0 ? 'on' : 'off', qps };
+    }
+    if (patch.areaBan !== undefined) {
+      const list = Array.isArray(patch.areaBan) ? patch.areaBan.map((x) => String(x).trim()).filter(Boolean) : [];
+      updates.access_area_filter = list.map((area) => ({ area, type: 'black' }));
+    }
+    if (patch.urlAuth !== undefined) {
+      const a = patch.urlAuth;
+      updates.url_auth = a && a.key
+        ? { status: 'on', type: String(a.type || 'A'), key: a.key, expire_time: Math.max(0, Math.floor(Number(a.ttl) || 1800)) }
+        : { status: 'off' };
+    }
+    if (!Object.keys(updates).length) {
+      this.error = '没有可下发的华为云 CDN 高级配置字段';
+      return false;
+    }
+    return this.updateDomainConfigs(domain, updates);
+  }
+
+  // ===== 刷新 / 预热任务查询（按 task_type 由服务端过滤，保证 total 与分页一致）=====
+  async listPurgeTasks(_zoneId: string | null, page = 1, size = 20) {
+    const data = await this.call('GET', '/v1.0/cdn/historytasks', {
+      task_type: 'refresh',
+      page_size: Math.min(10000, size),
+      page_number: page,
+    });
+    if (!data) return false;
+    const list = data.tasks || [];
+    return { total: Number(data.total ?? list.length), list };
+  }
+
+  async listPrefetchTasks(_zoneId: string | null, page = 1, size = 20) {
+    const data = await this.call('GET', '/v1.0/cdn/historytasks', {
+      task_type: 'preheating',
+      page_size: Math.min(10000, size),
+      page_number: page,
+    });
+    if (!data) return false;
+    const list = data.tasks || [];
+    return { total: Number(data.total ?? list.length), list };
   }
 
   async getAccess(domain: string): Promise<Record<string, any> | false> {

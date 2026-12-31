@@ -125,15 +125,20 @@ async function taskAlerts(allowed: SubPermission[] | null): Promise<DerivedAlert
   );
   if (!rows.length) return [];
 
-  // 近 7 天失败次数：用来判断「第一次响」还是「反复响」，两者处置优先级不同
+  // 近 7 天失败次数：用来判断「第一次响」还是「反复响」，两者处置优先级不同。
+  // 只统计当前参与派生的任务，避免管理员视角下整表 GROUP BY。
   const since = new Date(Date.now() - 7 * 86400_000);
   const sinceStr = `${dayStr(since)} 00:00:00`;
-  const fails = await query<any>(
-    `SELECT taskid, COUNT(*) AS n FROM ${table('dmlog')} WHERE action = 1 AND date >= ? GROUP BY taskid`,
-    [sinceStr],
-  );
+  const taskIds = rows.map((r) => Number(r.id)).filter((n) => n > 0);
   const fail7d = new Map<number, number>();
-  for (const f of fails) fail7d.set(Number(f.taskid), Number(f.n || 0));
+  for (let i = 0; i < taskIds.length; i += 400) {
+    const part = taskIds.slice(i, i + 400);
+    const fails = await query<any>(
+      `SELECT taskid, COUNT(*) AS n FROM ${table('dmlog')} WHERE action = 1 AND date >= ? AND taskid IN (${part.map(() => '?').join(',')}) GROUP BY taskid`,
+      [sinceStr, ...part],
+    );
+    for (const f of fails) fail7d.set(Number(f.taskid), Number(f.n || 0));
+  }
 
   const out: DerivedAlert[] = [];
   for (const r of rows) {
@@ -255,12 +260,19 @@ async function certAlerts(today: string, allowed: SubPermission[] | null, user: 
   );
   if (!rows.length) return [];
 
-  const links = await query<any>(`SELECT oid, domain FROM ${table('cert_domain')} ORDER BY oid, sort`);
   const names = new Map<number, string[]>();
-  for (const l of links) {
-    const k = Number(l.oid);
-    if (!names.has(k)) names.set(k, []);
-    if (names.get(k)!.length < 3) names.get(k)!.push(String(l.domain || ''));
+  const certIds = rows.map((r) => Number(r.id)).filter((n) => n > 0);
+  for (let i = 0; i < certIds.length; i += 400) {
+    const part = certIds.slice(i, i + 400);
+    const links = await query<any>(
+      `SELECT oid, domain FROM ${table('cert_domain')} WHERE oid IN (${part.map(() => '?').join(',')}) ORDER BY oid, sort`,
+      part,
+    );
+    for (const l of links) {
+      const k = Number(l.oid);
+      if (!names.has(k)) names.set(k, []);
+      if (names.get(k)!.length < 3) names.get(k)!.push(String(l.domain || ''));
+    }
   }
   const nameOf = (id: number) => (names.get(id) || []).join(', ') || `证书 #${id}`;
 
@@ -348,7 +360,7 @@ async function credAlerts(user: any): Promise<DerivedAlert[]> {
 const SEV_RANK: Record<string, number> = { critical: 4, major: 3, minor: 2, info: 1 };
 
 /** 四类合并。数量上限是为了极端数据下页面不卡：1000 条告警没人看得完，也没人修得完 */
-export async function deriveAlerts(user: any): Promise<DerivedAlert[]> {
+async function computeAlerts(user: any): Promise<DerivedAlert[]> {
   const today = todayStr();
   const allowed = await allowedOf(user).catch(() => []);
   const [tasks, domains, certs, creds] = await Promise.all([
@@ -360,6 +372,29 @@ export async function deriveAlerts(user: any): Promise<DerivedAlert[]> {
   const all = [...tasks, ...domains, ...certs, ...creds] as DerivedAlert[];
   all.sort((a, b) => (SEV_RANK[b.sev] || 0) - (SEV_RANK[a.sev] || 0) || b.startMinAgo - a.startMinAgo);
   return all.slice(0, 80);
+}
+
+// 同一时刻多个入口（告警中心、首页 pulse、值班扫描、动作前校验）会并发派生同一份结果：
+// 做一次 in-flight 合并，避免同一秒内把全库告警数据重复算多遍。不做跨请求 TTL 缓存，
+// 保证「刚续期/刚修复」后下一次读取立刻反映真实状态。
+const inflight = new Map<string, Promise<DerivedAlert[]>>();
+
+function deriveKey(user: any): string {
+  if (Number(user?.level || 0) >= 2) return 'admin';
+  return `u:${Number(user?.uid || 0)}:${Number(user?.level || 0)}`;
+}
+
+export async function deriveAlerts(user: any): Promise<DerivedAlert[]> {
+  const key = deriveKey(user);
+  const running = inflight.get(key);
+  if (running) return (await running).map((a) => ({ ...a }));
+  const p = computeAlerts(user);
+  inflight.set(key, p);
+  try {
+    return (await p).map((a) => ({ ...a }));
+  } finally {
+    if (inflight.get(key) === p) inflight.delete(key);
+  }
 }
 
 /** 单条：动作接口要先确认这个 id 现在真的存在，否则会写出一条没人能解除的「幽灵状态」 */

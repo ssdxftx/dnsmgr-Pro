@@ -300,13 +300,16 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
       for (const u of users) requesterRoles.set(Number(u.id), roleOf(u));
     }
     const approvals: any[] = [];
+    const expiredIds: number[] = [];
+    const requesterUidOf = new Map<number, number>();
     for (const row of rows) {
       let state = String(row.state || 'pending');
       const expireMs = row.expire_at ? parseSqlTime(row.expire_at) : 0;
       if ((state === 'pending' || state === 'approved') && expireMs && expireMs <= now) {
         state = 'expired';
-        await query(`UPDATE ${table('approval_request')} SET state = 'expired', updated_at = ? WHERE id = ?`, [sqlTime(new Date(now)), Number(row.id)]).catch(() => undefined);
+        expiredIds.push(Number(row.id));
       }
+      requesterUidOf.set(Number(row.id), Number(row.requester_uid || 0));
       approvals.push(
         stripInternal(
           requestView(
@@ -321,12 +324,25 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
         ),
       );
     }
-    // 规则命中统计：近 30 天按 rule_id 统计
+    // 过期的申请合并成一条 UPDATE，避免逐条往返和写放大
+    if (expiredIds.length) {
+      await query(
+        `UPDATE ${table('approval_request')} SET state = 'expired', updated_at = ?
+          WHERE id IN (${expiredIds.map(() => '?').join(',')}) AND state IN ('pending', 'approved')`,
+        [sqlTime(new Date(now)), ...expiredIds],
+      ).catch(() => undefined);
+    }
+    // 规则命中统计：近 30 天按 rule_id 统计（一次遍历建 Map，避免规则数 × 申请数）
     const since = now - 30 * 86400_000;
     const hitRows: any[] = admin
       ? await query(`SELECT rule_id FROM ${table('approval_request')} WHERE created_at >= ?`, [sqlTime(new Date(since))])
       : await query(`SELECT rule_id FROM ${table('approval_request')} WHERE created_at >= ? AND requester_uid = ?`, [sqlTime(new Date(since)), uid]);
-    for (const r of rules) r.hits30d = hitRows.filter((h) => Number(h.rule_id) === r.id).length;
+    const hitByRule = new Map<number, number>();
+    for (const h of hitRows) {
+      const rid = Number(h.rule_id);
+      hitByRule.set(rid, (hitByRule.get(rid) || 0) + 1);
+    }
+    for (const r of rules) r.hits30d = hitByRule.get(r.id) || 0;
 
     const decRows: any[] = admin
       ? await query(`SELECT * FROM ${table('approval_decision')} ORDER BY id DESC LIMIT 30`)
@@ -344,7 +360,11 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
             WHERE requester_uid = ? ORDER BY id DESC LIMIT 500`,
           [uid],
         );
-    for (const r of allRows) reqNo.set(Number(r.id), String(r.no || ''));
+    const rowById = new Map<number, any>();
+    for (const r of allRows) {
+      reqNo.set(Number(r.id), String(r.no || ''));
+      rowById.set(Number(r.id), r);
+    }
     const decisions = decRows.map((d) => ({
       at: String(d.at || ''),
       who: String(d.who || ''),
@@ -359,12 +379,12 @@ export default async function approvalRoutes(app: FastifyInstance): Promise<void
       .map((a) => ({ at: a.createdAt, who: a.requester.name, act: a.change.label, target: a.change.target, score: a.risk.score }));
     const myRole = me.role;
     const pendingMine = approvals.filter(
-      (a) => a.state === 'pending' && a.requester.name !== me.name && (a.need.roles.length === 0 || a.need.roles.includes(myRole) || myRole === '管理员'),
+      (a) => a.state === 'pending' && requesterUidOf.get(a.id) !== uid && (a.need.roles.length === 0 || a.need.roles.includes(myRole) || myRole === '管理员'),
     ).length;
-    const myOpen = approvals.filter((a) => a.requester.name === me.name && a.state === 'pending').length;
+    const myOpen = approvals.filter((a) => requesterUidOf.get(a.id) === uid && a.state === 'pending').length;
     const passed7d = approvals.filter((a) => (a.state === 'approved' || a.state === 'done') && parseSqlTime(a.createdAt) >= Date.now() - 7 * 86400_000).length;
     const waited = approvals.filter((a) => a.state === 'approved' || a.state === 'done').map((a) => {
-      const row = allRows.find((r) => Number(r.id) === a.id);
+      const row = rowById.get(a.id);
       return row ? Math.max(0, Math.round((parseSqlTime(String(row.approved_at || row.created_at)) - parseSqlTime(String(row.created_at))) / 60000)) : 0;
     });
     const avgWaitMin = waited.length ? Math.round(waited.reduce((s, n) => s + n, 0) / waited.length) : 0;

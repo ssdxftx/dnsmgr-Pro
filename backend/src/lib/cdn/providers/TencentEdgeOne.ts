@@ -2295,4 +2295,122 @@ export class TencentEdgeOne implements CdnProvider {
       QuotaNumber: quotaNumber,
     })) !== false;
   }
+
+  // ===== EO 统一能力签名补齐（与 ESA 接口形态对齐）=====
+  async getSiteNs(zoneId: string): Promise<string[] | false> {
+    const props = await this.getSiteProperties(zoneId);
+    if (!props) return false;
+    return Array.isArray(props.nameServers) ? props.nameServers.map((x: any) => String(x)) : [];
+  }
+
+  async updateSiteVanityNS(zoneId: string, nsList: string[] | string): Promise<boolean> {
+    const servers = (Array.isArray(nsList) ? nsList : String(nsList || '').split(','))
+      .map((x: any) => String(x).trim())
+      .filter(Boolean);
+    return this.modifyZone(zoneId, { vanityNs: servers });
+  }
+
+  async runEsaApi(_action: string, _params: Record<string, any> = {}): Promise<Record<string, any> | false> {
+    this.error = 'EdgeOne 不提供 ESA 通用 API 执行器';
+    return false;
+  }
+
+  async checkSiteName(siteName: string): Promise<{ passed: boolean; reason?: string } | false> {
+    const data = await this.send('DescribeZones', {
+      Offset: 0,
+      Limit: 1,
+      Filters: [{ Name: 'zone-name', Values: [String(siteName || '')] }],
+    });
+    if (!data) return false;
+    const list = data.Zones || [];
+    const exists = list.some((z: any) => String(z.ZoneName || '').toLowerCase() === String(siteName || '').toLowerCase());
+    return exists ? { passed: false, reason: '站点名称已存在' } : { passed: true };
+  }
+
+  async updateSiteAccessType(zoneId: string, accessType: string): Promise<boolean> {
+    return this.modifyZone(zoneId, { type: accessType });
+  }
+
+  async updateSiteCoverage(zoneId: string, coverage: string): Promise<boolean> {
+    return this.modifyZone(zoneId, { area: coverage });
+  }
+
+  async updateSiteNameExclusive(_zoneId: string, _enable: boolean): Promise<boolean> {
+    this.error = 'EdgeOne 不支持独立配置站点名独占';
+    return false;
+  }
+
+  async getSiteNameExclusive(_zoneId: string): Promise<boolean | false> {
+    this.error = 'EdgeOne 不支持读取站点名独占配置';
+    return false;
+  }
+
+  async listRuleConfigs(zoneId: string, _kind: string, page = 1, size = 20): Promise<PagedResult<RuleItem> | false> {
+    return this.listRulesPaged(zoneId, page, size);
+  }
+
+  async upsertRuleConfig(zoneId: string, _kind: string, params: Record<string, any>): Promise<boolean> {
+    const ruleId = String(params?.ruleId || params?.configId || params?.RuleId || '');
+    if (ruleId) return this.updateRule(zoneId, ruleId, params);
+    return (await this.createRule(zoneId, params)) !== false;
+  }
+
+  async deleteRuleConfig(zoneId: string, _kind: string, configId: string): Promise<boolean> {
+    return this.deleteRules(zoneId, [String(configId)]);
+  }
+
+  async getPurgeQuota(zoneId: string, type = 'file'): Promise<Record<string, any> | false> {
+    const d = await this.send('DescribeContentQuota', { ZoneId: zoneId });
+    if (!d) return false;
+    // 官方 DescribeContentQuota 返回 PurgeQuota / PrefetchQuota（均为数组）
+    const isPrefetch = type === 'prefetch' || type === 'preload';
+    if (isPrefetch) {
+      if (d.PrefetchQuota !== undefined) return { PrefetchQuota: d.PrefetchQuota };
+    } else if (d.PurgeQuota !== undefined) {
+      return { PurgeQuota: d.PurgeQuota };
+    }
+    return d.ContentQuota || d;
+  }
+
+  async uploadFile(zoneId: string, url: string, _type: string, _taskName: string): Promise<string | false> {
+    const d = await this.send('CreatePrefetchTask', { ZoneId: zoneId, Targets: [url], EncodeUrl: false });
+    if (!d) return false;
+    return String(d.TaskId || d.JobId || 'ok');
+  }
+
+  async listUploadTasks(zoneId: string | null, _type?: string): Promise<any[] | false> {
+    const d = await this.send('DescribePrefetchTasks', { ZoneId: zoneId || undefined, Offset: 0, Limit: 100 });
+    if (!d) return false;
+    return d.Tasks || [];
+  }
+
+  async listPreloadTasks(zoneId: string | null, page = 1, size = 20): Promise<PagedResult<any> | false> {
+    return this.listPrefetchTasks(zoneId, page, size);
+  }
+
+  async updateDevelopmentMode(zoneId: string, enable: boolean): Promise<boolean> {
+    return (
+      (await this.send('ModifyZoneSetting', {
+        ZoneId: zoneId,
+        StandardDebug: { Switch: enable ? 'on' : 'off' },
+      })) !== false
+    );
+  }
+
+  async updateCacheTag(_zoneId: string, _params: Record<string, any>): Promise<boolean> {
+    // EdgeOne ModifyZoneSetting 参数表中没有 CacheTag 字段，透传未知字段会被拒绝
+    this.error = 'EdgeOne 暂不支持通过该接口配置缓存标签';
+    return false;
+  }
+
+  async blockObject(_zoneId: string, _type: string, _content: string[], _maxage?: number): Promise<string | false> {
+    this.error = 'EdgeOne 暂不支持对象屏蔽，请改用安全规则实现';
+    return false;
+  }
+
+  async updateTieredCache(_zoneId: string, _mode: string): Promise<boolean> {
+    // EdgeOne ModifyZoneSetting 参数表中没有 TieredCache 字段，层级缓存需在控制台或新版设置接口配置
+    this.error = 'EdgeOne 暂不支持通过该接口配置层级缓存';
+    return false;
+  }
 }

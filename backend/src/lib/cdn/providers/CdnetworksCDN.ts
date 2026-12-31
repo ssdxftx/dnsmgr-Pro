@@ -12,10 +12,10 @@ function ttlString(seconds: number): string {
 }
 
 export class CdnetworksCDN implements CdnProvider {
-  private client: Cdnetworks;
-  private contractId: string;
-  private itemId: string;
-  private error = '';
+  protected client: Cdnetworks;
+  protected contractId: string;
+  protected itemId: string;
+  protected error = '';
 
   constructor(config: Record<string, any>, providerEndpoint = 'api.cdnetworks.com') {
     // 固定官方 API 主机。Endpoint 不得由账户配置覆盖，否则普通用户可借助
@@ -30,7 +30,7 @@ export class CdnetworksCDN implements CdnProvider {
     return this.error;
   }
 
-  private parse(text: string): any {
+  protected parse(text: string): any {
     try {
       return text ? JSON.parse(text) : null;
     } catch {
@@ -38,7 +38,7 @@ export class CdnetworksCDN implements CdnProvider {
     }
   }
 
-  private async call(method: string, path: string, body?: Record<string, any> | null): Promise<any> {
+  protected async call(method: string, path: string, body?: Record<string, any> | null): Promise<any> {
     try {
       const res = await this.client.request(method, path, body);
       const json = this.parse(res.body);
@@ -104,7 +104,64 @@ export class CdnetworksCDN implements CdnProvider {
     return data.cname ? String(data.cname) : false;
   }
 
+  protected pick(item: any, ...keys: string[]): any {
+    for (const k of keys) {
+      if (item && item[k] !== undefined && item[k] !== null) return item[k];
+    }
+    return undefined;
+  }
+
+  // 解析各家可能返回的列表外壳：数组、domain-summaryList、domain-list、domains、list
+  protected extractList(data: any): any[] | null {
+    if (!data || data === true) return null;
+    if (Array.isArray(data)) return data;
+    for (const key of ['domain-summaryList', 'domain-summary-list', 'domainList', 'domain-list', 'domains', 'list', 'items']) {
+      const v = (data as any)[key];
+      if (Array.isArray(v)) return v;
+      if (v && Array.isArray(v.list)) return v.list;
+    }
+    return null;
+  }
+
+  protected mapItem(d: any): CdnDomainItem | null {
+    const name = String(this.pick(d, 'domain-name', 'domainName', 'name', 'domain') || '').trim();
+    if (!name) return null;
+    const enabled = this.pick(d, 'enabled', 'Enabled');
+    const statusRaw = String(this.pick(d, 'status', 'Status', 'domain-status') || '').toLowerCase();
+    const offline =
+      enabled === false || enabled === 'false' || statusRaw.includes('disable') || statusRaw.includes('off') || statusRaw.includes('stop');
+    const originRaw = this.pick(d, 'origin-ips', 'originIps', 'origin', 'src-ip', 'origins');
+    const origin = Array.isArray(originRaw) ? originRaw.join(';') : String(originRaw || '').replace(/,/g, ';');
+    return {
+      domain: name,
+      cname: String(this.pick(d, 'cname', 'Cname', 'cname-domain') || ''),
+      status: offline ? 'offline' : 'online',
+      origin,
+      origin_type: '',
+      origin_host: String(this.pick(d, 'origin-host', 'originHost', 'default-origin-host-header') || ''),
+      origin_protocol: 'follow',
+      http_port: 80,
+      https_port: 443,
+      https_enabled: false,
+      force_redirect: false,
+    };
+  }
+
   async listDomains(): Promise<CdnDomainItem[] | false> {
+    // CDNetworks / 网宿同源，但域名列表路径在公开文档里存在多个版本：逐个尝试，
+    // 命中任一返回结构即视为成功，全部失败时给出明确错误。
+    for (const path of ['/cdnw/api/domainlist', '/cdnw/api/domain']) {
+      const data = await this.call('GET', path);
+      if (data === false) continue;
+      const list = this.extractList(data);
+      if (!list) continue;
+      const out: CdnDomainItem[] = [];
+      for (const d of list) {
+        const item = this.mapItem(d);
+        if (item) out.push(item);
+      }
+      return out;
+    }
     this.error = 'CDNetworks 暂不支持域名列表同步，请在接入时手动填写';
     return false;
   }

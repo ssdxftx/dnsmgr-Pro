@@ -4,7 +4,13 @@ import { catalogPath, fileExtensions, normalizeValue, parsePathRule } from '../p
 import { mapPool } from '../../util.js';
 import { cachedDetail, credentialCacheId } from '../detailCache.js';
 
-const geoCoverMap: Record<string, string> = { mainland_china: 'china', global: 'global' };
+const geoCoverMap: Record<string, string> = {
+  mainland_china: 'china',
+  mainland: 'china',
+  overseas: 'foreign',
+  outside_chinese_mainland: 'foreign',
+  global: 'global',
+};
 
 function toCacheTime(seconds: number): { time: number; timeunit: number } {
   const s = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -17,11 +23,16 @@ function toCacheTime(seconds: number): { time: number; timeunit: number } {
 
 export class QiniuCDN implements CdnProvider {
   private client: Qiniu;
+  // 缓存刷新/预取在 fusion.qiniuapi.com，使用 QBox 路径签名
+  private fusion: Qiniu;
+  private registerNo: string;
   private error = '';
   private cacheId: string;
 
   constructor(config: Record<string, any>) {
-    this.client = new Qiniu(config.AccessKey, config.SecretKey, 'api.qiniu.com');
+    this.client = new Qiniu(config.AccessKey, config.SecretKey, 'api.qiniu.com', 'qiniu');
+    this.fusion = new Qiniu(config.AccessKey, config.SecretKey, 'fusion.qiniuapi.com', 'qbox');
+    this.registerNo = String(config.RegisterNo || '').trim();
     this.cacheId = credentialCacheId(config.AccessKey, config.SecretKey);
   }
 
@@ -38,6 +49,15 @@ export class QiniuCDN implements CdnProvider {
     }
   }
 
+  private async fusionCall(method: string, path: string, params?: Record<string, any> | null): Promise<any> {
+    try {
+      return await this.fusion.request(method, path, null, params);
+    } catch (e: any) {
+      this.error = e.message || String(e);
+      return false;
+    }
+  }
+
   async check() {
     return (await this.call('GET', '/domain')) !== false;
   }
@@ -48,16 +68,18 @@ export class QiniuCDN implements CdnProvider {
       .map((v) => v.trim())
       .filter((v) => v !== '')
       .map((v) => ({ addr: v, backup: false, weight: 1 }));
-    const body = {
+    const body: Record<string, any> = {
       type: 'normal',
       platform: 'web',
       geoCover: geoCoverMap[serviceArea] ?? 'china',
       protocol: 'http',
-      IpTypes: 1,
+      ipTypes: 1,
       source: { sourceType: 'advanced', advancedSources, testURLPath: '/' },
       cache: { cacheControls: [{ type: 'all', rule: '*', time: 30, timeunit: 3 }] },
     };
-    if (!(await this.call('POST', `/domain/${domain}`, null, body))) return false;
+    // 国内/全球加速域名需要备案号；账户填写后一并提交
+    if (this.registerNo) body.registerNo = this.registerNo;
+    if ((await this.call('POST', `/domain/${domain}`, null, body)) === false) return false;
     // 创建后 CNAME 由上游异步分配：立即查一次，短暂等待后再查一次即可。
     // 原来 10 次 × 1 秒的同步轮询会让批量接入 50 个域名阻塞约 500 秒。
     for (let i = 0; i < 2; i++) {
@@ -120,7 +142,7 @@ export class QiniuCDN implements CdnProvider {
       domain: d.name || '',
       cname: d.cname || '',
       status: String(d.operatingState || '').toLowerCase() === 'failure' ? 'offline' : 'online',
-      area: d.geoCover === 'global' ? 'global' : 'mainland_china',
+      area: d.geoCover === 'global' ? 'global' : d.geoCover === 'foreign' ? 'overseas' : 'mainland_china',
       origin: origins.join(';'),
       origin_type: originType,
       origin_host: source.sourceHost || '',
@@ -199,13 +221,13 @@ export class QiniuCDN implements CdnProvider {
 
   async purge(urls: string[], type: 'url' | 'dir'): Promise<string | false> {
     const body = type === 'dir' ? { dirs: urls } : { urls };
-    const data = await this.call('POST', '/cache/refresh', null, body);
+    const data = await this.fusionCall('POST', '/v2/tune/refresh', body);
     if (data === false) return false;
     return (data && data.requestId) ? String(data.requestId) : 'ok';
   }
 
   async preheat(urls: string[]): Promise<string | false> {
-    const data = await this.call('POST', '/cache/prefetch', null, { urls });
+    const data = await this.fusionCall('POST', '/v2/tune/prefetch', { urls });
     if (data === false) return false;
     return (data && data.requestId) ? String(data.requestId) : 'ok';
   }

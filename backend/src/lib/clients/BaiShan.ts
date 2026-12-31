@@ -32,10 +32,17 @@ export class BaiShan {
     } catch {
       json = null;
     }
+    // 白山所有接口统一返回 { code, data } 信封：code=0 时取 data，否则视为业务错误
     if (res.status >= 200 && res.status < 300) {
+      if (json && typeof json === 'object' && !Array.isArray(json) && 'code' in json) {
+        if (Number(json.code) !== 0) {
+          throw new BaiShanError(String(json.message || json.msg || json.error || 'code=' + json.code));
+        }
+        return json.data === undefined ? null : json.data;
+      }
       return json ?? true;
     }
-    if (json && (json.message || json.error)) throw new BaiShanError(json.message || json.error);
+    if (json && (json.message || json.msg || json.error)) throw new BaiShanError(json.message || json.msg || json.error);
     throw new BaiShanError('返回数据解析失败(http_code=' + res.status + ')');
   }
 }

@@ -407,12 +407,45 @@ DOMAINS.forEach((d: any, i: number) => {
 // 仅用于 Dashboard 计数（取 length）
 // cert_mode：none=从未配置；''=用户主动关闭证书管理（不算待配置）；其余为已托管
 const CDN_CERT_MODES = ['none', 'none', 'none', 'none', 'certlink', 'certlink', 'certlink', 'freecert', 'freecert', '', ''];
-const CDN_DOMAINS = CDN_CERT_MODES.map((mode, i) => ({
-  id: 200 + i,
-  name: `cdn-${i + 1}.example.com`,
-  cert_mode: mode,
-  https_enabled: mode === 'none' ? 0 : 1,
-}));
+const CDN_ROUTE_NAMES: Record<string, string> = {
+  tencent_cdn: '腾讯云 CDN',
+  aliyun_cdn: '阿里云 CDN',
+  volcengine_cdn: '火山引擎 CDN',
+  huawei_cdn: '华为云 CDN',
+  baidu_cdn: '百度智能云 CDN',
+  qiniu_cdn: '七牛云 CDN',
+  baishan_cdn: '白山云 CDN',
+  kingsoft_cdn: '金山云 CDN',
+  cdnetworks_cdn: 'CDNetworks',
+  wangsu_cdn: '网宿 CDN',
+};
+const CDN_DOMAIN_ROUTES = ['tencent_cdn', 'aliyun_cdn', 'volcengine_cdn', 'huawei_cdn', 'baidu_cdn', 'qiniu_cdn', 'baishan_cdn', 'kingsoft_cdn', 'cdnetworks_cdn', 'wangsu_cdn', 'tencent_cdn'];
+const CDN_DOMAIN_AIDS = [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 1];
+const CDN_DOMAINS = CDN_CERT_MODES.map((mode, i) => {
+  const route = CDN_DOMAIN_ROUTES[i] || 'tencent_cdn';
+  return {
+    id: 200 + i,
+    name: `cdn-${i + 1}.example.com`,
+    aid: CDN_DOMAIN_AIDS[i] || 1,
+    route,
+    routename: CDN_ROUTE_NAMES[route] || route,
+    cname: `cdn-${i + 1}.example.com.w.cdngslb.com`,
+    origin: i % 2 ? `origin${i + 1}.example.com` : `203.0.113.${10 + i}`,
+    origin_type: i % 2 ? 'domain' : 'ipaddr',
+    origin_host: '',
+    origin_protocol: ['follow', 'http', 'https'][i % 3],
+    http_port: 80,
+    https_port: 443,
+    status: i === 3 ? 'offline' : 'online',
+    https_enabled: mode === 'none' ? 0 : 1,
+    force_redirect: i % 4 === 0 && mode !== 'none' ? 1 : 0,
+    cert_mode: mode,
+    access: 'admin',
+    access_source: 'admin',
+    addtime: `2026-11-${String(10 + i).padStart(2, '0')} 10:00:00`,
+    zone_id: null,
+  };
+});
 
 // 解析记录（RecordTable 展示：类型徽章 / 状态 / 等宽值）
 const RECORDS = [
@@ -1186,12 +1219,18 @@ const DM_RECORDS: Record<string, any[]> = {
 
 // CDN 账户（CdnAccount）
 const CDN_ACCOUNTS = [
-  { id: 1, type: 'tencent', typename: '腾讯云 CDN', name: '腾讯云 CDN' },
-  { id: 2, type: 'aliyun', typename: '阿里云 CDN', name: '阿里云主账号', remark: '与解析账户同源' },
-  { id: 3, type: 'cloudflare', typename: 'Cloudflare', name: 'Cloudflare' },
-  { id: 4, type: 'baidu', typename: '百度云加速', name: '百度云加速' },
-  { id: 5, type: 'aliyun_esa', typename: '阿里云 ESA', name: '阿里云 ESA 演示账户', remark: '静态预览用假数据' },
-  { id: 6, type: 'tencent_edgeone', typename: '腾讯云 EdgeOne', name: '腾讯云 EdgeOne 演示账户', remark: '静态预览用假数据' },
+  { id: 1, type: 'tencent_cdn', typename: '腾讯云 CDN', name: '腾讯云 CDN', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 2, type: 'aliyun_cdn', typename: '阿里云 CDN', name: '阿里云 CDN', remark: '与解析账户同源', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 3, type: 'volcengine_cdn', typename: '火山引擎 CDN', name: '火山引擎 CDN', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 4, type: 'huawei_cdn', typename: '华为云 CDN', name: '华为云 CDN', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 5, type: 'aliyun_esa', typename: '阿里云 ESA', name: '阿里云 ESA 演示账户', remark: '静态预览用假数据', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 6, type: 'tencent_edgeone', typename: '腾讯云 EdgeOne', name: '腾讯云 EdgeOne 演示账户', remark: '静态预览用假数据', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 7, type: 'baidu_cdn', typename: '百度智能云 CDN', name: '百度智能云 CDN', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 8, type: 'qiniu_cdn', typename: '七牛云 CDN', name: '七牛云 CDN', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 9, type: 'baishan_cdn', typename: '白山云 CDN', name: '白山云 CDN', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 10, type: 'kingsoft_cdn', typename: '金山云 CDN', name: '金山云 CDN', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 11, type: 'cdnetworks_cdn', typename: 'CDNetworks', name: 'CDNetworks', visibility: 'shared', can_edit: true, can_create: true },
+  { id: 12, type: 'wangsu_cdn', typename: '网宿 CDN', name: '网宿 CDN', visibility: 'shared', can_edit: true, can_create: true },
 ];
 
 const CDN_PROVIDERS = {
@@ -1211,6 +1250,11 @@ const CDN_PROVIDERS = {
       security: true,
       securityIpGroup: true,
       l4: true,
+      aliasDomain: true,
+      customErrorPage: true,
+      realtimeLogs: true,
+      functions: true,
+      kv: true,
       tasks: true,
       analysis: true,
     },
@@ -1307,6 +1351,42 @@ const EO_ORIGIN_GROUPS = {
 const EO_LOAD_BALANCERS = {
   total: 1,
   list: [{ instanceId: 'lb-demo', name: '默认负载均衡', type: 'HTTP', originGroups: ['og-primary', 'og-backup'], status: 'online' }],
+};
+
+const EO_L4_PROXIES = {
+  total: 1,
+  list: [{ ProxyId: 'l4-demo-udp', Name: 'game-udp', Area: 'overseas', Status: 'online' }],
+};
+
+const EO_ALIAS_DOMAINS = {
+  total: 2,
+  list: [
+    { AliasName: 'cdn.demo-eo.com', TargetName: 'www.demo-eo.com', CertType: 'hosting', Status: 'active' },
+    { AliasName: 'img.demo-eo.com', TargetName: 'www.demo-eo.com', CertType: 'none', Status: 'active' },
+  ],
+};
+
+const EO_ERROR_PAGES = {
+  total: 1,
+  list: [{ PageId: 'ep-503', Name: '503 维护页', ContentType: 'text/html', Description: '源站维护时展示' }],
+};
+
+const EO_REALTIME_LOGS = {
+  total: 1,
+  list: [{ TaskId: 'rt-log-1', TaskName: '访问日志投递', LogType: 'access', TaskType: 'cls', Status: 'running' }],
+};
+
+const EO_FUNCTIONS = [
+  { FunctionId: 'fn-demo-1', Name: 'edge-redirect', Status: 'deployed', UpdateTime: '2026-12-20T08:00:00Z' },
+  { FunctionId: 'fn-demo-2', Name: 'header-rewrite', Status: 'draft', UpdateTime: '2026-12-18T10:30:00Z' },
+];
+
+const EO_KV_NAMESPACES = {
+  total: 2,
+  list: [
+    { Namespace: 'prod-config', Remark: '生产环境配置' },
+    { Namespace: 'gray-config', Remark: '灰度环境配置' },
+  ],
 };
 
 const EO_ZONE_SETTING = {
@@ -4123,7 +4203,8 @@ let incSeq = 1400;
 
 
 const siteSummary = (s: any) => ({
-  id: s.id,
+  // 真实后端站点 id 为「账户号:zoneId」，预览保持一致，站点工作台才能拆出 zoneId
+  id: `${s.accountId}:${s.id}`,
   name: s.name,
   route: s.route,
   providerName: s.providerName,
@@ -7591,8 +7672,9 @@ export function installMock() {
       {
         const siteMatch = path.match(/^\/api\/cdn\/sites\/([^/]+)$/);
         if (siteMatch) {
-          const site = SITES.find((s) => s.id === decodeURIComponent(siteMatch[1]));
-          if (site) return json(site);
+          const raw = decodeURIComponent(siteMatch[1]);
+          const site = SITES.find((s: any) => `${s.accountId}:${s.id}` === raw || s.id === raw);
+          if (site) return json({ ...site, id: `${site.accountId}:${site.id}` });
         }
       }
       if (path === '/api/cdn/zones') {
@@ -7634,6 +7716,12 @@ export function installMock() {
       if (path === '/api/cdn/accounts/6/rules') return json({ total: EO_RULE_LIST.length, list: EO_RULE_LIST });
       if (path === '/api/cdn/accounts/6/origin-groups') return json(EO_ORIGIN_GROUPS);
       if (path === '/api/cdn/accounts/6/load-balancers') return json(EO_LOAD_BALANCERS);
+      if (path === '/api/cdn/accounts/6/l4-proxies') return json(EO_L4_PROXIES);
+      if (path === '/api/cdn/accounts/6/alias-domains') return json(EO_ALIAS_DOMAINS);
+      if (path === '/api/cdn/accounts/6/error-pages') return json(EO_ERROR_PAGES);
+      if (path === '/api/cdn/accounts/6/logs/realtime') return json(EO_REALTIME_LOGS);
+      if (path === '/api/cdn/accounts/6/functions') return json(EO_FUNCTIONS);
+      if (path === '/api/cdn/accounts/6/kv/namespaces') return json(EO_KV_NAMESPACES);
       if (path === '/api/cdn/accounts/5/plan-instances') return json(ESA_PLAN_INSTANCES);
       {
         const propsMatch = path.match(/^\/api\/cdn\/accounts\/5\/sites\/([^/]+)\/properties$/);
@@ -7681,13 +7769,70 @@ export function installMock() {
           cacheRules: [{ path: '/static', ttl: 86400 }],
         });
       }
-      if (path.match(/^\/api\/cdn\/domains\/(\d+)\/access$/)) {
-        return json({ referer_mode: 'off', referer_list: [], ip_mode: 'off', ip_list: [], ua_list: [] });
+      const accessMat = path.match(/^\/api\/cdn\/domains\/(\d+)\/access$/);
+      if (accessMat) {
+        const dom = CDN_DOMAINS.find((x: any) => Number(x.id) === Number(accessMat[1]));
+        const aliyun = dom?.route === 'aliyun_cdn';
+        return json({
+          referer_mode: 'blacklist',
+          referer_list: ['evil.example.com', 'spoiler.example.net'],
+          ip_mode: 'off',
+          ip_list: [],
+          ua_mode: aliyun ? 'whitelist' : 'blacklist',
+          ua_list: aliyun ? ['WeChat', 'Alipay'] : ['BadBot'],
+        });
+      }
+      if (path.match(/^\/api\/cdn\/domains\/(\d+)\/advanced$/)) {
+        return json({
+          https: false,
+          forceHttps: false,
+          http2: true,
+          http3: false,
+          hsts: false,
+          hstsMaxAge: 31536000,
+          tlsMinVersion: 'TLSv1.2',
+          compression: true,
+          ignoreQuery: false,
+          followRedirect: false,
+          originTimeout: 30,
+          originSni: '',
+          ipRateLimit: 0,
+          areaBan: [],
+          urlAuth: null,
+        });
+      }
+      if (path.match(/^\/api\/cdn\/domains\/(\d+)\/logs$/)) {
+        return json({ total: 0, list: [] });
       }
       if (path === '/api/cdn/domains') {
         if (aid === 5) return json(ESA_DOMAINS);
         if (aid === 6) return json(EO_DOMAINS);
-        return json(CDN_DOMAINS);
+        const kw = String(q.get('kw') || '').trim().toLowerCase();
+        const routeF = String(q.get('route') || '');
+        const statusF = String(q.get('status') || '');
+        let list = CDN_DOMAINS.filter((d: any) => {
+          if (kw && !`${d.name} ${d.cname}`.toLowerCase().includes(kw)) return false;
+          if (routeF && d.route !== routeF) return false;
+          if (statusF === 'offline' && d.status !== 'offline') return false;
+          if (statusF === 'online' && d.status === 'offline') return false;
+          return true;
+        });
+        const pg = Math.max(1, Number(q.get('page') || 1));
+        const ps = Math.max(1, Number(q.get('size') || 20));
+        const total = list.length;
+        const data = list.slice((pg - 1) * ps, pg * ps);
+        const stopped = CDN_DOMAINS.filter((d: any) => d.status === 'offline').length;
+        const certPending = CDN_DOMAINS.filter((d: any) => d.cert_mode === 'none' && !d.https_enabled).length;
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            data,
+            total,
+            size: ps,
+            summary: { enabled: CDN_DOMAINS.length - stopped, stopped, certPending, accounts: new Set(CDN_DOMAINS.map((d: any) => d.aid)).size },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
       }
       if (path === '/api/domains/categories') return json(CATEGORIES);
       if (path === '/api/records/search') return json(RECORDS);
@@ -10125,6 +10270,71 @@ export function installMock() {
 
     /* ---------------- 作业重跑：复制一条新作业，跑完自动成功 ---------------- */
     if (method === 'POST') {
+      /* ---------------- 加速域名：接入 / 同步 / 配置 ---------------- */
+      if (path === '/api/cdn/domains') {
+        const name = String(body.name || '').trim();
+        if (!body.aid || !name || !body.origin) return json({}, -1, '必填参数不能为空');
+        if (CDN_DOMAINS.some((d: any) => d.name === name && Number(d.aid) === Number(body.aid))) return json({}, -1, '该加速域名已接入');
+        const acct = CDN_ACCOUNTS.find((a: any) => Number(a.id) === Number(body.aid));
+        const id = Math.max(0, ...CDN_DOMAINS.map((d: any) => d.id)) + 1;
+        const route = acct?.type || 'tencent_cdn';
+        CDN_DOMAINS.unshift({
+          id,
+          name,
+          aid: Number(body.aid),
+          route,
+          routename: CDN_ROUTE_NAMES[route] || acct?.typename || route,
+          cname: `${name}.w.cdngslb.com`,
+          origin: String(body.origin),
+          origin_type: body.origin_type === 'domain' ? 'domain' : 'ipaddr',
+          origin_host: '',
+          origin_protocol: 'follow',
+          http_port: 80,
+          https_port: 443,
+          status: 'online',
+          https_enabled: 0,
+          force_redirect: 0,
+          cert_mode: 'none',
+          access: 'admin',
+          access_source: 'admin',
+          addtime: '2026-12-31 12:00:00',
+          zone_id: null,
+        });
+        return json({ id, cname: `${name}.w.cdngslb.com` }, 0, '接入成功');
+      }
+      if (path === '/api/cdn/sync') {
+        if (!body.aid) return json({}, -1, '请选择 CDN 账户');
+        return json({ added: 0, updated: 2, skipped: 0 }, 0, '同步完成');
+      }
+      {
+        const dm = path.match(/^\/api\/cdn\/domains\/(\d+)\/(status|origin|cache|https|access|advanced)$/);
+        if (dm) {
+          const row: any = CDN_DOMAINS.find((d: any) => Number(d.id) === Number(dm[1]));
+          if (!row) return json({}, -1, '加速域名不存在');
+          const act = dm[2];
+          if (act === 'status') {
+            row.status = body.status === 'offline' ? 'offline' : 'online';
+            return json({}, 0, row.status === 'offline' ? '加速域名已停用' : '加速域名已启用');
+          }
+          if (act === 'origin') {
+            row.origin = String(body.origin || row.origin);
+            row.origin_type = body.origin_type === 'domain' ? 'domain' : 'ipaddr';
+            row.origin_host = String(body.origin_host || '');
+            row.origin_protocol = ['http', 'https', 'follow'].includes(body.origin_protocol) ? body.origin_protocol : 'follow';
+            row.http_port = Number(body.http_port) || 80;
+            row.https_port = Number(body.https_port) || 443;
+            return json({}, 0, '回源配置更新成功');
+          }
+          if (act === 'cache') return json({}, 0, '缓存规则更新成功');
+          if (act === 'https') {
+            row.https_enabled = body.https_enabled ? 1 : 0;
+            row.force_redirect = body.force_redirect ? 1 : 0;
+            return json({}, 0, 'HTTPS 配置更新成功');
+          }
+          if (act === 'advanced') return json({}, 0, '高级配置保存成功');
+          return json({}, 0, '访问控制更新成功');
+        }
+      }
       /* ---------------- 解析容灾（dmonitor） ---------------- */
       if (path === '/api/dmonitor/tasks') {
         const did = Number(body.did);
@@ -11303,6 +11513,13 @@ export function installMock() {
 
     /* ---------------- 任务删除：五类任务按同一形状处理 ---------------- */
     if (method === 'DELETE') {
+      const cdnDomDel = path.match(/^\/api\/cdn\/domains\/(\d+)$/);
+      if (cdnDomDel) {
+        const idx = CDN_DOMAINS.findIndex((d: any) => Number(d.id) === Number(cdnDomDel[1]));
+        if (idx < 0) return json({}, -1, '加速域名不存在');
+        CDN_DOMAINS.splice(idx, 1);
+        return json({}, 0, '删除成功');
+      }
       const bJob = path.match(/^\/api\/backup\/jobs\/(\d+)$/);
       if (bJob) {
         if (!body?.password) return json({}, -1, '请输入登录密码，或先调用 /api/auth/reauth 获取 X-Reauth-Token');

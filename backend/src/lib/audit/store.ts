@@ -46,23 +46,63 @@ function reportDead(n: number, reason: string) {
   }
 }
 
+// 队列满时不能同步写盘：appendFileSync 会把磁盘抖动直接传导到每个请求上。
+// 先放入有界内存缓冲，由异步写盘按批追加（写失败计入死信，不静默丢）。
+const SPOOL_BUFFER_MAX = 5000;
+let spoolBuffer: string[] = [];
+let spoolBufferBytes = 0;
+let spoolWriting = false;
+let spoolScheduled = false;
+
+function scheduleSpoolWrite(): void {
+  if (spoolScheduled) return;
+  spoolScheduled = true;
+  setTimeout(() => {
+    spoolScheduled = false;
+    void flushSpoolBuffer();
+  }, 50).unref?.();
+}
+
+async function flushSpoolBuffer(): Promise<void> {
+  if (spoolWriting || !spoolBuffer.length) return;
+  if (draining) {
+    scheduleSpoolWrite();
+    return;
+  }
+  spoolWriting = true;
+  const lines = spoolBuffer;
+  const bytes = spoolBufferBytes;
+  const count = lines.length;
+  spoolBuffer = [];
+  spoolBufferBytes = 0;
+  try {
+    await fs.promises.mkdir(path.dirname(SPOOL_PATH), { recursive: true });
+    await fs.promises.appendFile(SPOOL_PATH, lines.join(''), { mode: 0o600 });
+    spoolBytes += bytes;
+  } catch (e: any) {
+    reportDead(count, '审计 spool 写入失败：' + (e?.message || e));
+  } finally {
+    spoolWriting = false;
+    if (spoolBuffer.length) scheduleSpoolWrite();
+  }
+}
+
 /** 队列满时写本地 spool，避免洪泛下直接丢弃审计证据 */
 function spoolRow(row: AuditRow): void {
   try {
     const line = JSON.stringify(row) + '\n';
     const size = Buffer.byteLength(line);
-    if (spoolBytes + pendingSpoolBytes + size > SPOOL_MAX_BYTES) {
+    if (spoolBytes + pendingSpoolBytes + spoolBufferBytes + size > SPOOL_MAX_BYTES) {
       reportDead(1, '审计 spool 已达上限');
       return;
     }
-    if (draining) {
-      pendingSpool.push(line);
-      pendingSpoolBytes += size;
+    if (spoolBuffer.length >= SPOOL_BUFFER_MAX) {
+      reportDead(1, '审计 spool 缓冲已满');
       return;
     }
-    fs.mkdirSync(path.dirname(SPOOL_PATH), { recursive: true });
-    fs.appendFileSync(SPOOL_PATH, line, { mode: 0o600 });
-    spoolBytes += size;
+    spoolBuffer.push(line);
+    spoolBufferBytes += size;
+    scheduleSpoolWrite();
   } catch (e: any) {
     reportDead(1, '审计 spool 写入失败：' + (e?.message || e));
   }

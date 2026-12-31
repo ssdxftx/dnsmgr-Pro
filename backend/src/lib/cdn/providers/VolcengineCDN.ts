@@ -1,5 +1,5 @@
 import { Volcengine } from '../../clients/Volcengine.js';
-import type { CdnProvider, CdnDomainItem } from '../types.js';
+import type { CdnProvider, CdnDomainItem, AdvancedDomainConfig } from '../types.js';
 import { catalogPath, fileExtensions, normalizeValue, parsePathRule } from '../pathRule.js';
 
 const regionMap: Record<string, string> = {
@@ -10,6 +10,13 @@ const regionMap: Record<string, string> = {
   overseas: 'overseas',
 };
 const instanceTypeMap: Record<string, string> = { ip: 'ipaddr', domain: 'domain' };
+const serviceRegionMap: Record<string, string> = {
+  mainland_china: 'chinese_mainland',
+  mainland: 'chinese_mainland',
+  overseas: 'outside_chinese_mainland',
+  outside_chinese_mainland: 'outside_chinese_mainland',
+  global: 'global',
+};
 
 // 换行分隔的 URL 列表：剔除元素内的换行符，避免注入额外刷新/预热目标
 function sanitizeUrlList(urls: string[]): string {
@@ -63,7 +70,9 @@ export class VolcengineCDN implements CdnProvider {
       Domain: domain,
       ServiceType: 'web',
       Project: 'default',
-      OriginProtocol: 'HTTP',
+      // 官方枚举为小写：http / https / followclient
+      OriginProtocol: 'http',
+      ServiceRegion: serviceRegionMap[serviceArea] || 'chinese_mainland',
       Origin: [
         {
           OriginAction: {
@@ -169,8 +178,8 @@ export class VolcengineCDN implements CdnProvider {
         },
       ],
     };
-    const protoMap: Record<string, string> = { http: 'HTTP', https: 'HTTPS', follow: 'HTTP' };
-    param.OriginProtocol = protoMap[originProtocol] ?? 'HTTP';
+    const protoMap: Record<string, string> = { http: 'http', https: 'https', follow: 'followclient' };
+    param.OriginProtocol = protoMap[originProtocol] ?? 'http';
     return (await this.send('UpdateCdnConfig', param)) !== false;
   }
 
@@ -217,6 +226,172 @@ export class VolcengineCDN implements CdnProvider {
     const data = await this.send('SubmitPreloadTask', { Urls: sanitizeUrlList(urls) });
     if (!data) return false;
     return data.TaskID ? String(data.TaskID) : 'ok';
+  }
+
+
+  // ===== 统一高级域名配置 =====
+  async getAdvancedConfig(domain: string): Promise<Partial<AdvancedDomainConfig> | false> {
+    const data = await this.send('DescribeCdnConfig', { Domain: domain });
+    if (!data) return false;
+    const cfg = data.DomainConfig || data;
+    const https = cfg.HTTPS || cfg.Https || {};
+    const fr = https.ForcedRedirect || https.ForceRedirect || {};
+    const hsts = https.Hsts || cfg.Hsts;
+    const out: Partial<AdvancedDomainConfig> = {
+      https: https.Switch === true || https.Switch === 'true' || https.Switch === 'on',
+      forceHttps: fr.EnableForcedRedirect === true || fr.EnableForcedRedirect === 'true' || fr.Switch === 'on',
+      http2: https.HTTP2 === true || https.HTTP2 === 'on' || cfg.HTTP2 === true,
+      // HTTP/3 对应顶层 Quic 配置
+      http3: cfg.Quic?.Switch === true || cfg.Quic?.Switch === 'on',
+      compression: cfg.Compression?.Switch === true || cfg.Compression?.Switch === 'on',
+      followRedirect: cfg.FollowRedirect === true || cfg.FollowRedirect === 'on',
+    };
+    if (hsts) {
+      out.hsts = hsts.Switch === true || hsts.Switch === 'on' || hsts.Status === 'on';
+      // HSTS 字段为 Ttl（秒）/ Subdomain（include|exclude）
+      const ttl = Number(hsts.Ttl ?? hsts.MaxAge);
+      if (Number.isFinite(ttl) && ttl > 0) out.hstsMaxAge = ttl;
+    }
+    // 回源超时：Timeout { Switch, TimeoutRules: [{ TimeoutAction: { TcpTimeout, HttpTimeout, HttpFirstByteTimeout } }] }
+    const timeoutAction = cfg.Timeout?.TimeoutRules?.[0]?.TimeoutAction;
+    if (timeoutAction) {
+      const t = Number(timeoutAction.HttpTimeout ?? timeoutAction.HttpFirstByteTimeout);
+      if (Number.isFinite(t) && t > 0) out.originTimeout = t;
+    }
+    const area = cfg.AreaAccessRule;
+    if (area && area.Switch !== false) {
+      const list = area.Area || area.Areas || area.AreaList || [];
+      if (Array.isArray(list) && list.length) out.areaBan = list.map((x: any) => String(x));
+    }
+    return out;
+  }
+
+  async setAdvancedConfig(domain: string, patch: Partial<AdvancedDomainConfig>): Promise<boolean> {
+    if (!patch || typeof patch !== 'object') return false;
+    const data = await this.send('DescribeCdnConfig', { Domain: domain });
+    if (!data) return false;
+    const cfg = data.DomainConfig || data;
+    const updates: Record<string, any> = { Domain: domain };
+    const https: Record<string, any> = { ...(cfg.HTTPS || cfg.Https || {}) };
+    let httpsTouched = false;
+    if (patch.https !== undefined) { https.Switch = !!patch.https; httpsTouched = true; }
+    if (patch.forceHttps !== undefined) {
+      https.ForcedRedirect = { ...(https.ForcedRedirect || https.ForceRedirect || {}), EnableForcedRedirect: !!patch.forceHttps, StatusCode: '301' };
+      httpsTouched = true;
+    }
+    if (patch.http2 !== undefined) { https.HTTP2 = !!patch.http2; httpsTouched = true; }
+    if (patch.hsts !== undefined || patch.hstsMaxAge !== undefined) {
+      const prev = https.Hsts || cfg.Hsts || {};
+      const sec = Math.max(0, Math.floor(Number(patch.hstsMaxAge ?? prev.Ttl ?? prev.MaxAge ?? 31536000) || 0));
+      https.Hsts = {
+        ...prev,
+        Switch: patch.hsts === undefined ? true : !!patch.hsts,
+        Ttl: sec,
+        Subdomain: prev.Subdomain || 'exclude',
+      };
+      delete https.Hsts.MaxAge;
+      httpsTouched = true;
+    }
+    if (httpsTouched) updates.HTTPS = https;
+    if (patch.http3 !== undefined) {
+      const cur = cfg.Quic && typeof cfg.Quic === 'object' ? cfg.Quic : {};
+      updates.Quic = { ...cur, Switch: !!patch.http3 };
+    }
+    if (patch.compression !== undefined) {
+      updates.Compression = { ...(cfg.Compression || {}), Switch: !!patch.compression };
+    }
+    if (patch.followRedirect !== undefined) updates.FollowRedirect = !!patch.followRedirect;
+    if (patch.originTimeout !== undefined) {
+      const sec = Math.max(5, Math.min(300, Math.floor(Number(patch.originTimeout) || 30)));
+      const cur = cfg.Timeout && typeof cfg.Timeout === 'object' ? cfg.Timeout : {};
+      const rules = Array.isArray(cur.TimeoutRules) && cur.TimeoutRules.length ? cur.TimeoutRules : [{}];
+      const nextRules = rules.map((r: any, i: number) => {
+        if (i > 0) return r;
+        const action = { ...(r?.TimeoutAction || {}) };
+        if (action.TcpTimeout === undefined) action.TcpTimeout = 5;
+        if (action.HttpFirstByteTimeout === undefined) action.HttpFirstByteTimeout = sec;
+        action.HttpTimeout = sec;
+        return { ...r, TimeoutAction: action };
+      });
+      updates.Timeout = { ...cur, Switch: true, TimeoutRules: nextRules };
+    }
+    if (patch.areaBan !== undefined) {
+      const list = Array.isArray(patch.areaBan) ? patch.areaBan.map((x) => String(x).trim()).filter(Boolean) : [];
+      updates.AreaAccessRule = { Switch: list.length > 0, RuleType: 'deny', Area: list };
+    }
+    if (Object.keys(updates).length === 1) {
+      this.error = '没有可下发的火山引擎 CDN 高级配置字段';
+      return false;
+    }
+    return (await this.send('UpdateCdnConfig', updates)) !== false;
+  }
+
+  // ===== 刷新 / 预热任务、配额与日志下载 =====
+  private unixSec(input: string | number | undefined, fallbackMs: number): number {
+    if (typeof input === 'number' && Number.isFinite(input)) return Math.floor(input > 1e12 ? input / 1000 : input);
+    if (input) {
+      const t = Date.parse(String(input));
+      if (Number.isFinite(t)) return Math.floor(t / 1000);
+    }
+    return Math.floor(fallbackMs / 1000);
+  }
+
+  async listPurgeTasks(_zoneId: string | null, page = 1, size = 20) {
+    const now = Date.now();
+    const base = {
+      StartTime: this.unixSec(undefined, now - 7 * 86400_000),
+      EndTime: this.unixSec(undefined, now),
+      PageNum: page,
+      PageSize: size,
+    };
+    // DescribeContentTasks 的 TaskType 只接受 refresh_file / refresh_dir / preload / refresh_regex
+    const [fileRes, dirRes] = await Promise.all([
+      this.send('DescribeContentTasks', { ...base, TaskType: 'refresh_file' }),
+      this.send('DescribeContentTasks', { ...base, TaskType: 'refresh_dir' }),
+    ]);
+    if (!fileRes && !dirRes) return false;
+    const list = [...(fileRes?.Data || fileRes?.Tasks || []), ...(dirRes?.Data || dirRes?.Tasks || [])];
+    const total = Number(fileRes?.Total || 0) + Number(dirRes?.Total || 0);
+    return { total: total || list.length, list };
+  }
+
+  async listPrefetchTasks(_zoneId: string | null, page = 1, size = 20) {
+    const now = Date.now();
+    const data = await this.send('DescribeContentTasks', {
+      TaskType: 'preload',
+      StartTime: this.unixSec(undefined, now - 7 * 86400_000),
+      EndTime: this.unixSec(undefined, now),
+      PageNum: page,
+      PageSize: size,
+    });
+    if (!data) return false;
+    const list = data.Data || data.Tasks || [];
+    return { total: Number(data.Total || data.TotalCount || list.length), list };
+  }
+
+  async getPurgeQuota(_zoneId: string, _type = 'file') {
+    const data = await this.send('DescribeContentQuota', {});
+    return data || false;
+  }
+
+  async getContentQuota(_zoneId: string) {
+    const data = await this.send('DescribeContentQuota', {});
+    return data || false;
+  }
+
+  async listDomainLogs(domain: string, startTime: string, endTime: string, page = 1, size = 20) {
+    const now = Date.now();
+    const data = await this.send('DescribeCdnAccessLog', {
+      Domain: domain,
+      StartTime: this.unixSec(startTime, now - 86400_000),
+      EndTime: this.unixSec(endTime, now),
+      PageNum: page,
+      PageSize: Math.min(100, size),
+    });
+    if (!data) return false;
+    // 官方返回字段名为 DomainLogDetails
+    const list = data.DomainLogDetails || data.Logs || data.DomainLogs || data.List || [];
+    return { total: Number(data.TotalCount || data.Total || list.length), list };
   }
 
   async getAccess(domain: string): Promise<Record<string, any> | false> {

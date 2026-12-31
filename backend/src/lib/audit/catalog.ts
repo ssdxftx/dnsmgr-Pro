@@ -135,6 +135,7 @@ export const AUDIT_ROUTES: Record<string, RouteMeta> = {
   'POST /api/cdn/domains/:id/cache': { module: 'cdn', action: 'cdn.domain.cache', targetType: 'cdn_domain' },
   'POST /api/cdn/domains/:id/https': { module: 'cdn', action: 'cdn.domain.https', targetType: 'cdn_domain' },
   'POST /api/cdn/domains/:id/access': { module: 'cdn', action: 'cdn.domain.access', targetType: 'cdn_domain' },
+  'POST /api/cdn/domains/:id/advanced': { module: 'cdn', action: 'cdn.domain.advanced', targetType: 'cdn_domain' },
   'POST /api/cdn/domains/:id/cert_mode': { module: 'cdn', action: 'cdn.domain.certMode', targetType: 'cdn_domain' },
   'POST /api/cdn/domains/:id/zone_setting': { module: 'cdn', action: 'cdn.domain.zoneSetting', targetType: 'cdn_domain' },
   'POST /api/cdn/domains/:id/certlink': { module: 'cdn', action: 'cdn.domain.certLink', targetType: 'cdn_domain' },

@@ -220,7 +220,10 @@
         </div>
 
         <div v-if="loadedOnce" class="dm-foot">
-          <span>第 {{ page }} / {{ pageCount || 1 }} 页 · 共 {{ filtered.length }} 个域名</span>
+          <span>
+            第 {{ page }} / {{ pageCount || 1 }} 页 · 共 {{ filtered.length }} 个域名
+            <template v-if="truncated">（库中共 {{ total }} 个，当前只加载了前 {{ domains.length }} 个，搜索与筛选仅作用于已加载的数据）</template>
+          </span>
           <div style="display: flex; gap: 6px">
             <AButton size="sm" :disabled="page <= 1" @click="page--">上一页</AButton>
             <AButton size="sm" :disabled="page >= pageCount" @click="page++">下一页</AButton>
@@ -364,6 +367,7 @@ const loadedOnce = ref(false);
 const loadError = ref('');
 const domains = ref<any[]>([]);
 const total = ref(0);
+const truncated = computed(() => total.value > domains.value.length);
 const kw = ref('');
 const accounts = ref<any[]>([]);
 const connectOpen = ref(false);

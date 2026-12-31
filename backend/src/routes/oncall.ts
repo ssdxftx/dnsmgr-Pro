@@ -48,25 +48,19 @@ async function onDutyPrimary(now = new Date()): Promise<any | null> {
 }
 
 async function upsertNag(alertId: number, patch: { nags?: number; escalatedTo?: string }): Promise<any> {
-  const cur: any = await queryOne(`SELECT * FROM ${table('oncall_nag')} WHERE alert_id = ?`, [alertId]);
   const nowStr = sqlTime();
-  if (!cur) {
-    await query(
-      `INSERT INTO ${table('oncall_nag')} (alert_id, nags, escalated_to, escalated_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-      [alertId, Number(patch.nags || 0), patch.escalatedTo || '', patch.escalatedTo ? nowStr : null, nowStr],
-    );
-  } else {
-    await query(
-      `UPDATE ${table('oncall_nag')} SET nags = ?, escalated_to = ?, escalated_at = ?, updated_at = ? WHERE alert_id = ?`,
-      [
-        patch.nags !== undefined ? patch.nags : Number(cur.nags || 0),
-        patch.escalatedTo !== undefined ? patch.escalatedTo : cur.escalated_to || '',
-        patch.escalatedTo ? nowStr : cur.escalated_at,
-        nowStr,
-        alertId,
-      ],
-    );
-  }
+  const hasNags = patch.nags !== undefined;
+  const hasEsc = patch.escalatedTo !== undefined;
+  // 单条 upsert：先查后写在并发下会撞 uniq_alert 唯一键，直接返回 500
+  await query(
+    `INSERT INTO ${table('oncall_nag')} (alert_id, nags, escalated_to, escalated_at, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       nags = ${hasNags ? 'VALUES(nags)' : 'nags'},
+       escalated_to = ${hasEsc ? 'VALUES(escalated_to)' : 'escalated_to'},
+       escalated_at = ${hasEsc ? 'VALUES(escalated_at)' : 'escalated_at'},
+       updated_at = VALUES(updated_at)`,
+    [alertId, Number(patch.nags || 0), patch.escalatedTo || '', hasEsc ? nowStr : null, nowStr],
+  );
   return (await queryOne(`SELECT * FROM ${table('oncall_nag')} WHERE alert_id = ?`, [alertId])) || { nags: 0 };
 }
 
@@ -239,19 +233,14 @@ export default async function oncallRoutes(app: FastifyInstance): Promise<void> 
     if (!u) return { code: -1, msg: `用户 ${username} 不存在或已停用` };
     const date = shiftDateOfOffset(offset, new Date());
     const nowStr = sqlTime();
-    const exist: any = await queryOne(`SELECT id FROM ${table('oncall_shift')} WHERE shift_date = ? AND role = ?`, [date, role]);
-    if (exist) {
-      await query(
-        `UPDATE ${table('oncall_shift')} SET uid = ?, username = ?, swapped = 0, cover_for = '', note = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
-        [Number(u.id), u.username, String(req.body?.note || '').slice(0, 255), Number(req.user.uid), nowStr, Number(exist.id)],
-      );
-    } else {
-      await query(
-        `INSERT INTO ${table('oncall_shift')} (shift_date, role, uid, username, swapped, cover_for, note, updated_by, updated_at)
-         VALUES (?, ?, ?, ?, 0, '', ?, ?, ?)`,
-        [date, role, Number(u.id), u.username, String(req.body?.note || '').slice(0, 255), Number(req.user.uid), nowStr],
-      );
-    }
+    // 排班是 upsert：两个管理员同时排同一班时，先查后写会撞 uniq_date_role
+    await query(
+      `INSERT INTO ${table('oncall_shift')} (shift_date, role, uid, username, swapped, cover_for, note, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, 0, '', ?, ?, ?)
+       ON DUPLICATE KEY UPDATE uid = VALUES(uid), username = VALUES(username), swapped = 0, cover_for = '',
+         note = VALUES(note), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
+      [date, role, Number(u.id), u.username, String(req.body?.note || '').slice(0, 255), Number(req.user.uid), nowStr],
+    );
     audit(req, {
       summary: `排班：${date} ${ROLE_LABEL[role]} → ${u.username}`,
       targetType: 'oncall_shift',

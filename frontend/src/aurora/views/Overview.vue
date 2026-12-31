@@ -437,7 +437,12 @@ async function load() {
 onMounted(() => {
   load();
   hourTimer = window.setInterval(() => {
-    nowHour.value = new Date().getHours();
+    const h = new Date().getHours();
+    if (h !== nowHour.value) {
+      nowHour.value = h;
+      // 跨小时边界时重新拉取：当前小时柱与近 24 小时分布都随时间变化
+      void load();
+    }
   }, 60_000);
 });
 </script>

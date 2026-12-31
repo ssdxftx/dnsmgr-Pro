@@ -35,9 +35,16 @@ export interface AlertOverview {
   caps: Record<string, number>;
 }
 
+// 清理 7 天前已关闭的告警状态：属于维护动作，不该每个读取请求都做一次写操作
+let lastCleanAt = 0;
+const CLEAN_INTERVAL_MS = 5 * 60_000;
+
 export async function buildAlertOverview(user: any): Promise<AlertOverview> {
   const [fresh, allStates] = await Promise.all([deriveAlerts(user), loadStates()]);
-  await cleanOldStates().catch(() => 0);
+  if (Date.now() - lastCleanAt > CLEAN_INTERVAL_MS) {
+    lastCleanAt = Date.now();
+    await cleanOldStates().catch(() => 0);
+  }
   const admin = Number(user?.level || 0) >= 2;
   const visibleIds = new Set(fresh.map((a) => Number(a.id)));
   // 状态行是全局表：非管理员只保留自己能派生的告警，避免通过历史状态/静默

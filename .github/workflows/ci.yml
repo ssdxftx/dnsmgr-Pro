@@ -66,6 +66,10 @@ jobs:
       - name: P3 API self-check
         run: cd backend && npm run check:p3-api
 
+      # CDN 服务商能力补齐：访问控制读取、域名列表同步、能力探测、统计目录
+      - name: CDN provider self-check
+        run: cd backend && npm run check:cdn-providers
+
       - name: Audit coverage check
         run: cd backend && npm run check:audit
 

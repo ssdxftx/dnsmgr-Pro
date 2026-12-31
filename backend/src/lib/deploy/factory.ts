@@ -33,6 +33,7 @@ import { K8sDeploy } from './providers/k8s.js';
 import { AwsDeploy } from './providers/aws.js';
 import { TencentDeploy } from './providers/tencent.js';
 import { WangsuDeploy } from './providers/wangsu.js';
+import { CdnetworksDeploy } from './providers/cdnetworks.js';
 import { AliyunDeploy } from './providers/aliyun.js';
 import { UnicloudDeploy } from './providers/unicloud.js';
 import { AmhDeploy } from './providers/amh.js';
@@ -89,6 +90,7 @@ const providerMap: Record<string, new (config: Record<string, any>) => DeployPro
   aws: AwsDeploy,
   tencent: TencentDeploy,
   wangsu: WangsuDeploy,
+  cdnetworks: CdnetworksDeploy,
   aliyun: AliyunDeploy,
   unicloud: UnicloudDeploy,
   amh: AmhDeploy,

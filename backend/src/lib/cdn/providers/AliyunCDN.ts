@@ -1,5 +1,5 @@
 import { Aliyun } from '../../clients/Aliyun.js';
-import type { CdnProvider, CdnDomainItem } from '../types.js';
+import type { CdnProvider, CdnDomainItem, AdvancedDomainConfig } from '../types.js';
 import { catalogPath, fileExtensions, normalizeValue, parsePathRule } from '../pathRule.js';
 import { mapPool } from '../../util.js';
 import { cachedDetail, credentialCacheId } from '../detailCache.js';
@@ -259,10 +259,7 @@ export class AliyunCDN implements CdnProvider {
       const functions = [
         {
           functionName: 'https_force',
-          functionArgs: [
-            { argName: 'enable', argValue: 'on' },
-            { argName: 'https_rewrite', argValue: '308' },
-          ],
+          functionArgs: [{ argName: 'enable', argValue: 'on' }],
         },
       ];
       if (!(await this.call({ Action: 'BatchSetCdnDomainConfig', DomainNames: domain, Functions: JSON.stringify(functions) }))) return false;
@@ -293,6 +290,7 @@ export class AliyunCDN implements CdnProvider {
       'referer_black_list_set',
       'ip_allow_list_set',
       'ip_black_list_set',
+      'ali_ua',
       'ua_black_list_set',
       'ua_white_list_set',
     ];
@@ -310,6 +308,273 @@ export class AliyunCDN implements CdnProvider {
     return true;
   }
 
+  async getAccess(domain: string): Promise<Record<string, any> | false> {
+    const managed = [
+      'referer_white_list_set',
+      'referer_black_list_set',
+      'ip_allow_list_set',
+      'ip_black_list_set',
+      'ali_ua',
+      'ua_black_list_set',
+      'ua_white_list_set',
+    ];
+    const data = await this.call({ Action: 'DescribeCdnDomainConfigs', DomainName: domain, FunctionNames: managed.join(',') });
+    if (!data) return false;
+    const out: Record<string, any> = { referer_mode: 'off', referer_list: [], ip_mode: 'off', ip_list: [], ua_list: [] };
+    for (const c of data.DomainConfigs?.DomainConfig || []) {
+      const name = String(c.FunctionName || '');
+      const arg = (n: string) => String((c.FunctionArgs?.FunctionArg || []).find((a: any) => a.argName === n)?.argValue ?? '');
+      if (name === 'referer_white_list_set' || name === 'referer_black_list_set') {
+        const raw =
+          name === 'referer_white_list_set'
+            ? arg('refer_domain_allow_list')
+            : arg('refer_domain_deny_list') || arg('refer_domain_black_list');
+        if (raw) {
+          out.referer_mode = name === 'referer_white_list_set' ? 'whitelist' : 'blacklist';
+          out.referer_list = raw.split(',').map((x) => x.trim()).filter(Boolean);
+        }
+      } else if (name === 'ip_allow_list_set' || name === 'ip_black_list_set') {
+        const raw = arg('ip_list');
+        if (raw) {
+          out.ip_mode = name === 'ip_allow_list_set' ? 'whitelist' : 'blacklist';
+          out.ip_list = raw.split(',').map((x) => x.trim()).filter(Boolean);
+        }
+      } else if (name === 'ali_ua') {
+        const raw = arg('ua');
+        if (raw) {
+          const type = String(arg('type') || 'black').toLowerCase();
+          out.ua_mode = type === 'white' ? 'whitelist' : 'blacklist';
+          out.ua_list = raw.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+        }
+      } else if (name === 'ua_black_list_set' || name === 'ua_white_list_set') {
+        const raw = arg('ua_list');
+        if (raw) {
+          out.ua_mode = name === 'ua_white_list_set' ? 'whitelist' : 'blacklist';
+          out.ua_list = raw.split(/[;,]/).map((x) => x.trim()).filter(Boolean);
+        }
+      }
+    }
+    return out;
+  }
+
+
+  // ===== 统一高级域名配置（通过 DescribeCdnDomainConfigs 读、BatchSetCdnDomainConfig 写）=====
+  // 函数名与参数名严格按阿里云《域名配置功能函数》附录：
+  // https_force(enable) / HSTS(enabled, https_hsts_max_age[毫秒], https_hsts_include_subdomains) /
+  // https_option(http2, ocsp_stapling) / gzip(enable) / set_hashkey_args(hashkey_args, disable) /
+  // follow_302(enable) / forward_timeout(forward_timeout) / https_origin_sni(enabled, https_origin_sni) /
+  // ip_freq_control(enable, qps) / ip_region_filter(enable, region) /
+  // aliauth(auth_type, auth_key1, ali_auth_delta)
+  private static readonly ADV_FUNCS = [
+    'https_force', 'HSTS', 'https_option', 'gzip', 'set_hashkey_args', 'follow_302', 'forward_timeout',
+    'https_origin_sni', 'ip_freq_control', 'ip_region_filter', 'aliauth',
+  ];
+
+  private async getFunctionMap(domain: string, names: string[] = AliyunCDN.ADV_FUNCS): Promise<Record<string, Record<string, string>> | null> {
+    const data = await this.call({ Action: 'DescribeCdnDomainConfigs', DomainName: domain, FunctionNames: names.join(',') });
+    if (!data) return null;
+    const map: Record<string, Record<string, string>> = {};
+    for (const c of data.DomainConfigs?.DomainConfig || []) {
+      const args: Record<string, string> = {};
+      for (const a of c.FunctionArgs?.FunctionArg || []) args[String(a.argName)] = String(a.argValue ?? '');
+      map[String(c.FunctionName)] = args;
+    }
+    return map;
+  }
+
+  async getAdvancedConfig(domain: string): Promise<Partial<AdvancedDomainConfig> | false> {
+    const map = await this.getFunctionMap(domain);
+    if (!map) return false;
+    const out: Partial<AdvancedDomainConfig> = {};
+    const on = (v?: string) => String(v || '').toLowerCase() === 'on';
+    if (map.https_force) out.forceHttps = on(map.https_force.enable);
+    if (map.HSTS || map.hsts) {
+      const h = map.HSTS || map.hsts;
+      out.hsts = on(h.enabled ?? h.enable);
+      const ms = Number(h.https_hsts_max_age ?? h.max_age);
+      if (Number.isFinite(ms) && ms > 0) out.hstsMaxAge = Math.round(ms / 1000);
+    }
+    if (map.https_option) {
+      if (map.https_option.http2 !== undefined) out.http2 = on(map.https_option.http2);
+    } else if (map.http2) {
+      out.http2 = on(map.http2.enable ?? map.http2.enabled);
+    }
+    if (map.gzip) out.compression = on(map.gzip.enable ?? map.gzip.enabled);
+    if (map.set_hashkey_args) {
+      out.ignoreQuery = on(map.set_hashkey_args.disable);
+    } else if (map.param_filter) {
+      out.ignoreQuery = on(map.param_filter.enable ?? map.param_filter.enabled);
+    }
+    if (map.follow_302) out.followRedirect = on(map.follow_302.enable);
+    if (map.forward_timeout?.forward_timeout) out.originTimeout = Number(map.forward_timeout.forward_timeout) || undefined;
+    if (map.https_origin_sni && on(map.https_origin_sni.enabled)) out.originSni = map.https_origin_sni.https_origin_sni || undefined;
+    if (map.ip_freq_control) {
+      out.ipRateLimit = on(map.ip_freq_control.enable) ? Number(map.ip_freq_control.qps) || 0 : 0;
+    }
+    if (map.ip_region_filter && on(map.ip_region_filter.enable)) {
+      const raw = map.ip_region_filter.region || map.ip_region_filter.regions || '';
+      if (raw) out.areaBan = raw.split(',').map((x) => x.trim()).filter(Boolean);
+    }
+    if (map.aliauth) {
+      const type = String(map.aliauth.auth_type || '').toLowerCase();
+      if (type && type !== 'no_auth') {
+        const letter = type.replace(/^type_/, '').toUpperCase() || 'A';
+        out.urlAuth = {
+          type: letter,
+          key: map.aliauth.auth_key1 || '',
+          ttl: Number(map.aliauth.ali_auth_delta) || undefined,
+        };
+      } else {
+        out.urlAuth = null;
+      }
+    } else if (map.type_a && on(map.type_a.enable)) {
+      out.urlAuth = { type: 'A', key: map.type_a.key1 || '', ttl: Number(map.type_a.ali_auth_delta) || undefined };
+    }
+    return out;
+  }
+
+  async setAdvancedConfig(domain: string, patch: Partial<AdvancedDomainConfig>): Promise<boolean> {
+    if (!patch || typeof patch !== 'object') return false;
+    const existing = await this.getFunctionMap(domain);
+    const f: any[] = [];
+    const offOrOn = (v: any) => (v === true || v === 'on' || v === 'true' ? 'on' : 'off');
+    if (patch.forceHttps !== undefined) {
+      f.push({ functionName: 'https_force', functionArgs: [{ argName: 'enable', argValue: offOrOn(patch.forceHttps) }] });
+    }
+    if (patch.hsts !== undefined || patch.hstsMaxAge !== undefined) {
+      const maxAgeMs = Math.max(0, Math.floor(Number(patch.hstsMaxAge ?? 31536000) || 0)) * 1000;
+      f.push({
+        functionName: 'HSTS',
+        functionArgs: [
+          { argName: 'enabled', argValue: offOrOn(patch.hsts === undefined ? true : patch.hsts) },
+          { argName: 'https_hsts_max_age', argValue: String(maxAgeMs) },
+          { argName: 'https_hsts_include_subdomains', argValue: 'on' },
+        ],
+      });
+    }
+    if (patch.http2 !== undefined) {
+      const prev = existing?.https_option || {};
+      f.push({
+        functionName: 'https_option',
+        functionArgs: [
+          { argName: 'http2', argValue: offOrOn(patch.http2) },
+          { argName: 'ocsp_stapling', argValue: prev.ocsp_stapling || 'off' },
+        ],
+      });
+    }
+    if (patch.compression !== undefined) {
+      f.push({ functionName: 'gzip', functionArgs: [{ argName: 'enable', argValue: offOrOn(patch.compression) }] });
+    }
+    if (patch.ignoreQuery !== undefined) {
+      f.push({
+        functionName: 'set_hashkey_args',
+        functionArgs: [
+          { argName: 'hashkey_args', argValue: '' },
+          { argName: 'disable', argValue: offOrOn(patch.ignoreQuery) },
+        ],
+      });
+    }
+    if (patch.followRedirect !== undefined) {
+      f.push({ functionName: 'follow_302', functionArgs: [{ argName: 'enable', argValue: offOrOn(patch.followRedirect) }] });
+    }
+    if (patch.originTimeout !== undefined) {
+      const sec = Math.max(1, Math.min(100, Math.floor(Number(patch.originTimeout) || 30)));
+      f.push({ functionName: 'forward_timeout', functionArgs: [{ argName: 'forward_timeout', argValue: String(sec) }] });
+    }
+    if (patch.originSni !== undefined) {
+      const v = String(patch.originSni || '').trim();
+      f.push({
+        functionName: 'https_origin_sni',
+        functionArgs: [
+          { argName: 'enabled', argValue: v ? 'on' : 'off' },
+          { argName: 'https_origin_sni', argValue: v },
+        ],
+      });
+    }
+    if (patch.ipRateLimit !== undefined) {
+      const qps = Math.max(0, Math.floor(Number(patch.ipRateLimit) || 0));
+      f.push({
+        functionName: 'ip_freq_control',
+        functionArgs: [
+          { argName: 'enable', argValue: qps > 0 ? 'on' : 'off' },
+          { argName: 'qps', argValue: String(qps) },
+        ],
+      });
+    }
+    if (patch.areaBan !== undefined) {
+      const list = Array.isArray(patch.areaBan) ? patch.areaBan.map((x) => String(x).trim()).filter(Boolean) : [];
+      f.push({
+        functionName: 'ip_region_filter',
+        functionArgs: [
+          { argName: 'enable', argValue: list.length ? 'on' : 'off' },
+          { argName: 'region', argValue: list.join(',') },
+        ],
+      });
+    }
+    if (patch.urlAuth !== undefined) {
+      const auth = patch.urlAuth;
+      const key = auth?.key || '';
+      if (auth && key) {
+        const t = String(auth.type || 'A').toUpperCase();
+        f.push({
+          functionName: 'aliauth',
+          functionArgs: [
+            { argName: 'auth_type', argValue: `type_${t.toLowerCase()}` },
+            { argName: 'auth_key1', argValue: key },
+            { argName: 'ali_auth_delta', argValue: String(Math.max(0, Math.floor(Number(auth.ttl) || 1800))) },
+          ],
+        });
+      } else {
+        f.push({ functionName: 'aliauth', functionArgs: [{ argName: 'auth_type', argValue: 'no_auth' }] });
+      }
+    }
+    if (!f.length) {
+      this.error = '没有可下发的阿里云 CDN 高级配置字段';
+      return false;
+    }
+    return (await this.call({ Action: 'BatchSetCdnDomainConfig', DomainNames: domain, Functions: JSON.stringify(f) })) !== false;
+  }
+
+  // ===== 刷新 / 预热任务、配额与日志下载 =====
+  async listPurgeTasks(_zoneId: string | null, page = 1, size = 20) {
+    const data = await this.call({ Action: 'DescribeRefreshTasks', PageNumber: page, PageSize: size });
+    if (!data) return false;
+    const list = data.Tasks?.CDNTask || data.Tasks?.Task || data.Tasks || [];
+    return { total: Number(data.TotalCount || list.length), list };
+  }
+
+  async listPrefetchTasks(_zoneId: string | null, page = 1, size = 20) {
+    const data = await this.call({ Action: 'DescribeRefreshTasks', PageNumber: page, PageSize: size, ObjectType: 'preload' });
+    if (!data) return false;
+    const raw = data.Tasks?.CDNTask || data.Tasks?.Task || data.Tasks || [];
+    const list = raw.filter((t: any) => !t.ObjectType || String(t.ObjectType).toLowerCase() === 'preload');
+    return { total: Number(data.TotalCount || list.length), list };
+  }
+
+  async getPurgeQuota(_zoneId: string, _type = 'file') {
+    const data = await this.call({ Action: 'DescribeRefreshQuota' });
+    return data || false;
+  }
+
+  async getContentQuota(_zoneId: string) {
+    const data = await this.call({ Action: 'DescribeRefreshQuota' });
+    return data || false;
+  }
+
+  async listDomainLogs(domain: string, startTime: string, endTime: string, page = 1, size = 20) {
+    const data = await this.call({
+      Action: 'DescribeCdnDomainLogs',
+      DomainName: domain,
+      StartTime: startTime,
+      EndTime: endTime,
+      PageNumber: page,
+      PageSize: size,
+    });
+    if (!data) return false;
+    const list = data.Logs?.LogDetail || data.Logs?.LogInfo || data.Logs || [];
+    return { total: Number(data.TotalCount || list.length), list };
+  }
+
   private buildAccessFunctions(config: Record<string, any>): any[] {
     const functions: any[] = [];
     const refererMode = config.referer_mode || 'off';
@@ -319,7 +584,7 @@ export class AliyunCDN implements CdnProvider {
       functions.push({
         functionName: refererMode === 'whitelist' ? 'referer_white_list_set' : 'referer_black_list_set',
         functionArgs: [
-          { argName: refererMode === 'whitelist' ? 'refer_domain_allow_list' : 'refer_domain_black_list', argValue: value },
+          { argName: refererMode === 'whitelist' ? 'refer_domain_allow_list' : 'refer_domain_deny_list', argValue: value },
           { argName: 'allow_empty', argValue: allowEmpty },
         ],
       });
@@ -332,9 +597,13 @@ export class AliyunCDN implements CdnProvider {
       });
     }
     if (config.ua_list?.length) {
+      // 官方函数名为 ali_ua：ua 为 User-Agent 列表，type 为 black / white
       functions.push({
-        functionName: 'ua_black_list_set',
-        functionArgs: [{ argName: 'ua_list', argValue: (config.ua_list || []).join(';') }],
+        functionName: 'ali_ua',
+        functionArgs: [
+          { argName: 'ua', argValue: (config.ua_list || []).join(',') },
+          { argName: 'type', argValue: config.ua_mode === 'whitelist' ? 'white' : 'black' },
+        ],
       });
     }
     return functions;

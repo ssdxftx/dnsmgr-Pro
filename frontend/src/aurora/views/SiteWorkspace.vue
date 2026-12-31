@@ -212,6 +212,7 @@
         <span v-if="secAlert" class="tab-dot" :class="secAlert" />
       </button>
       <button v-if="canRules" class="tab" :class="{ on: tab === 'rules' }" @click="tab = 'rules'">规则引擎</button>
+      <button v-if="canAdvanced" class="tab" :class="{ on: tab === 'advanced' }" @click="tab = 'advanced'">高级能力</button>
       <button class="tab" :class="{ on: tab === 'settings' }" @click="tab = 'settings'">设置</button>
     </div>
 
@@ -823,6 +824,17 @@
       <RulesPanel :aid="site.accountId ?? 0" :zone-id="siteZoneId" :route="site.route" :domains="site.domains.map((d) => d.name)" />
     </div>
 
+    <!-- ================= 高级能力 ================= -->
+    <div v-else-if="tab === 'advanced' && canAdvanced" class="rp-embed">
+      <SiteAdvanced
+        :aid="site.accountId ?? 0"
+        :zone-id="siteZoneId"
+        :route-name="String(site.route || '')"
+        :site-name="site.name"
+        :can-write="canWrite"
+      />
+    </div>
+
     <!-- ================= 设置 ================= -->
     <div v-else class="settings-grid">
       <div class="card">
@@ -1029,7 +1041,7 @@
 
 <script setup lang="ts">
 import { toast } from '../toast';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   AddOutline,
@@ -1057,6 +1069,7 @@ import ConfirmDialog from '../components/ConfirmDialog.vue';
 import AButton from '../components/AButton.vue';
 import TopProgress from '../components/TopProgress.vue';
 import RulesPanel from '../rules/RulesPanel.vue';
+import SiteAdvanced from '../components/SiteAdvanced.vue';
 import { api } from '../../api';
 import { useAuthStore } from '../../stores/auth';
 import { providerMeta } from '../lib';
@@ -1084,7 +1097,7 @@ const loadError = ref(false);
 const inflight = ref(false);
 const site = ref<SiteDetail | null>(null);
 const firstLoading = computed(() => loading.value && !loadedOnce.value && !loadError.value);
-const tab = ref<'overview' | 'domains' | 'cache' | 'origin' | 'security' | 'rules' | 'settings'>('overview');
+const tab = ref<'overview' | 'domains' | 'cache' | 'origin' | 'security' | 'rules' | 'advanced' | 'settings'>('overview');
 const metric = ref<'req' | 'flux' | 'bw'>('req');
 const domainKw = ref('');
 
@@ -1123,6 +1136,9 @@ const siteZoneId = computed(() => {
 
 /** 规则引擎仅腾讯云 EdgeOne 与阿里云 ESA 支持（后端 provider 能力） */
 const canRules = computed(() => ['tencent_edgeone', 'aliyun_esa'].includes(String(site.value?.route || '')));
+
+/** 高级能力（源站组 / 负载均衡 / 四层代理等）仅站点级服务商 EdgeOne、ESA 提供 */
+const canAdvanced = computed(() => ['tencent_edgeone', 'aliyun_esa'].includes(String(site.value?.route || '')));
 
 const cert = computed(() => {
   const c = site.value?.cert;
@@ -1484,11 +1500,13 @@ const secBrief = computed(() => {
   };
 });
 
+let focusTimer: number | undefined;
 function focusRule(id: string) {
   hlRule.value = id;
   const el = document.querySelector(`[data-rule="${id}"]`);
   el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  window.setTimeout(() => {
+  if (focusTimer) clearTimeout(focusTimer);
+  focusTimer = window.setTimeout(() => {
     if (hlRule.value === id) hlRule.value = '';
   }, 2600);
 }
@@ -1562,14 +1580,37 @@ function goPurge() {
   tab.value = 'cache';
 }
 
+function legacyCopy(text: string): boolean {
+  const el = document.createElement('textarea');
+  el.value = text;
+  el.setAttribute('readonly', '');
+  el.style.position = 'fixed';
+  el.style.opacity = '0';
+  document.body.appendChild(el);
+  el.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(el);
+  return ok;
+}
+
 async function copy(text: string, key = 'copy') {
   if (!text || text === '—' || copyingKey.value) return;
   copyingKey.value = key;
   try {
-    await Promise.all([
-      navigator.clipboard.writeText(text),
-      new Promise((r) => window.setTimeout(r, 220)),
-    ]);
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      ok = legacyCopy(text);
+    }
+    if (!ok) throw new Error('copy failed');
+    await new Promise((r) => window.setTimeout(r, 220));
     toast.ok('已复制');
   } catch {
     toast.warn('浏览器未授权剪贴板，请手动复制');
@@ -1813,10 +1854,19 @@ async function removeSite() {
   }
   removing.value = true;
   try {
-    for (const d of site.value.domains) {
-      const res = await api<any>('DELETE', `/cdn/domains/${d.id}?delete_cloud=0`);
-      if (res?.code !== 0) throw new Error(res?.msg || `移除 ${d.name} 失败`);
-    }
+    // 同站点域名并行移除（并发 4），数量多时不再一条条串行等待
+    const list = [...site.value.domains];
+    let cursor = 0;
+    let failed: Error | null = null;
+    const worker = async () => {
+      while (cursor < list.length && !failed) {
+        const d = list[cursor++];
+        const res = await api<any>('DELETE', `/cdn/domains/${d.id}?delete_cloud=0`);
+        if (res?.code !== 0) failed = new Error(res?.msg || `移除 ${d.name} 失败`);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, list.length) }, () => worker()));
+    if (failed) throw failed;
     removeOpen.value = false;
     toast.ok('已从本系统移除');
     router.push('/v2/sites');
@@ -1872,6 +1922,9 @@ async function load(force = false) {
 }
 
 onMounted(() => load());
+onBeforeUnmount(() => {
+  if (focusTimer) clearTimeout(focusTimer);
+});
 </script>
 
 <style scoped>

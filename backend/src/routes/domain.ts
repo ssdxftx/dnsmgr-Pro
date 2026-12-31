@@ -50,6 +50,8 @@ function recFull(name: string | undefined | null, domain: string): string {
 }
 
 const sharedAccountConfigCache = new Map<string, { at: number; config: Record<string, any> }>();
+const domainSummaryCache = new Map<string, { at: number; agg: any }>();
+const DOMAIN_SUMMARY_TTL_MS = 30_000;
 const SHARED_ACCOUNT_CONFIG_TTL = 5 * 60_000;
 const SHARED_ACCOUNT_CONFIG_MAX = 100;
 
@@ -731,16 +733,26 @@ export default async function domainRoutes(app: FastifyInstance) {
     let pageSummary: Record<string, number> | null = null;
     if (acc.admin && pageSize) {
       try {
-        const agg: any = await queryOne(
-          `SELECT COUNT(*) AS total,
-                  SUM(CASE WHEN A.checkstatus = 2 THEN 1 ELSE 0 END) AS queryFailed,
-                  SUM(CASE WHEN A.is_notice = 1 THEN 1 ELSE 0 END) AS noticeOn,
-                  SUM(CASE WHEN A.checkstatus <> 2 THEN COALESCE(A.recordcount, 0) ELSE 0 END) AS recordTotal,
-                  COUNT(DISTINCT CASE WHEN A.cid IS NOT NULL AND A.cid <> 0 THEN A.cid END) AS categoryCount,
-                  SUM(CASE WHEN A.expiretime IS NOT NULL AND A.expiretime <> '' AND A.expiretime < NOW() THEN 1 ELSE 0 END) AS expired
-           FROM ${table('domain')} A LEFT JOIN ${table('account')} B ON A.aid = B.id${adminWhere}`,
-          adminWhereParams,
-        );
+        // 全表 GROUP BY 汇总按筛选条件缓存 30 秒：翻页/刷新不重复扫全表
+        const sumKey = `${adminWhere}|${JSON.stringify(adminWhereParams)}`;
+        const sumHit = domainSummaryCache.get(sumKey);
+        let agg: any = null;
+        if (sumHit && Date.now() - sumHit.at < DOMAIN_SUMMARY_TTL_MS) {
+          agg = sumHit.agg;
+        } else {
+          agg = await queryOne(
+            `SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN A.checkstatus = 2 THEN 1 ELSE 0 END) AS queryFailed,
+                    SUM(CASE WHEN A.is_notice = 1 THEN 1 ELSE 0 END) AS noticeOn,
+                    SUM(CASE WHEN A.checkstatus <> 2 THEN COALESCE(A.recordcount, 0) ELSE 0 END) AS recordTotal,
+                    COUNT(DISTINCT CASE WHEN A.cid IS NOT NULL AND A.cid <> 0 THEN A.cid END) AS categoryCount,
+                    SUM(CASE WHEN A.expiretime IS NOT NULL AND A.expiretime <> '' AND A.expiretime < NOW() THEN 1 ELSE 0 END) AS expired
+             FROM ${table('domain')} A LEFT JOIN ${table('account')} B ON A.aid = B.id${adminWhere}`,
+            adminWhereParams,
+          );
+          if (domainSummaryCache.size >= 50) domainSummaryCache.clear();
+          domainSummaryCache.set(sumKey, { at: Date.now(), agg });
+        }
         pageTotal = Number(agg?.total || 0);
         pageSummary = {
           total: pageTotal,

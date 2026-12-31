@@ -97,6 +97,12 @@ export default async function siteSecurityRoutes(app: FastifyInstance) {
        ON DUPLICATE KEY UPDATE rules_json = VALUES(rules_json), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`,
       [key, JSON.stringify(rules), Number(req.user.uid), fmtDateTime(new Date())],
     );
+    audit(req, {
+      targetType: 'site',
+      targetId: key,
+      summary: `${b.enabled ? '启用' : '停用'}站点安全规则 ${ruleId}（${key}）`,
+      detail: { ruleId, enabled: b.enabled },
+    });
     return { code: 0, msg: b.enabled ? '规则已启用' : '规则已停用', data: { ruleId, enabled: b.enabled } };
   });
 }

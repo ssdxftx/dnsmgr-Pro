@@ -11,6 +11,7 @@ import { CdnetworksCDN } from './providers/CdnetworksCDN.js';
 import { KingsoftCDN } from './providers/KingsoftCDN.js';
 import { WangsuCDN } from './providers/WangsuCDN.js';
 import type { CdnProvider } from './types.js';
+import { hasCdnStatistics } from './statistics/index.js';
 
 export interface CdnFieldConfig {
   name: string;
@@ -125,6 +126,7 @@ export const cdnConfig: Record<string, CdnProviderMeta> = {
     config: {
       AccessKey: { name: 'AccessKey', type: 'input', required: true },
       SecretKey: { name: 'SecretKey', type: 'input', required: true },
+      RegisterNo: { name: '备案号', type: 'input', placeholder: '可选，国内/全球加速域名需填写' },
     },
   },
   baishan_cdn: {
@@ -155,10 +157,12 @@ export const cdnConfig: Record<string, CdnProviderMeta> = {
   },
   wangsu_cdn: {
     name: '网宿 CDN',
-    note: '加速域名接入网宿（ChinaNetCenter），与 CDNetworks 同源 API',
+    note: '加速域名接入网宿（ChinaNetCenter），域名接口为 /api/domain',
     config: {
       AccessKey: { name: 'AccessKey', type: 'input', required: true },
       SecretKey: { name: 'SecretKey', type: 'input', required: true },
+      ContractId: { name: 'ContractId', type: 'input', placeholder: '可选，合同号' },
+      ItemId: { name: 'ItemId', type: 'input', placeholder: '可选，产品号，如 10' },
     },
   },
 };
@@ -240,7 +244,26 @@ export function providerCapabilities(type: string): Record<string, boolean> {
   if (!Ctor) return {};
   const p = Ctor.prototype || {};
   const has = (m: string) => typeof p[m] === 'function';
+  const meta = cdnConfig[type];
   return {
+    // 基础能力：前端据此决定是否展示入口 / 是否提示「该厂商暂不支持」，而不是点进去才报错
+    create: has('createDomain'),
+    list: has('listDomains'),
+    origin: has('updateOrigin'),
+    cacheRules: has('setCacheRules'),
+    https: has('setHttps'),
+    access: has('getAccess') || has('setAccess'),
+    accessRead: has('getAccess'),
+    accessWrite: has('setAccess'),
+    advancedConfig: has('getAdvancedConfig') && has('setAdvancedConfig'),
+    purge: has('purge'),
+    preheat: has('preheat'),
+    stats: hasCdnStatistics(type),
+    cert: !!(meta?.freecert || meta?.certapply || meta?.certlink),
+    taskQuery: has('listPurgeTasks') || has('listPrefetchTasks') || has('getPurgeQuota') || has('getContentQuota'),
+    quota: has('getPurgeQuota') || has('getContentQuota'),
+    logs: has('downloadL7Logs') || has('downloadL4Logs') || has('createRealtimeLogTask'),
+    domainLogs: has('listDomainLogs'),
     zoneManage: has('createZone') || has('deleteZone') || has('createSite') || has('deleteSite'),
     createZone: has('createZone'),
     originGroup: has('createOriginGroup') || has('createOriginPool'),
@@ -274,10 +297,24 @@ export function providerCapabilities(type: string): Record<string, boolean> {
   };
 }
 
+// 各服务商已映射的统一高级配置字段（供前端按厂商隐藏未支持项）
+const ADVANCED_FIELD_MAP: Record<string, string[]> = {
+  tencent_cdn: ['https', 'forceHttps', 'http2', 'http3', 'hsts', 'hstsMaxAge', 'tlsMinVersion', 'compression', 'ignoreQuery', 'followRedirect', 'originTimeout', 'ipRateLimit'],
+  aliyun_cdn: ['forceHttps', 'http2', 'hsts', 'hstsMaxAge', 'compression', 'ignoreQuery', 'followRedirect', 'originTimeout', 'originSni', 'ipRateLimit', 'areaBan', 'urlAuth'],
+  volcengine_cdn: ['https', 'forceHttps', 'http2', 'http3', 'hsts', 'hstsMaxAge', 'compression', 'followRedirect', 'originTimeout', 'areaBan'],
+  huawei_cdn: ['https', 'forceHttps', 'http2', 'hsts', 'hstsMaxAge', 'tlsMinVersion', 'compression', 'ignoreQuery', 'followRedirect', 'originTimeout', 'originSni', 'ipRateLimit', 'areaBan', 'urlAuth'],
+  baidu_cdn: ['https', 'forceHttps', 'http2', 'hsts', 'hstsMaxAge', 'tlsMinVersion', 'followRedirect'],
+  kingsoft_cdn: ['https', 'forceHttps', 'http2', 'compression', 'ignoreQuery', 'followRedirect', 'originTimeout', 'tlsMinVersion', 'urlAuth'],
+};
+
+export function providerAdvancedFields(type: string): string[] {
+  return ADVANCED_FIELD_MAP[type] || [];
+}
+
 export function getCdnConfigList() {
-  const out: Record<string, CdnProviderMeta & { capabilities: Record<string, boolean> }> = {};
+  const out: Record<string, CdnProviderMeta & { capabilities: Record<string, boolean>; advancedFields: string[] }> = {};
   for (const [type, meta] of Object.entries(cdnConfig)) {
-    out[type] = { ...meta, capabilities: providerCapabilities(type) };
+    out[type] = { ...meta, capabilities: providerCapabilities(type), advancedFields: providerAdvancedFields(type) };
   }
   return out;
 }

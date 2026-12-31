@@ -50,7 +50,12 @@ export class BaiduCloud {
     headers.Authorization = this.sign(method, path, query ?? null, headers, time);
 
     let url = 'https://' + this.endpoint + path;
-    if (query && Object.keys(query).length) url += '?' + new URLSearchParams(query).toString();
+    if (query && Object.keys(query).length) {
+      // 空字符串参数按无值 flag 发送（如 ?enable、?disable、?originConfig），与官方示例一致；
+      // 签名串仍按 key= 规范形式参与计算
+      const qs = new URLSearchParams(query).toString().replace(/=(?=&|$)/g, '');
+      if (qs) url += '?' + qs;
+    }
 
     const res = await fetchWithProxy(url, { method, headers, body: body || undefined, signal: AbortSignal.timeout(15000) });
     const text = await res.text();

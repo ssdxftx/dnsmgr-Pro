@@ -38,6 +38,7 @@ const { backupsDir } = await import('../src/lib/backup/archive.js');
 const { encryptText, decryptText } = await import('../src/lib/secret.js');
 const { configSet, configGet } = await import('../src/config.js');
 const { TABLES, RUNTIME_TABLES } = await import('../src/lib/backup/manifest.js');
+const { SITE_USER_SCOPED_TABLES } = await import('../src/lib/backup/export.js');
 
 const install = await installer.performInstall(
   { db_type: 'sqlite', db_host: '', db_port: 3306, db_user: '', db_password: '', db_name: 'sqlite', db_prefix: 'dnsmgr_', db_file: '' },
@@ -62,6 +63,17 @@ assert(overlap.length === 0, `备份表与运行态表无交集（${overlap.join
 assert(uncovered.length === 0, `数据库全部表都已归类（未覆盖：${uncovered.join('、') || '无'}）`);
 assert(unknown.length === 0, `清单中没有不存在的表（${unknown.join('、') || '无'}）`);
 assert(dbTables.length === backed.size + runtime.size, `表数量对账：${dbTables.length} = ${backed.size} 备份 + ${runtime.size} 运行态`);
+
+// 表里带用户归属列，就必须在 siteFilter 的排除映射里登记，否则「排除用户」会被新表绕过
+const scopedTables = new Set(SITE_USER_SCOPED_TABLES);
+const userColRe = /^(uid|owner_uid|requester_uid|by_uid|created_by|applied_by|updated_by|invited_by|accepted_uid|owner|by_name|actor|who)$/;
+const unscoped: string[] = [];
+for (const t of TABLES) {
+  const cols = (await db.query(`PRAGMA table_info(${T(t)})`)) as any[];
+  const hit = cols.map((c) => String(c.name)).filter((c) => userColRe.test(c));
+  if (hit.length && !scopedTables.has(t)) unscoped.push(`${t}(${hit.join('/')})`);
+}
+assert(unscoped.length === 0, `带用户归属列的表都已登记整站排除映射（漏登记：${unscoped.join('、') || '无'}）`);
 
 // ================= 2. 写入哨兵数据 =================
 const now = '2026-12-27 00:00:00';

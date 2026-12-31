@@ -26,7 +26,7 @@ const EXACT: Record<string, string | LegacyTarget> = {
   '/domains': '/v2/domains',
   '/dns-accounts': '/v2/providers',
   '/cdn-accounts': '/v2/providers',
-  '/cdn-domains': '/v2/sites',
+  '/cdn-domains': '/v2/cdn-domains',
   '/cdn-zones': '/v2/sites',
   '/cf-rules': '/v2/site-rules',
   '/statistics': '/v2/analytics',
@@ -73,7 +73,7 @@ const PATTERNS: Pattern[] = [
   { re: /^\/cdn-accounts\/\d+\/(esa-api|esa-console)$/, to: () => ({ path: '/v2/providers' }) },
   // zoneId 就是站点在新版里的 id，能直接落到站点工作台
   { re: /^\/cdn-zones\/\d+\/([^/]+)$/, to: (m) => ({ path: `/v2/sites/${decodeURIComponent(m[1])}` }) },
-  { re: /^\/cdn-domains\/\d+\/setting$/, to: () => ({ path: '/v2/sites' }) },
+  { re: /^\/cdn-domains\/\d+\/setting$/, to: () => ({ path: '/v2/cdn-domains' }) },
 
   // Cloudflare 专属页
   { re: /^\/cloudflare\/domains\/\d+\/hostnames$/, to: () => ({ path: '/v2/sites' }) },

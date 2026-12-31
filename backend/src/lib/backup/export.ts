@@ -111,8 +111,23 @@ async function buildUserContext(read: SnapshotRead, uid: number): Promise<UserCo
   return { uid, accountIds, cdnAccountIds, certAccountIds, domainIds, cdnDomainIds, certOrderIds, taskIds };
 }
 
+/** 整站归档中按用户归属过滤的表清单：check:backup-full 据此校验新表没有漏登记排除规则 */
+export const SITE_USER_SCOPED_TABLES: string[] = [
+  'user', 'user_vault', 'api_key', 'permission', 'cdn_permission', 'user_pref', 'recovery_code',
+  'user_identity', 'user_invite', 'log', 'audit_log',
+  'account', 'cdn_account', 'cert_account', 'cf_rule_credential',
+  'dmtask', 'dmlog', 'dns_check_task', 'sctask', 'optimizeip', 'cdn_preheat_task', 'cdn_cache_task',
+  'site_security', 'site_rule', 'site_rule_apply',
+  'approval_request', 'approval_decision', 'oncall_shift', 'oncall_escalation',
+  'cred_meta', 'cred_plan', 'cred_rollback', 'cred_rotation', 'cred_revoke', 'cred_probe', 'cred_probe_log',
+  'deploy_account_meta', 'deploy_account_history', 'deploy_account_log',
+  'incident', 'incident_action', 'incident_event', 'retry_policy',
+];
+
 interface SiteExclusions {
   users: Set<number>;
+  /** 被排除用户的用户名：who / by_name / owner / actor 等按用户名记录归属的列用 */
+  names: Set<string>;
   accounts: Set<number>;
   cdnAccounts: Set<number>;
   certAccounts: Set<number>;
@@ -127,6 +142,7 @@ const marks = (ids: number[]) => ids.map(() => '?').join(',');
 async function buildSiteExclusions(read: SnapshotRead, users: Set<number>): Promise<SiteExclusions> {
   const ex: SiteExclusions = {
     users,
+    names: new Set(),
     accounts: new Set(),
     cdnAccounts: new Set(),
     certAccounts: new Set(),
@@ -137,6 +153,11 @@ async function buildSiteExclusions(read: SnapshotRead, users: Set<number>): Prom
   };
   if (!users.size) return ex;
   const uidList = [...users];
+  const nameRows = (await read(
+    `SELECT username FROM ${table('user')} WHERE id IN (${marks(uidList)})`,
+    uidList,
+  )) as any[];
+  for (const r of nameRows) ex.names.add(String(r.username || ''));
   const collect = (rows: any[], target: Set<number>) => {
     for (const r of rows) target.add(Number(r.id));
   };
@@ -225,6 +246,30 @@ function siteFilter(name: string, ex: SiteExclusions) {
     if (name === 'cf_rule_credential') return !ex.accounts.has(Number(row.aid));
     if (name === 'cert_order') return !ex.certOrders.has(Number(row.id));
     if (name === 'cert_domain' || name === 'cert_deploy') return !ex.certOrders.has(Number(row.oid));
+    // 以下为 1.39.5 补入整站清单的新表：多数带用户归属列，不排除会让「排除用户」形同虚设
+    if (name === 'approval_request') return !ex.users.has(Number(row.requester_uid));
+    if (name === 'approval_decision') return !ex.names.has(String(row.who || ''));
+    if (name === 'oncall_shift') return !ex.users.has(Number(row.uid));
+    if (name === 'oncall_escalation') return !ex.names.has(String(row.who || ''));
+    if (name === 'cred_meta') return !ex.names.has(String(row.owner || ''));
+    if (name === 'cred_plan' || name === 'cred_rollback') return !ex.users.has(Number(row.by_uid));
+    if (name === 'cred_rotation' || name === 'cred_revoke') return !ex.users.has(Number(row.by_uid));
+    if (name === 'deploy_account_meta') return !ex.names.has(String(row.owner || ''));
+    if (name === 'deploy_account_history' || name === 'deploy_account_log') return !ex.names.has(String(row.by_name || ''));
+    if (name === 'incident') return !ex.users.has(Number(row.owner_uid)) && !ex.users.has(Number(row.created_by));
+    if (name === 'incident_action') return !ex.users.has(Number(row.created_by)) && !ex.names.has(String(row.owner || ''));
+    if (name === 'incident_event') return !ex.names.has(String(row.actor || ''));
+    if (name === 'site_rule' || name === 'site_security' || name === 'retry_policy') return !ex.users.has(Number(row.updated_by));
+    if (name === 'site_rule_apply') return !ex.users.has(Number(row.applied_by));
+    if (name === 'cred_probe' || name === 'cred_probe_log') {
+      // 凭据键形如 dns|cdn|cert:<账户ID>：只保留未排除账户的探测记录
+      const m = /^(dns|cdn|cert):(\d+)$/.exec(String(row.cred_key || ''));
+      if (!m) return true;
+      const idNum = Number(m[2]);
+      if (m[1] === 'dns') return !ex.accounts.has(idNum);
+      if (m[1] === 'cdn') return !ex.cdnAccounts.has(idNum);
+      return !ex.certAccounts.has(idNum);
+    }
     return true;
   };
 }

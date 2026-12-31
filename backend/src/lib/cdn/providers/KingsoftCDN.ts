@@ -1,5 +1,5 @@
 import { Kingsoft } from '../../clients/Kingsoft.js';
-import type { CdnProvider, CdnDomainItem } from '../types.js';
+import type { CdnProvider, CdnDomainItem, AdvancedDomainConfig } from '../types.js';
 import { catalogPath, fileExtensions, normalizeValue, parsePathRule } from '../pathRule.js';
 
 const areaMap: Record<string, string> = { mainland_china: 'CN', overseas: 'OverSea', global: 'Global' };
@@ -222,7 +222,7 @@ export class KingsoftCDN implements CdnProvider {
         return { CacheRuleType, Value, CacheEnable: 'on', CacheTime: ttl };
       })
       .filter(Boolean);
-    return (await this.post('SetCacheRuleConfig', '2016-09-01', '/2016-09-01/domain/SetCacheRuleConfig', { DomainId: id, CacheRules }, true)) !== false;
+    return (await this.post('SetCacheRuleConfig', 'V3', '/V3/SetCacheRuleConfig', { DomainId: id, CacheRules }, true)) !== false;
   }
 
   async setHttps(domain: string, enabled: boolean, forceRedirect: boolean) {
@@ -232,8 +232,30 @@ export class KingsoftCDN implements CdnProvider {
       return false;
     }
     if (!enabled) {
-      const off = await this.post('ConfigCertificate', '2016-09-01', '/2016-09-01/cert/ConfigCertificate', { DomainId: id, Enable: 'off' }, true);
+      const off = await this.post('ConfigCertificate', '2016-09-01', '/2016-09-01/cert/ConfigCertificate', { DomainIds: id, Enable: 'off' }, true);
       if (off === false) return false;
+    } else {
+      // 开启 HTTPS 必须先绑定证书：读取当前证书配置，已有证书则显式开启服务证书，
+      // 没有证书时直接报错，避免「已开启 HTTPS」但访问无证书可用
+      const cfg = await this.get('GetDomainConfigs', '2019-06-01', '/2019-06-01/domain/GetDomainConfigs', {
+        DomainId: id,
+        ConfigList: 'certificate',
+      });
+      if (cfg === false) return false;
+      const certCfg = pick(cfg, 'CertificateConfig', 'certificateConfig');
+      const certId = certCfg ? String(pick(certCfg, 'CertificateId', 'certificateId') || '') : '';
+      if (!certId) {
+        this.error = '该域名未配置证书，请先部署证书后再开启 HTTPS';
+        return false;
+      }
+      const on = await this.post(
+        'ConfigCertificate',
+        '2016-09-01',
+        '/2016-09-01/cert/ConfigCertificate',
+        { DomainIds: id, Enable: 'on', CertificateId: certId },
+        true,
+      );
+      if (on === false) return false;
     }
     const redirect: Record<string, any> = { DomainId: id, RedirectType: enabled && forceRedirect ? 'https' : 'off' };
     if (enabled && forceRedirect) redirect.RedirectCode = '301';
@@ -256,10 +278,132 @@ export class KingsoftCDN implements CdnProvider {
     return taskId ? String(taskId) : 'ok';
   }
 
+
+  // ===== 统一高级域名配置 =====
+  async getAdvancedConfig(domain: string): Promise<Partial<AdvancedDomainConfig> | false> {
+    const id = await this.resolveDomainId(domain);
+    if (!id) return false;
+    const data = await this.get('GetDomainConfigs', '2019-06-01', '/2019-06-01/domain/GetDomainConfigs', { DomainId: id });
+    if (!data) return false;
+    const onOff = (v: any) => String(v ?? '').toLowerCase() === 'on' || v === true;
+    const http2 = pick(data, 'Http2OptionConfig', 'http2OptionConfig');
+    const compress = pick(data, 'PageCompressConfig', 'pageCompressConfig');
+    const ignore = pick(data, 'IgnoreQueryStringConfig', 'ignoreQueryStringConfig');
+    const force = pick(data, 'ForceRedirectConfig', 'forceRedirectConfig');
+    const auth = pick(data, 'RequestAuthConfig', 'requestAuthConfig');
+    const follow = pick(data, 'Follow302Config', 'follow302Config', 'BackOriginConfig', 'backOriginConfig');
+    const timeout = pick(data, 'OriginTimeoutConfig', 'originTimeoutConfig');
+    const cert = pick(data, 'CertificateConfig', 'certificateConfig');
+    const out: Partial<AdvancedDomainConfig> = {
+      http2: onOff(pick(http2, 'Enable', 'enable')),
+      compression: onOff(pick(compress, 'Enable', 'enable')),
+      ignoreQuery: onOff(pick(ignore, 'Enable', 'enable')),
+      forceHttps: ['https', 'on', 'true'].includes(String(pick(force, 'RedirectType', 'redirectType', 'Enable', 'enable') ?? '').toLowerCase()),
+    };
+    if (cert && pick(cert, 'Enable', 'enable') !== undefined) out.https = onOff(pick(cert, 'Enable', 'enable'));
+    if (follow && pick(follow, 'Enable', 'enable') !== undefined) out.followRedirect = onOff(pick(follow, 'Enable', 'enable'));
+    if (timeout) {
+      const t = Number(pick(timeout, 'Timeout', 'timeout', 'OriginTimeout', 'originTimeout'));
+      if (Number.isFinite(t) && t > 0) out.originTimeout = t;
+    }
+    if (auth) {
+      const enabled = onOff(pick(auth, 'Enable', 'enable'));
+      out.urlAuth = enabled
+        ? { type: String(pick(auth, 'AuthType', 'authType') || 'TypeA'), key: String(pick(auth, 'Key1', 'key1') || ''), ttl: Number(pick(auth, 'ExpirationTime', 'expirationTime')) || undefined }
+        : null;
+    }
+    return out;
+  }
+
+  async setAdvancedConfig(domain: string, patch: Partial<AdvancedDomainConfig>): Promise<boolean> {
+    if (!patch || typeof patch !== 'object') return false;
+    const id = await this.resolveDomainId(domain);
+    if (!id) {
+      this.error = '未找到域名ID';
+      return false;
+    }
+    let touched = 0;
+    if (patch.https !== undefined) {
+      if (!(await this.setHttps(domain, !!patch.https, patch.forceHttps === true))) return false;
+      touched++;
+    }
+    if (patch.http2 !== undefined) {
+      if ((await this.post('SetHttp2OptionConfig', 'V3', '/V3/SetHttp2OptionConfig', { DomainId: id, Enable: patch.http2 ? 'on' : 'off' }, true)) === false) return false;
+      touched++;
+    }
+    if (patch.compression !== undefined) {
+      if ((await this.post('SetPageCompressConfig', 'V3', '/V3/SetPageCompressConfig', { DomainId: id, Enable: patch.compression ? 'on' : 'off' }, true)) === false) return false;
+      touched++;
+    }
+    if (patch.ignoreQuery !== undefined) {
+      if ((await this.post('SetIgnoreQueryStringConfig', '2016-09-01', '/2016-09-01/domain/SetIgnoreQueryStringConfig', { DomainId: id, Enable: patch.ignoreQuery ? 'on' : 'off' }, true)) === false) return false;
+      touched++;
+    }
+    if (patch.forceHttps !== undefined && patch.https === undefined) {
+      const body: Record<string, any> = { DomainId: id, RedirectType: patch.forceHttps ? 'https' : 'off' };
+      if (patch.forceHttps) body.RedirectCode = '301';
+      if ((await this.post('SetForceRedirectConfig', '2016-09-01', '/2016-09-01/domain/SetForceRedirectConfig', body, true)) === false) return false;
+      touched++;
+    }
+    if (patch.followRedirect !== undefined) {
+      if ((await this.post('SetFollow302Config', '2016-09-01', '/2016-09-01/domain/SetFollow302Config', { DomainId: id, Enable: patch.followRedirect ? 'on' : 'off' }, true)) === false) return false;
+      touched++;
+    }
+    if (patch.originTimeout !== undefined) {
+      const sec = Math.max(5, Math.min(300, Math.floor(Number(patch.originTimeout) || 30)));
+      if ((await this.post('SetOriginTimeoutConfig', '2016-09-01', '/2016-09-01/domain/SetOriginTimeoutConfig', { DomainId: id, Timeout: sec }, true)) === false) return false;
+      touched++;
+    }
+    if (patch.tlsMinVersion !== undefined) {
+      if ((await this.post('SetTlsVersionConfig', '2016-09-01', '/2016-09-01/domain/SetTlsVersionConfig', { DomainId: id, TlsVersion: String(patch.tlsMinVersion || '') }, true)) === false) return false;
+      touched++;
+    }
+    if (patch.urlAuth !== undefined) {
+      const a = patch.urlAuth;
+      const body = a && a.key
+        ? { DomainId: id, Enable: 'on', AuthType: String(a.type || 'TypeA'), Key1: a.key, ExpirationTime: String(Math.max(0, Math.floor(Number(a.ttl) || 1800))) }
+        : { DomainId: id, Enable: 'off' };
+      if ((await this.post('SetRequestAuthConfig', '2016-09-01', '/2016-09-01/domain/SetRequestAuthConfig', body, true)) === false) return false;
+      touched++;
+    }
+    if (!touched) {
+      this.error = '没有可下发的金山云 CDN 高级配置字段';
+      return false;
+    }
+    return true;
+  }
+
+  // ===== 刷新 / 预热任务查询 =====
+  async listPurgeTasks(_zoneId: string | null, page = 1, size = 20) {
+    const data = await this.post(
+      'GetRefreshOrPreloadTask',
+      '2021-12-01',
+      '/2021-12-01/content/GetRefreshOrPreloadTask',
+      { Type: 'refresh', PageSize: Math.min(50, size), PageNumber: page },
+      true,
+    );
+    if (!data) return false;
+    const list = pick(data, 'Datas', 'datas') || [];
+    return { total: Number(pick(data, 'TotalCount', 'totalCount') || list.length), list };
+  }
+
+  async listPrefetchTasks(_zoneId: string | null, page = 1, size = 20) {
+    const data = await this.post(
+      'GetRefreshOrPreloadTask',
+      '2021-12-01',
+      '/2021-12-01/content/GetRefreshOrPreloadTask',
+      { Type: 'preload', PageSize: Math.min(50, size), PageNumber: page },
+      true,
+    );
+    if (!data) return false;
+    const list = pick(data, 'Datas', 'datas') || [];
+    return { total: Number(pick(data, 'TotalCount', 'totalCount') || list.length), list };
+  }
+
   async getAccess(domain: string): Promise<Record<string, any> | false> {
     const id = await this.resolveDomainId(domain);
     if (!id) return false;
-    const data = await this.get('GetDomainConfigs', '2016-09-01', '/2016-09-01/domain/GetDomainConfigs', { DomainId: id });
+    const data = await this.get('GetDomainConfigs', '2019-06-01', '/2019-06-01/domain/GetDomainConfigs', { DomainId: id });
     if (!data) return false;
     const out: Record<string, any> = { referer_mode: 'off', referer_list: [], ip_mode: 'off', ip_list: [], ua_list: [] };
     const ipConfig = pick(data, 'ipProtectionConfig', 'IpProtectionConfig');

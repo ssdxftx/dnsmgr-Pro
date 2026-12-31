@@ -2,6 +2,84 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.12] - 2026-12-31
+
+### 前端页面细节修复
+
+对加速域名页、ESA 接口控制台与站点「高级能力」页签做逐项细节修复：
+
+- **加速域名页**：修正删除确认弹窗无法取消；删除确认增加「同时删除云端加速域名与配置」勾选项（默认仅删本地）并透出后端完整提示；Referer / IP / UA 改为多行输入，不再吞掉换行；阿里云 CDN 的 UA 支持关闭 / 白名单 / 黑名单并正确回填与提交，其它厂商只显示关闭 / 开启拦截；高级配置保存后同步刷新快照；保存中统一禁止关闭弹窗、切换页签与并发提交；列表加载加请求序号与末页页码兜底；启停进行中禁用全部启停按钮；筛选时标注统计范围，证书待配置数量使用 warning 强调；移动端保留服务商字段并调整缓存规则、回源端口布局。
+- **ESA 接口控制台**：非管理员仅可浏览目录、执行按钮禁用并提示；写入与已弃用接口执行前增加二次确认（展示接口名与参数摘要）；账户与目录加载失败提供独立错误态与重试；参数说明清洗 Markdown 语法，参数默认展示前 4 条可展开；接口列表支持分批加载；移动端选中接口后自动滚动到详情；切换账户清空参数 JSON。
+- **站点高级能力**：移动端表格卡片补齐列标签；页签支持方向键切换并补全 tabpanel 关联；删除按钮带行上下文读屏文案；切换站点 / 路由 / 账户时关闭残留弹窗并清空表单；读取失败提供重试；删除末页条目后自动回退上一页；去掉重复的当前分组胶囊。
+- **通用细节**：工具栏与弹窗控件高度统一，下拉框补齐键盘焦点样式；去除无交互表格行的多余 Tab 停靠；ESA 列表按钮内部结构改为合法嵌套。
+- **预览 mock**：补齐 EdgeOne 高级能力与各高级面板演示数据，站点 id 改为「账户号:zoneId」格式。
+
+### 修复
+
+- **值班静默**：普通用户默认不再选中仅管理员可用的「全部告警」，下拉补齐证书 / 域名解析 / 解析记录 / 站点 / 任务 / 解析账户；后端静默匹配把「解析记录」按「解析」类别等价处理。
+- **整站备份排除用户**：`siteFilter` 补齐 1.39.5 新增表的归属映射（审批人 / 申请人、事故创建人与负责人、值班排班与升级对象、凭据治理、部署账户、站点策略与安全设置、重试策略、凭据探测记录等）；`check:backup-full` 增加自检：凡带用户归属列的备份表必须登记在排除映射中。
+- **审批归属**：待我审批 / 我的申请按 `requester_uid` 判断，不再按用户名，避免同名或改名后统计错乱；过期申请合并为一条 UPDATE。
+- **事故总览**：子表（待办 / 时间线）与告警状态只按当前展示的事故与关联告警 ID 查询，不再整表加载；证书部署按账户 ID 分块查询。
+- **审计**：活跃度统计改为数据库分组聚合（不再一次读 5 万行入内存）；日志分页上限 10000，避免深分页；队列满时改为有界内存缓冲 + 异步写盘，不再在请求线程同步写盘。
+- **任务健康 / 告警派生**：所有 `IN` 查询按 400 分块，避免 SQLite 参数上限；告警派生只统计活跃任务，证书域名关联只查本批订单，并合并同时发起的重复派生；已关闭告警状态清理改为 5 分钟一次。
+- **CDN 站点**：站点列表计算访问级别时复用已查出的域名，消除按 zone 的 N+1 查询；站点详情按账户与 zone 精确查询域名；缓存规则与操作日志查询按 400 分块。
+- **保险库**：便捷模式 DEK 增加 20 秒短缓存（变更口令 / 模式切换 / 销毁时立即失效），避免批量任务逐账户重复查 `user_vault`。
+- **值班写操作**：排班与催办 / 升级登记改为单条 upsert，并发下不再撞唯一键返回 500。
+- **事件投递**：订阅状态更新合并为一次批量写入。
+- **域名列表**：管理员汇总统计按筛选条件缓存 30 秒，翻页不再重复全表聚合。
+- **前端提示**：域名、证书、部署任务列表补上「仅加载前 N 条」提示，不再静默截断；站点详情移除域名改为并发（4 路），复制补齐不支持 Clipboard API 时的降级，卸载时清理定时器；首页跨小时自动刷新；站点计数改为一次遍历。
+- **其他**：站点安全规则开关补齐审计；移除未使用的 `echarts` 依赖。
+
+### CDN 服务商接口修正
+
+对照各厂商公开官方文档修正接口路径、版本、鉴权与请求参数：
+
+- **七牛云 CDN**：`api.qiniu.com` 改用 Qiniu 请求内容签名（新增 `X-Qiniu-Date`，签名覆盖 Host / Content-Type / 请求体）；缓存刷新与预取改为 `fusion.qiniuapi.com/v2/tune/refresh|prefetch`（QBox 签名，`urls` / `dirs` 分传）；创建域名补 `overseas → foreign` 区域映射、`ipTypes` 字段小写，并支持可选的备案号配置（`RegisterNo`）。
+- **白山云 CDN**：统一解包 `{ code, data }` 响应并在非 0 时抛错；域名列表改用分页接口 `/v2/domain/list`；域名详情查询按 `domains` 取数组；删除域名状态改用 `/v2/domain/enable|disable`（GET）；删除域名配置 `DELETE /v2/domain/config` 改为在请求体提交 `domains` 与 `config`；开启 HTTPS 前校验已绑定证书。
+- **网宿 CDN**：不再复用 CDNetworks 的 `/cdnw/api/domain` 路径与创建载荷，创建域名改走 `POST /api/domain` 并提交 `service-type: web`、`accelerate-no-china`；域名详情/校验改走 `/api/domain`；仅在账户填写时才发送 `contract-id` / `item-id`。
+- **百度智能云 CDN**：目录刷新任务改为 `{ url, type: 'directory' }`（目录 URL 自动补 `/`）；启用/停用以无值 query flag（`?enable` / `?disable`）提交；缓存过期规则字段 `cacheTTL` 更正为 `cacheTtl` 并补 `overrideOrigin`；回源地址迁移到新版 `?originConfig`（逐源站 `addr/type/upstreamProtocol/weight/host/backup/httpPort/httpsPort`），校验不通过时回退旧版 `?origin`。
+- **火山引擎 CDN**：`OriginProtocol` 使用官方小写枚举（`http` / `https` / `followclient`）；创建域名按服务区域传 `ServiceRegion`（`chinese_mainland` / `outside_chinese_mainland` / `global`）。
+- **金山云 CDN**：`ConfigCertificate` 参数更正为 `DomainIds`；开启 HTTPS 时先读取当前证书配置，已绑定证书则以 `CertificateId` 开启服务证书，未绑定证书时明确报错（开启/关闭均联动配置证书）；`GetDomainConfigs` 迁移到 `2019-06-01`，`SetCacheRuleConfig` 迁移到 `V3`。
+
+### CDN 能力补全
+
+- **加速域名管理页**（`/v2/cdn-domains`）：全部 12 家 CDN 服务商的加速域名统一列表，支持按服务商 / 状态 / 关键字筛选与服务端分页；可接入新域名、从云端同步、启停、删除，并在配置弹窗里维护源站、缓存规则、HTTPS 与访问控制（按服务商能力隐藏不支持项）。旧地址 `/cdn-domains` 与 `/cdn-domains/:id/setting` 映射到新页面。
+- **访问控制可读**：腾讯云 CDN 解析 `DescribeDomainsConfig` 的 Referer / IP / UA 三组规则，阿里云 CDN 解析 `DescribeCdnDomainConfigs` 的白 / 黑名单 function，补齐只写不读的缺口。
+- **域名列表同步**：网宿 CDN 通过 `/api/domainlist`（旧版 `/api/domain` 回退）解析域名、CNAME、源站与启停状态；CDNetworks 依次尝试 `/cdnw/api/domainlist` 与 `/cdnw/api/domain` 解析列表，失败时给出明确提示，不再固定返回不支持。
+- **能力探测补全**：`providerCapabilities()` 增加基础能力标志（接入、列表、源站、缓存、HTTPS、访问控制读写、刷新、预热、统计、证书、任务查询、日志），与高级能力合并为同一份来源，供前端决定展示与提示。
+- **统计接入扩展**：新增「统计目录 + 明细取数」适配层 `statisticsFromDetail`，接入火山引擎 CDN（`DescribeCdnData` / `DescribeCdnOriginData`）、华为云 CDN（`ShowDomainStats`）、百度智能云 CDN（`POST /v2/stat/query`，含回源流量 / 回源请求 / 回源状态码与域名排行）、七牛云 CDN（fusion 监控带宽 / 流量 + 运营统计请求数 / 命中率 / 状态码）、白山云 CDN（`/v2/stat/bandwidth|request|httpcode` 与分域名排行）、金山云 CDN（`GetFlowData` / `GetBandwidthData` / `GetPvData` / `GetTopUrlData`，命中率由边缘与回源流量派生）、网宿 CDN（`/api/report/domainbandwidth`、`/api/report/domaintraffic`、`/api/report/traffic-request/multi-ip-version`）的流量、带宽、回源、请求、命中率与状态码统计，并接入概览、明细与统计缓存链路；旧统计链路对只提供命中率的服务商用「流量 × 命中率」还原命中流量。CDNetworks（传统 CDNW 接口）无公开报表接口，暂不接入。
+- **站点「高级能力」页签**：站点工作台新增高级能力页，按服务商能力探测动态展示源站组、负载均衡、四层代理、别称域名、自定义错误页、实时日志任务、边缘函数与 KV 命名空间；支持列表分页、刷新、按需删除（二次确认），并为四层代理 / 别称域名 / 自定义错误页 / KV 命名空间提供新建表单。
+- **ESA 通用 API 控制台**（`/v2/esa-console`）：恢复前端入口，支持选择阿里云 ESA 账户、搜索 478 个 OpenAPI 动作、预填示例参数、执行并查看 / 复制 JSON 结果，作为高级能力的兜底入口。
+- **其他**：站点列表「未归属加速域名」提示增加直达加速域名页的链接；前端补充 10 个 CDN 服务商的路由名称与品牌色；新增 `check:cdn-providers` 自检并接入 CI。
+
+- **统一高级域名配置**：`CdnProvider` 增加 `getAdvancedConfig` / `setAdvancedConfig`，统一字段覆盖 HTTPS、强制跳转、HTTP/2、HTTP/3、HSTS 与有效期、TLS 最低版本、压缩、忽略查询参数、回源跟随、回源超时、回源 SNI、IP 访问限频、区域封禁、URL 鉴权；腾讯云 CDN、阿里云 CDN、火山引擎 CDN、华为云 CDN、百度智能云 CDN、金山云 CDN 完成读写映射（各厂商未支持的字段由能力清单 `advancedFields` 下发，前端按字段隐藏）。新增 `GET/POST /api/cdn/domains/:id/advanced`，加速域名配置弹窗新增「高级配置」页签。
+- **刷新 / 预热任务、配额与离线日志**：腾讯云 CDN、阿里云 CDN、华为云 CDN、百度智能云 CDN、火山引擎 CDN、金山云 CDN 补齐刷新 / 预热任务查询；腾讯云、阿里云、火山引擎补齐刷新与预热配额；腾讯云、阿里云、百度智能云、火山引擎补齐加速域名离线日志下载链接（`listDomainLogs`，新增 `GET /api/cdn/domains/:id/logs`）；配额接口不再强制要求站点级 `zoneId`。
+- **EdgeOne 统一签名补齐**：为 EdgeOne 实现全部 19 个以 ESA 形态定义的方法，包括站点 NS / 自定义 NS、站点名校验、接入方式与覆盖区域、规则配置统一接口、刷新配额、上传 / 预取任务、开发模式（`StandardDebug`）、缓存标签、层级缓存等；EdgeOne 原生不支持的站点名独占、对象屏蔽与 ESA 通用执行器会返回明确错误提示。
+- **能力接口拆分**：`CdnProvider` 由单一 232 方法大接口拆为 `CdnCoreProvider`、`CdnAdvancedConfigProvider`、`CdnSiteLifecycleProvider`、`CdnOriginGroupProvider`、`CdnRuleEngineProvider`、`CdnEdgeFunctionProvider`、`CdnVersionApiProvider`、`CdnLogsProvider`、`CdnSecurityProvider`、`CdnL4Provider`、`CdnTaskProvider`、`CdnMultiPathProvider`、`CdnInferenceProvider`、`CdnBillingProvider` 组合接口，原有实现与调用保持兼容。
+- **CDNetworks 证书部署**：部署模块新增 `cdnetworks` 提供方（复用网宿同源的 CDN Pro 证书接口，API 域名 `api.cdnetworks.com`），部署元数据包含 CDN / CDN Pro / 证书管理产品类型与凭据项，补齐「部署模块缺 CDNetworks」缺口。
+### CDN 改动审核修复
+
+针对 CDN 相关改动的代码审核（对照官方文档）逐项修复：
+
+- **腾讯云 CDN 高级配置**：`ForceRedirect`、`Quic`、`FollowRedirect` 改为顶层字段；忽略参数改读写下发的 `CacheKey.FullUrlCache`；回源超时按对象 `{ ConnectTimeout, ReceiveTimeout }` 读写；回源跟随不再误用已下线的 `OriginPullOptimization`；`TlsVersion` 按已启用版本列表语义读写，保存最低版本时启用该版本及以上的全部版本，不再把 TLS 范围收窄成单版本；`setHttps` 与域名列表同步改用顶层 `ForceRedirect`。刷新/预热任务查询补传最近 7 天 `StartTime` / `EndTime`（官方要求与 TaskId 至少传一项）。
+- **火山引擎 CDN 高级配置**：`Hsts` 改用 `Ttl`（秒）/ `Subdomain`；HTTP/3 改走顶层 `Quic`；回源超时改走 `Timeout` 对象（`TimeoutRules[].TimeoutAction.HttpTimeout`）；区域封禁改用 `AreaAccessRule.Area`；移除未在文档确认的字段（忽略参数、回源 SNI、IP 限频、URL 鉴权）并同步从能力清单的 `advancedFields` 中剔除。
+- **火山引擎 CDN 任务与日志**：`DescribeContentTasks` 分页改 `PageNum` 并补时间窗口，刷新任务按 `refresh_file` + `refresh_dir` 合并查询；`DescribeCdnAccessLog` 时间改 Unix 秒、分页改 `PageNum`、按 `DomainLogDetails` 解析列表。
+- **阿里云 CDN 高级配置与访问控制**：URL 鉴权改用 `aliauth`（`auth_type` / `auth_key1` / `ali_auth_delta`）；忽略参数改用 `set_hashkey_args`（`hashkey_args` / `disable`）；HSTS 改用 `HSTS`（`https_hsts_max_age` 毫秒）；HTTP/2 改走 `https_option`；`https_force` 去掉未定义的 `https_rewrite`；Referer 黑名单参数改为 `refer_domain_deny_list`；UA 黑白名单改用 `ali_ua`（读取兼容旧函数名）。
+- **统计取数修正**：金山云 `GetFlowData` / `GetBandwidthData` / `GetPvData` 补必填 `ResultType`，`GetTopUrlData` 改为 `2020-06-30` 版本并按 `Domains` + `SortBy=flow` 查询；华为云 `ShowDomainStats` 补必填 `service_area`，状态码指标按「具体状态码 → 数组」结构归并到 2xx–5xx；白山云统计时间参数改为 `start_time` / `end_time`（北京时间字符串）；七牛云状态码统计补 `isp`；旧统计适配层 `Visits` 同时取流量与回源分组，修复只提供命中率服务商的命中流量还原为 0 与华为回源请求恒 0。
+- **百度智能云 CDN**：回源跟随 302 改走官方独立分组 `?follow302`（不再依赖旧版 `?origin`）；刷新/预热任务按 `nextMarker` 翻页拉取后再本地分页，避免 100 条截断与翻页重复。
+- **华为云 CDN**：刷新/预热任务查询改用服务端 `task_type` 过滤，分页与 total 一致；区域封禁写入类型改为官方示例的 `black`，读取拆分逗号分隔的地区。
+- **EdgeOne**：`updateCacheTag` / `updateTieredCache` 因 `ModifyZoneSetting` 无对应字段，改为返回明确错误（不再透传未知字段）；`getPurgeQuota` 按官方 `DescribeContentQuota` 的 `PurgeQuota` / `PrefetchQuota` 数组结构返回。
+- **金山云 CDN**：`SetPageCompressConfig` 迁移到 `/V3/SetPageCompressConfig`。
+- **CDNetworks 客户端**：查询串签名改为规范化处理（按参数名与值排序并统一 RFC3986 编码），避免时间参数含 `+` / `:` 时验签失败。
+- **加速域名页**：高级配置 / 访问控制读取失败时禁用保存并提示重试（不再用默认值覆盖云端配置）；高级配置仅提交本次修改过的字段；接入表单加速域名输入绑定 DNS 域名匹配，提示与实际行为一致；删除后按剩余总数校正页码；KPI「关联账户数」由后端返回 `summary.accounts`。
+- **列表与自检**：加速域名状态筛选兼容 `status IS NULL` 的历史数据；`check-cdn-providers` 断言按官方字段/参数契约重写（腾讯顶层字段与对象结构、阿里云函数名、火山 Hsts/Quic/Timeout、金山 `ResultType` 与 TopUrl 版本、白山时间参数、华为 `service_area` 与状态码归并、七牛 `isp`、百度 `nextMarker` 等），新增华为云统计取数断言。
+
+### 验证
+
+- 后端 `tsc --noEmit`、`check:backup-full`、`check:alerts`、`check:activity`、`check:pulse`、`check:sites`、`check:lowpriority`、`check:performance`、`check:audit`、`check:backup`、`check:p0-api`、`check:p1-api`、`check:p2-api`、`check:p3-api`、`check:cert-api`、`check:deploy-api`、`check:credentials`、`check:taskday`、`check:cdn-providers` 通过。
+- 前端 `check:shell`、`test:logic`、`check:ui`、`check:i18n`、`check:polish`、`vue-tsc --noEmit`、`build` 通过。
+- CDN 服务商请求构造、签名格式与响应解包通过脚本校验（含本地 HTTPS 模拟服务）。
+
 ## [1.39.11] - 2026-12-31
 
 ### 安全与权限

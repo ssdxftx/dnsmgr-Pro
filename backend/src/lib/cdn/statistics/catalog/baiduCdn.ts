@@ -1,0 +1,31 @@
+import type { ProviderCatalog } from './types.js';
+
+export const baiduCdnCatalog: ProviderCatalog = {
+  route: 'baidu_cdn',
+  name: '百度智能云 CDN',
+  icon: 'baidu',
+  tone: 'info',
+  delayMinutes: 5,
+  siteScoped: false,
+  groups: ['overview', 'traffic', 'bandwidth', 'request', 'cache', 'origin', 'status'],
+  filters: ['domain'],
+  basicKeys: ['flux', 'bw', 'bs_flux', 'req', 'hit_rate'],
+  metrics: [
+    { key: 'flux', group: 'traffic', unit: 'byte', agg: 'sum', chart: 'area', basic: true, api: { action: '/v2/stat/query', metric: 'flow' } },
+    { key: 'bw', group: 'bandwidth', unit: 'bps', agg: 'max', chart: 'line', basic: true, api: { action: '/v2/stat/query', metric: 'flow' } },
+    { key: 'bs_flux', group: 'origin', unit: 'byte', agg: 'sum', chart: 'area', basic: true, api: { action: '/v2/stat/query', metric: 'src_flow' } },
+    { key: 'origin_bw', group: 'origin', unit: 'bps', agg: 'max', chart: 'line', api: { action: '/v2/stat/query', metric: 'src_flow' } },
+    { key: 'req', group: 'request', unit: 'count', agg: 'sum', chart: 'line', basic: true, api: { action: '/v2/stat/query', metric: 'pv' } },
+    { key: 'origin_req', group: 'request', unit: 'count', agg: 'sum', chart: 'line', api: { action: '/v2/stat/query', metric: 'pv_src' } },
+    { key: 'hit_rate', group: 'cache', unit: 'percent', agg: 'rate', chart: 'line', basic: true, api: { action: '/v2/stat/query', metric: 'real_hit' } },
+    { key: 'sc_2xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'edge', api: { action: '/v2/stat/query', metric: 'httpcode' } },
+    { key: 'sc_3xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'edge', api: { action: '/v2/stat/query', metric: 'httpcode' } },
+    { key: 'sc_4xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'edge', api: { action: '/v2/stat/query', metric: 'httpcode' } },
+    { key: 'sc_5xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'edge', api: { action: '/v2/stat/query', metric: 'httpcode' } },
+    { key: 'origin_sc_2xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'origin', api: { action: '/v2/stat/query', metric: 'src_httpcode' } },
+    { key: 'origin_sc_3xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'origin', api: { action: '/v2/stat/query', metric: 'src_httpcode' } },
+    { key: 'origin_sc_4xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'origin', api: { action: '/v2/stat/query', metric: 'src_httpcode' } },
+    { key: 'origin_sc_5xx', group: 'status', unit: 'count', agg: 'sum', chart: 'bar', stack: 'origin', api: { action: '/v2/stat/query', metric: 'src_httpcode' } },
+  ],
+  breakdowns: [{ key: 'domain', titleKey: 'statistics.top.domain', metricName: 'flow', unit: 'byte', limit: 10 }],
+};

@@ -936,6 +936,20 @@ export default async function cdnRoutes(app: FastifyInstance) {
       conds.push('zone_id = ?');
       params.push(String(q.zone_id));
     }
+    const kw = String(q.kw || '').trim();
+    if (kw) {
+      conds.push("(name LIKE ? ESCAPE '!' OR cname LIKE ? ESCAPE '!')");
+      params.push(`%${escapeLike(kw)}%`, `%${escapeLike(kw)}%`);
+    }
+    const routeFilter = String(q.route || '').trim();
+    if (routeFilter) {
+      conds.push('route = ?');
+      params.push(routeFilter);
+    }
+    const statusFilter = String(q.status || '').trim();
+    if (statusFilter === 'offline') conds.push("status = 'offline'");
+    // 历史数据 status 可能为 NULL，兼容为在线
+    else if (statusFilter === 'online') conds.push("COALESCE(status, '') <> 'offline'");
     const cdnAccounts = await listCdnAccountsForUser(req.user, ['id', 'type', 'visibility', 'owner_uid']);
     const allowedAids = new Set(cdnAccounts.map((a: any) => Number(a.id)));
     if (!allowedAids.size) return { code: 0, data: [] };
@@ -956,6 +970,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
     );
     const totalRow: any = await queryOne(
       `SELECT COUNT(*) AS c,
+              COUNT(DISTINCT aid) AS accounts,
               SUM(CASE WHEN status = 'offline' THEN 1 ELSE 0 END) AS stopped,
               SUM(CASE WHEN cert_mode = 'none' AND (https_enabled IS NULL OR https_enabled = 0) THEN 1 ELSE 0 END) AS cert_pending
          FROM ${table('cdn_domain')}${where}`,
@@ -1056,6 +1071,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
       summary: {
         enabled: Math.max(0, total - stopped),
         stopped,
+        accounts: Number(totalRow?.accounts || 0),
         certPending: Number(totalRow?.cert_pending || 0),
       },
     };
@@ -3970,8 +3986,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
   app.get('/api/cdn/accounts/:aid/quota/content', authAid, async (req: any) => {
     const aid = Number((req.params as any).aid);
     const zoneId = String(req.query.zoneId || '').trim();
-    if (!zoneId) return { code: -1, msg: '缺少 zoneId' };
-    const provider: any = await cdnForZone(aid, zoneId);
+    const provider: any = await cdnForZone(aid, zoneId || null);
     if (!provider || typeof provider.getContentQuota !== 'function') return { code: -1, msg: '该 CDN 类型不支持配额查询' };
     const r = await provider.getContentQuota(zoneId);
     if (r === false) return { code: -1, msg: '获取配额失败，' + provider.getError() };
@@ -3982,8 +3997,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
     const aid = Number((req.params as any).aid);
     const zoneId = String(req.query.zoneId || '').trim();
     const type = String(req.query.type || 'file');
-    if (!zoneId) return { code: -1, msg: '缺少 zoneId' };
-    const provider: any = await cdnForZone(aid, zoneId);
+    const provider: any = await cdnForZone(aid, zoneId || null);
     if (!provider || typeof provider.getPurgeQuota !== 'function') return { code: -1, msg: '该 CDN 类型不支持配额查询' };
     const r = await provider.getPurgeQuota(zoneId, type);
     if (r === false) return { code: -1, msg: '获取配额失败，' + provider.getError() };
@@ -6405,6 +6419,83 @@ const MAX_CACHE_OP_URLS = 100;
     });
     return { code: 0, msg: '访问控制更新成功' };
   });
+
+  // 统一高级域名配置 - 查询
+  app.get('/api/cdn/domains/:id/advanced', authCdnDomain, async (req: any) => {
+    const { id } = req.params as any;
+    const row = await loadCdnDomain(id);
+    if (!row) return { code: -1, msg: '加速域名不存在' };
+    const provider: any = await cdnForRow(row);
+    if (!provider) return { code: -1, msg: 'CDN账户不存在或凭证不可用，无法查询高级配置' };
+    if (typeof provider.getAdvancedConfig !== 'function') return { code: -1, msg: '该厂商暂不支持高级域名配置' };
+    try {
+      const cfg = await provider.getAdvancedConfig(row.name);
+      if (cfg === false) return { code: -1, msg: '查询云端高级配置失败，' + (provider.getError?.() || '') };
+      return { code: 0, data: cfg || {} };
+    } catch (e: any) {
+      return { code: -1, msg: '查询云端高级配置失败：' + (e?.message || String(e)) };
+    }
+  });
+
+  // 统一高级域名配置 - 保存
+  app.post('/api/cdn/domains/:id/advanced', authCdnDomainWrite, async (req: any) => {
+    const { id } = req.params as any;
+    const row = await loadCdnDomain(id);
+    if (!row) return { code: -1, msg: '加速域名不存在' };
+    const provider: any = await cdnForRow(row);
+    if (!provider || typeof provider.setAdvancedConfig !== 'function') return { code: -1, msg: '该厂商暂不支持高级域名配置' };
+    const b = req.body || {};
+    const patch: Record<string, any> = {};
+    for (const k of ['https', 'forceHttps', 'http2', 'http3', 'hsts', 'compression', 'ignoreQuery', 'followRedirect']) {
+      if (b[k] !== undefined) patch[k] = b[k] === true || b[k] === 1 || b[k] === '1' || b[k] === 'true' || b[k] === 'on';
+    }
+    if (b.hstsMaxAge !== undefined && b.hstsMaxAge !== '') patch.hstsMaxAge = Math.max(0, Math.floor(Number(b.hstsMaxAge) || 0));
+    if (b.tlsMinVersion !== undefined) patch.tlsMinVersion = asText(b.tlsMinVersion, 32);
+    if (b.originTimeout !== undefined && b.originTimeout !== '') patch.originTimeout = Math.max(1, Math.floor(Number(b.originTimeout) || 30));
+    if (b.originSni !== undefined) patch.originSni = asText(b.originSni, 255);
+    if (b.ipRateLimit !== undefined && b.ipRateLimit !== '') patch.ipRateLimit = Math.max(0, Math.floor(Number(b.ipRateLimit) || 0));
+    if (b.areaBan !== undefined) {
+      patch.areaBan = Array.isArray(b.areaBan)
+        ? b.areaBan.map((x: any) => String(x).trim()).filter(Boolean).slice(0, 100)
+        : String(b.areaBan || '').split(/[,\n]+/).map((x) => x.trim()).filter(Boolean).slice(0, 100);
+    }
+    if (b.urlAuth !== undefined) {
+      const a = b.urlAuth;
+      patch.urlAuth = a && typeof a === 'object' && a.key
+        ? { type: asText(a.type, 16) || 'A', key: asText(a.key, 255), ttl: Math.max(0, Math.floor(Number(a.ttl) || 1800)) }
+        : null;
+    }
+    if (!Object.keys(patch).length) return { code: -1, msg: '没有需要保存的高级配置' };
+    if (!(await provider.setAdvancedConfig(row.name, patch))) {
+      return { code: -1, msg: '高级配置保存失败，' + (provider.getError?.() || '') };
+    }
+    audit(req, {
+      targetType: 'cdn_domain',
+      targetId: id,
+      targetName: String(row.name),
+      summary: `修改高级配置 ${row.name}`,
+      detail: patch,
+    });
+    return { code: 0, msg: '高级配置保存成功' };
+  });
+
+  // 离线日志下载列表（传统 CDN）
+  app.get('/api/cdn/domains/:id/logs', authCdnDomain, async (req: any) => {
+    const { id } = req.params as any;
+    const row = await loadCdnDomain(id);
+    if (!row) return { code: -1, msg: '加速域名不存在' };
+    const provider: any = await cdnForRow(row);
+    if (!provider || typeof provider.listDomainLogs !== 'function') return { code: -1, msg: '该厂商暂不支持离线日志下载' };
+    const now = new Date();
+    const endTime = String(req.query.endTime || now.toISOString());
+    const startTime = String(req.query.startTime || new Date(now.getTime() - 24 * 3600_000).toISOString());
+    const page = clampLimit(req.query.page, 1, 10000);
+    const size = clampLimit(req.query.size, 20, 1000);
+    const r = await provider.listDomainLogs(row.name, startTime, endTime, page, size);
+    if (r === false) return { code: -1, msg: '获取离线日志失败，' + (provider.getError?.() || '') };
+    return { code: 0, data: r };
+  });
+
 }
 
 // syncFromCloud 允许写回的列白名单，避免动态拼接列名

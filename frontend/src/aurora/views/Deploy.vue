@@ -123,6 +123,9 @@
               <span class="dp-sum">{{ tasks.length }} 条</span>
             </div>
           </div>
+          <div v-if="tasksTruncated" class="dp-morehint">
+            共 {{ total }} 个部署任务，当前只加载了前 {{ tasks.length }} 个，请先处理已显示的任务或按上方筛选缩小范围。
+          </div>
 
           <div class="dp-head">
             <span>任务 / 证书</span>
@@ -432,6 +435,7 @@ const router = useRouter();
 
 const tasks = ref<DeployTask[]>([]);
 const total = ref(0);
+const tasksTruncated = computed(() => total.value > tasks.value.length);
 const stats = ref<DeployStats | null>(null);
 const providers = ref<Record<string, DeployProvider>>({});
 const accounts = ref<{ id: number; type: string; name: string; typename?: string }[]>([]);
@@ -737,6 +741,16 @@ onMounted(() => load());
 </script>
 
 <style scoped>
+.dp-morehint {
+  margin: 0 16px 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--warn-soft, rgba(245, 166, 35, 0.12));
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .dp-grid {
   display: grid;
   grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr);

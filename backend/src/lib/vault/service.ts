@@ -68,6 +68,23 @@ export async function getVaultRow(uid: number): Promise<VaultRow | null> {
   return (await queryOne<VaultRow>(`SELECT * FROM ${table('user_vault')} WHERE uid = ?`, [uid])) || null;
 }
 
+// 便捷模式的 DEK 由系统密钥包裹：后台任务（部署、探测、优化）会逐账户反复取它，
+// 每次查一遍 user_vault 纯属重复。短 TTL 缓存，模式/口令变更时立即失效。
+const ANY_DEK_TTL_MS = 20_000;
+const anyDekCache = new Map<number, { at: number; dek: Buffer | null }>();
+
+function clearAnyDek(uid: number): void {
+  const hit = anyDekCache.get(uid);
+  if (hit?.dek) {
+    try {
+      hit.dek.fill(0);
+    } catch {
+      // ignore
+    }
+  }
+  anyDekCache.delete(uid);
+}
+
 export function genRecoveryCode(): string {
   const raw = randomBytes(10).toString('hex').toUpperCase();
   return raw.match(/.{1,5}/g)!.join('-');
@@ -94,6 +111,7 @@ export async function initVault(
   jti: string,
   opts: { mode?: string; passphrase?: string; recovery?: string; acknowledge?: boolean; hint?: string },
 ): Promise<{ recoveryCode?: string }> {
+  clearAnyDek(uid);
   const existing = await getVaultRow(uid);
   if (existing) throw new VaultError('保险库已初始化，如需更换请使用升级/降级接口');
   const mode: VaultMode = opts.mode === 'none' ? 'none' : 'passphrase';
@@ -196,6 +214,7 @@ export async function upgradeVault(
   passphrase: string,
   recovery?: string,
 ): Promise<{ recoveryCode?: string }> {
+  clearAnyDek(uid);
   const row = await getVaultRow(uid);
   if (!row) throw new VaultError('保险库未初始化');
   if (row.mode !== 'none') throw new VaultError('当前已是口令模式');
@@ -220,6 +239,7 @@ export async function upgradeVault(
 }
 
 export async function downgradeVault(uid: number, jti: string, passphrase: string): Promise<void> {
+  clearAnyDek(uid);
   const row = await getVaultRow(uid);
   if (!row) throw new VaultError('保险库未初始化');
   if (row.mode !== 'passphrase') throw new VaultError('当前已是便捷模式');
@@ -243,6 +263,7 @@ export async function downgradeVault(uid: number, jti: string, passphrase: strin
 }
 
 export async function changePassphrase(uid: number, jti: string, oldPass: string, nextPass: string): Promise<void> {
+  clearAnyDek(uid);
   const row = await getVaultRow(uid);
   if (!row) throw new VaultError('保险库未初始化');
   if (row.mode !== 'passphrase') throw new VaultError('便捷模式没有口令');
@@ -271,6 +292,7 @@ export async function changePassphrase(uid: number, jti: string, oldPass: string
 }
 
 export async function recoverVault(uid: number, jti: string, recovery: string, nextPass: string): Promise<void> {
+  clearAnyDek(uid);
   const row = await getVaultRow(uid);
   if (!row) throw new VaultError('保险库未初始化');
   if (!row.salt_recovery || !row.wrapped_dek_recovery) {
@@ -319,6 +341,7 @@ export async function setExcludeFromSiteBackup(uid: number, exclude: boolean): P
 }
 
 export async function destroyVault(uid: number, confirm: string, passphrase?: string): Promise<void> {
+  clearAnyDek(uid);
   if (String(confirm || '') !== 'DESTROY') throw new VaultError('请输入 DESTROY 确认销毁');
   const row = await getVaultRow(uid);
   if (row?.mode === 'passphrase') {
@@ -381,10 +404,14 @@ export async function getDekForWrite(uid: number, jti?: string): Promise<Buffer 
  * 需要后台任务访问私有凭证时，应由用户显式切换到便捷模式，或等后续实现独立的 service key。
  */
 export async function findAnyVaultDekForUser(uid: number): Promise<Buffer | null> {
+  const hit = anyDekCache.get(uid);
+  if (hit && Date.now() - hit.at < ANY_DEK_TTL_MS) return hit.dek ? Buffer.from(hit.dek) : null;
   const row = await getVaultRow(uid);
-  if (!row) return null;
-  if (row.mode === 'none') return sysDek(row);
-  return null;
+  let dek: Buffer | null = null;
+  if (row && row.mode === 'none') dek = await sysDek(row);
+  if (anyDekCache.size > 2000) anyDekCache.clear();
+  anyDekCache.set(uid, { at: Date.now(), dek });
+  return dek ? Buffer.from(dek) : null;
 }
 
 /**
