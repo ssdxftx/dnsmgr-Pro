@@ -540,7 +540,6 @@ import {
   type OptSettings,
   type OptTask,
   type ProviderKey,
-  type TaskState,
 } from '../optimize';
 
 type Beat = { code: string; times: string[] };

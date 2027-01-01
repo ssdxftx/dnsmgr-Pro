@@ -133,14 +133,6 @@ async function runRecordGroups<T, R>(records: T[], limit: number, fn: (item: T, 
   return results;
 }
 
-/** 缓存超限时淘汰最旧的一批（约 10%），避免整表 clear 造成命中率归零 */
-function evictOldest<K, V extends { at: number }>(map: Map<K, V>, max: number): void {
-  if (map.size < max) return;
-  const drop = Math.max(1, Math.floor(max * 0.1));
-  const entries = [...map.entries()].sort((a, b) => a[1].at - b[1].at);
-  for (let i = 0; i < drop && i < entries.length; i++) map.delete(entries[i][0]);
-}
-
 const recordPageCache = new Map<string, { at: number; data: any; bytes: number }>();
 const RECORD_PAGE_TTL = 15_000;
 const RECORD_PAGE_MAX = 300;
@@ -662,10 +654,6 @@ export default async function domainRoutes(app: FastifyInstance) {
     const select = `SELECT A.*, B.type AS account_type, B.name AS account_name,
               B.visibility AS account_visibility, B.owner_uid AS account_owner
        ${fromSql}`;
-    // 普通用户先在 SQL 层按授权域名收口，避免把全站域名读入内存后再过滤
-    const permNames = acc.admin
-      ? []
-      : [...new Set(acc.perms.map((p) => domainKey(p.domain)).filter(Boolean))];
     const basic = String(req.query?.basic || '') === '1';
     // 管理员默认分页；普通用户同样分页，显式 limit=0 才全量。
     // basic=1 是记录复制页的轻量选择器，未显式传 limit 时保留全量语义。
@@ -1627,7 +1615,11 @@ export default async function domainRoutes(app: FastifyInstance) {
     }
     const invalid = validateRecordInput(type, name, value);
     if (invalid) return { code: -1, msg: invalid };
-    const remarkText = remark === undefined || remark === null || remark === '' ? null : asText(remark, 255);
+    // remark 未提交时沿用原备注：bt/goedge 等厂商的 updateDomainRecord 会把 Remark 一并写入，
+    // 传 null 会把已有备注清空；仅在显式传空串/null 时才清除备注。
+    const remarkText = remark === undefined
+      ? (cur?.Remark === undefined ? null : cur.Remark)
+      : (remark === null || remark === '' ? null : asText(remark, 255));
     const recordLine = line === undefined || line === null || line === '' ? defaultRecordLine(info.account.type) : String(line);
     const ok = await provider.updateDomainRecord(recordId, name, type, value, recordLine, Number(ttl || 600), mxOrDefault(mx), weight ?? null, remarkText);
     if (!ok) return { code: -1, msg: provider.getError() };
@@ -1814,7 +1806,7 @@ export default async function domainRoutes(app: FastifyInstance) {
       success = results.filter(Boolean).length;
       fail = results.length - success;
       if (success) invalidateDomainRecordCaches(Number(id));
-      return { code: 0, msg: `批量修改备注，成功${success}条，失败${fail}条` };
+      return { code: success > 0 ? 0 : -1, msg: `批量修改备注，成功${success}条，失败${fail}条` };
     }
     if (action === 'value' || action === 'line') {
       if (action === 'value' && b.type) {
@@ -1837,7 +1829,7 @@ export default async function domainRoutes(app: FastifyInstance) {
       success = results.filter(Boolean).length;
       fail = results.length - success;
       if (success) invalidateDomainRecordCaches(Number(id));
-      return { code: 0, msg: `批量修改${action === 'value' ? '记录值' : '线路'}，成功${success}条，失败${fail}条` };
+      return { code: success > 0 ? 0 : -1, msg: `批量修改${action === 'value' ? '记录值' : '线路'}，成功${success}条，失败${fail}条` };
     }
     if (action === 'group') {
       if (typeof provider.changeRecordGroup !== 'function') return { code: -1, msg: '该DNS类型不支持分组' };

@@ -115,7 +115,7 @@ async function runCheck(type: string, cfg: Record<string, any>) {
     { name: '配置检查', ok: true, ms: 0, note: '必填字段齐全，目标地址不是云元数据地址' },
   ];
   try {
-    const provider = getDeployProvider(type, cfg);
+    const provider = await getDeployProvider(type, cfg);
     if (!provider) throw new Error('该部署类型暂不支持验证');
     const c0 = Date.now();
     await provider.check();
@@ -714,12 +714,4 @@ export default async function deployAccountRoutes(app: FastifyInstance) {
     return { code: 0, msg: '已删除' };
   });
 
-  /** 供其它模块引用：判断部署账户是否被停用 */
-  app.get('/api/deploy-accounts/:id/status', auth, async (req: any, reply: any) => {
-    const id = Number((req.params as any)?.id || 0);
-    const row = await visibleDeployAccount(id, req.user);
-    if (!row) return reply.code(404).send({ code: -1, msg: '部署账户不存在' });
-    const meta: any = await queryOne(`SELECT status FROM ${table('deploy_account_meta')} WHERE acc_id = ?`, [id]);
-    return { code: 0, data: { id, status: meta ? Number(meta.status) : 1 } };
-  });
 }

@@ -8,7 +8,7 @@
 import { query, queryOne, table } from '../../db.js';
 import { decryptConfig } from '../secret.js';
 import { cdnConfig, getCdnProvider, pickCdnConfig } from '../cdn/factory.js';
-import { parseSiteKey, siteKeyOf } from '../cdn/sites.js';
+import { parseSiteKey } from '../cdn/sites.js';
 import type { CdnProvider } from '../cdn/types.js';
 import { sqlTime } from '../sqlTime.js';
 
@@ -194,8 +194,4 @@ export async function runRuleDispatch(
     );
   }
   return { synced, failed, na, failures };
-}
-
-export function siteIdOf(aid: number, zoneId: string): string {
-  return siteKeyOf(aid, zoneId);
 }

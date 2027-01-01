@@ -477,11 +477,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, ref } from 'vue';
 import {
   AddOutline,
   AlertCircleOutline,
-  ArrowForwardOutline,
   CheckmarkCircleOutline,
   ChevronForwardOutline,
   CloseOutline,

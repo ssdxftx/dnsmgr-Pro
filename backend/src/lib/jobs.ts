@@ -8,12 +8,6 @@ const STALE_JOB_SECONDS = 120;
 
 export type JobStatus = 'pending' | 'running' | 'success' | 'partial' | 'failed';
 
-export interface JobProgress {
-  done: number;
-  failed: number;
-  result: any;
-}
-
 /** 同时未完成的后台任务上限：每个 worker 都会打厂商接口，无上限等于给自己开一个放大器 */
 const MAX_ACTIVE_JOBS = Math.max(1, Math.min(32, Number(process.env.DNSMGR_MAX_BACKGROUND_JOBS || 4) || 4));
 const JOB_RETENTION_DAYS = Math.max(1, Number(process.env.DNSMGR_JOB_RETENTION_DAYS || 7) || 7);
@@ -198,8 +192,4 @@ export function runJobInBackground(
       }
     })();
   });
-}
-
-export async function getJob(id: number): Promise<any | null> {
-  return (await queryOne(`SELECT * FROM ${table('async_job')} WHERE id = ?`, [id])) || null;
 }

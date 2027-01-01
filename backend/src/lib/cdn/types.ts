@@ -144,14 +144,6 @@ export interface AdvancedDomainConfig {
   urlAuth?: { type: string; key?: string; ttl?: number } | null;
 }
 
-export const ADVANCED_CONFIG_FIELDS = [
-  'https', 'forceHttps', 'http2', 'http3', 'hsts', 'hstsMaxAge', 'tlsMinVersion',
-  'compression', 'ignoreQuery', 'followRedirect', 'originTimeout', 'originSni',
-  'ipRateLimit', 'areaBan', 'urlAuth',
-] as const;
-
-export type AdvancedConfigField = (typeof ADVANCED_CONFIG_FIELDS)[number];
-
 // 按能力拆分的组合式接口：厂商按自身能力实现，CdnProvider 保持向后兼容
 export interface CdnCoreProvider {
   getError(): string;

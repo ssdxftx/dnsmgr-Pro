@@ -548,7 +548,6 @@ import {
   type TaskKind,
   type TaskVM,
 } from '../tasks';
-import { vSheet } from '../sheet';
 import { vRow } from '../a11y';
 import {
   cadenceLine,

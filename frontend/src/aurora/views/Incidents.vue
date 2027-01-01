@@ -740,8 +740,6 @@ const related = computed(() => {
   return list.value.filter((x) => cur.value!.related.includes(x.code));
 });
 
-const peak = computed(() => (cur.value ? Math.max(...cur.value.curve) : 0));
-
 const nextLabel = computed(() => {
   if (!cur.value) return '';
   if (cur.value.state === 'ongoing') return '标记已缓解';
@@ -749,19 +747,6 @@ const nextLabel = computed(() => {
   if (cur.value.state === 'reviewing') return '关闭事故';
   return '';
 });
-
-/* ---------------- 小图 ---------------- */
-function curveLine(points: number[]) {
-  const w = 300;
-  const h = 72;
-  const max = Math.max(1, ...points);
-  return points
-    .map((p, i) => `${(i / Math.max(1, points.length - 1)) * w},${h - (p / max) * (h - 8) - 4}`)
-    .join(' ');
-}
-function curveArea(points: number[]) {
-  return `0,72 ${curveLine(points)} 300,72`;
-}
 
 /* ---------------- 动作 ---------------- */
 function open(inc: Incident) {

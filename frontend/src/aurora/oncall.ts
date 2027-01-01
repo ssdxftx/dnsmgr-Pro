@@ -227,10 +227,6 @@ export function onDuty(days: ShiftDay[], now: Date): ShiftSlot[] {
   return slotsOf(days, currentOffset(now));
 }
 
-export function isOnDuty(days: ShiftDay[], name: string, now: Date): boolean {
-  return onDuty(days, now).some((s) => s.person.name === name);
-}
-
 /** 我下一次值班：先看今天剩下的班，再看后面几天 */
 export function nextShiftOf(days: ShiftDay[], name: string, now: Date): { offset: number; slot: ShiftSlot } | null {
   const from = currentOffset(now);
@@ -243,10 +239,6 @@ export function nextShiftOf(days: ShiftDay[], name: string, now: Date): { offset
     return { offset: d.offset, slot };
   }
   return null;
-}
-
-export function leaveOf(leaves: Leave[], name: string, offset: number): Leave | null {
-  return leaves.find((l) => l.person === name && offset >= l.fromOffset && offset <= l.toOffset) || null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -268,12 +260,6 @@ export function alarmStat(list: Alarm[]): AlarmStat {
     unacked: list.length - acked.length,
     avgAckMin: acked.length ? acked.reduce((s, a) => s + (a.ackMin || 0), 0) / acked.length : 0,
   };
-}
-
-export interface RouteRule {
-  kind: string;
-  to: ShiftRole;
-  note: string;
 }
 
 /* ------------------------------------------------------------------ */

@@ -90,12 +90,6 @@ function levelOf(score: number): string {
   return 'low';
 }
 
-function needOf(level: string): { count: number; roles: string[]; excludeRequester: boolean } {
-  if (level === 'critical' || level === 'high') return { count: 2, roles: ['运维'], excludeRequester: true };
-  if (level === 'medium') return { count: 1, roles: ['运维'], excludeRequester: true };
-  return { count: 0, roles: [], excludeRequester: false };
-}
-
 function scoreChange(kind: string, action: string, scope: any) {
   const factors: Array<{ label: string; points: number; note: string }> = [];
   const base = BASE[`${kind}.${action}`] ?? 16;

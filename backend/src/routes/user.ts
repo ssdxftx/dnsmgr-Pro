@@ -132,13 +132,6 @@ async function applyCdnPermissions(q: any, uid: number, input: any[]) {
   }
 }
 
-async function savePermissions(uid: number, input: any[]) {
-  await withTransaction(async (q) => {
-    await applyPermissions(q, uid, input);
-  });
-  invalidateUserPermissions(uid);
-}
-
 async function saveUserPermissions(uid: number, dnsInput: any[] | null, cdnInput: any[] | null) {
   await withTransaction(async (q) => {
     if (dnsInput !== null) await applyPermissions(q, uid, dnsInput);

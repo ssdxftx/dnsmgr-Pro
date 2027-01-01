@@ -2,6 +2,28 @@
 
 本项目的所有重要变更都记录在此。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.39.13] - 2027-01-02
+
+### 代码审查修复（逻辑 / 性能 / 资源）
+
+- **时区统一**：CDN 统计标签与时间格式化统一按北京时间（新增 `backend/src/lib/cdn/statistics/time.ts`），修正缓存刷新、统计详情与总览在非 UTC+8 部署下的时间偏移。
+- **腾讯云 CDN**：统计任务时间窗改为北京时间、HSTS 关闭时不再强制下发 MaxAge/IncludeSubDomains、回源超时保留连接/读取原值、统计查询合并与并发控制。
+- **阿里云 CDN**：HSTS 修改保留原状态，删除域名配置时校验返回值。
+- **华为云 CDN**：修正 service_area 传参。
+- **七牛云 CDN**：请求签名始终包含 Content-Type 行，与官方 SDK 行为一致。
+- **前端**：加速域名页访问控制配置在无能力时默认关闭并可正确回填、保存后刷新；ESA 接口控制台只读提示与目录缓存；各页面修正若干状态与展示问题。
+- **后端统计**：统计缓存改为增量刷新（日粒度每天一次、小时粒度按配置间隔）；总览/详情/旧版统计接口按用户可见账号过滤（含私有账户）；旧版统计接口改为批量账号查询并加 30 秒超时。
+- **CDN 访问控制**：保存载荷规范化、权限与缓存处理修正。
+- **构建与部署**：后端改为 `tsc` 构建 + 资源复制（`tsconfig.build.json` / `scripts/copy-assets.mjs`），`tsx` 移至 devDependencies，生产镜像以 `node dist/index.js` 运行；ssh / fnos / ftp / whois / 部署厂商等模块改为动态导入降低启动内存。
+- **通知与备份**：通知日志超长 detail 截断为合法 JSON；备份导出跳过损坏的 spool 行；审计 spool 写入前等待排空避免覆盖。
+
+### 死代码清理
+
+- 删除后端 10 个值导出与 7 个类型导出、18 处死局部变量/导入。
+- 删除前端 43 个值导出与 7 个类型导出、52 处死局部变量/导入及 mock 死代码（`frontend/src/mock/index.ts` 约 135 行）。
+- 删除 5 个无调用者的后端端点：`GET /api/credentials/history`、`GET /api/credentials/policy`、`GET /api/retries/policies`、`GET /api/deploy-accounts/:id/status`、`GET /api/cdn/domains/:id/logs`。
+- 删除 `frontend/vite.config.ts` 中未使用的 `echarts`/`zrender` manualChunks 配置。
+
 ## [1.39.12] - 2026-12-31
 
 ### 前端页面细节修复

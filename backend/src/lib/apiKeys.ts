@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 
 export const API_KEY_MODULES = [
@@ -6,8 +6,6 @@ export const API_KEY_MODULES = [
   'schedule', 'optimize', 'dnscheck', 'expire', 'backup', 'vault', 'users',
   'system', 'audit', 'jobs', 'events', 'general', 'mcp',
 ] as const;
-
-export type ApiKeyModule = (typeof API_KEY_MODULES)[number];
 
 const MODULE_SET = new Set<string>(API_KEY_MODULES);
 
@@ -21,12 +19,6 @@ export function generateApiKey(): string {
 
 export function apiKeyPrefix(key: string): string {
   return String(key || '').slice(0, 14);
-}
-
-export function safeEqualHash(a: string, b: string): boolean {
-  const left = Buffer.from(String(a || ''), 'utf8');
-  const right = Buffer.from(String(b || ''), 'utf8');
-  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 export function normalizeScopes(input: any): string[] {
@@ -55,10 +47,6 @@ export function normalizeScopes(input: any): string[] {
   // 也会让 scopeAllows() 里的 fail-closed 分支变成死代码。
   // 全权限只能由显式提交 '*' 产生。
   return [...out];
-}
-
-export function scopesJson(scopes: string[]): string {
-  return JSON.stringify(normalizeScopes(scopes));
 }
 
 export function parseScopes(value: any): string[] {

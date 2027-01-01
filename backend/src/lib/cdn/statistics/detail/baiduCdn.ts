@@ -86,7 +86,6 @@ function statusPoints(details: any[]): Record<string, TimePoint[]> {
 export async function fetchBaiduCdnDetail(catalog: ProviderCatalog, ctx: DetailContext): Promise<DetailPart> {
   const client = new BaiduCloud(ctx.config.AccessKeyId, ctx.config.SecretAccessKey, 'cdn.baidubce.com');
   const { timeline } = ctx;
-  const len = timeline.labels.length;
   const domains = ctx.domains.map((d) => d.name).filter(Boolean);
   const errors: string[] = [];
   let requests = 0;

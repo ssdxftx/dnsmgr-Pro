@@ -32,8 +32,6 @@ export default defineConfig({
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash][extname]',
         manualChunks(id: string) {
-          // ECharts 已按需注册并独立成懒加载 chunk，首屏不加载；体积阈值见 chunkSizeWarningLimit
-          if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/zrender/')) return 'vendor-charts';
           // 只剩 vue 生态要单独成块；UI 组件库已在第 77 阶段整体移除。
           if (
             id.includes('/node_modules/vue/') ||

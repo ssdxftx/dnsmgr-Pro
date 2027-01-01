@@ -1396,8 +1396,6 @@ const chalShare = computed(() => {
   return t ? +((sec.value!.challenged24h / t) * 100).toFixed(1) : 0;
 });
 
-const passShare = computed(() => Math.max(0, +(100 - blockShare.value - chalShare.value).toFixed(1)));
-
 const activeRules = computed(() => (sec.value?.rules || []).filter((r) => r.enabled && r.hits24h > 0).length);
 
 /** 套餐是否带 WAF：基础版的两条规则都标着「基础版不含」，那不是「被关掉」而是「没有」 */

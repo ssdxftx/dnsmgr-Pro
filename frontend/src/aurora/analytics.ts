@@ -89,17 +89,6 @@ export function fmtByUnit(n: number, unit: 'bytes' | 'bps' | 'count' | 'percent'
   return fmtCount(n);
 }
 
-/** 环比：返回带符号的百分比，0 显示持平 */
-export function fmtDelta(n: number, digits = 1): string {
-  if (!Number.isFinite(n) || Math.abs(n) < 0.05) return '与上一周期持平';
-  return `${n > 0 ? '+' : ''}${n.toFixed(digits)}%`;
-}
-
-export function deltaTone(n: number): 'up' | 'down' | 'flat' {
-  if (!Number.isFinite(n) || Math.abs(n) < 0.05) return 'flat';
-  return n > 0 ? 'up' : 'down';
-}
-
 /* ---------------- 后端返回结构（lib/cdn/statistics/catalog/result.ts） ---------------- */
 
 export type StatUnit = 'byte' | 'bps' | 'count' | 'percent' | 'ms' | 'qps';

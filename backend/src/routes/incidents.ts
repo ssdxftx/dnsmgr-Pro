@@ -150,7 +150,6 @@ export default async function incidentRoutes(app: FastifyInstance): Promise<void
       const startAt = row.start_at || row.created_at;
       const startMs = parseSqlTime(startAt);
       const endMs = row.end_at ? parseSqlTime(row.end_at) : 0;
-      const endSql = row.end_at || sqlTime(new Date(now));
       const alertIds: number[] = parseJson<number[]>(row.alert_ids_json, []).map(Number).filter(Boolean);
       const timeline: any[] = [];
 

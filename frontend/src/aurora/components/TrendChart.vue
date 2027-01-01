@@ -216,7 +216,7 @@ const yMin = computed(() => {
   return Math.max(0, Math.min(90, Math.floor((m - 2) / 5) * 5));
 });
 
-function yOf(v: number, s?: ChartSeries) {
+function yOf(v: number, _s?: ChartSeries) {
   const span = yMax.value - yMin.value || 1;
   const r = (Math.max(yMin.value, Math.min(yMax.value, v)) - yMin.value) / span;
   return pad.t + (1 - r) * innerH.value;

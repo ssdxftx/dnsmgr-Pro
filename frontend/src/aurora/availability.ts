@@ -71,21 +71,9 @@ export function statusMeta(s: string) {
   return STATUS_META[(s as ProbeStatus) || 'ok'] || STATUS_META.ok;
 }
 
-export function fmtMs(ms: number) {
-  if (!ms) return '—';
-  return ms < 10 ? `${ms} ms` : `${ms} ms`;
-}
-
 export function fmtUptime(n: number | null | undefined) {
   if (n === null || n === undefined || !Number.isFinite(Number(n))) return '—';
   return `${Number(n).toFixed(1)}%`;
-}
-
-/** 24 次拨测里成功的比例 */
-export function okRate(history: ProbeHistoryItem[]) {
-  const valid = history.filter((h) => h.status !== 'paused');
-  if (!valid.length) return 100;
-  return (valid.filter((h) => h.status === 'ok').length / valid.length) * 100;
 }
 
 export function relativeTime(v: string) {
@@ -100,10 +88,4 @@ export function relativeTime(v: string) {
 
 export function clock(v: string) {
   return String(v).slice(11, 16) || '—';
-}
-
-/** 两个值是否只差大小写 / 结尾的点 */
-export function sameValue(a?: string, b?: string) {
-  const n = (x?: string) => String(x || '').trim().replace(/\.$/, '').toLowerCase();
-  return n(a) === n(b);
 }

@@ -9,8 +9,6 @@
  * 所以这里把顺序写成链：每一步等什么、等到什么、等多久算超时。
  * 上游失败时，下游不是「失败」，是「没跑」——这个区别是这一页的全部意义。
  */
-import type { TaskKind } from './tasks';
-
 export type ChainTrigger = 'cron' | 'event' | 'manual';
 /** 上游什么结果才继续 */
 export type StepGate = 'success' | 'partial' | 'always';
@@ -177,10 +175,6 @@ export function upstreamOf(c: Chain, index: number): ChainStep | null {
   return index > 0 ? c.steps[index - 1] : null;
 }
 
-export function downstreamOf(c: Chain, index: number): ChainStep[] {
-  return c.steps.slice(index + 1);
-}
-
 export function gateText(g: StepGate): string {
   if (g === 'success') return '成功后';
   if (g === 'partial') return '成功或部分成功后';
@@ -287,16 +281,6 @@ export function chainHeadline(c: Chain): { title: string; sub: string; tone: str
     title: '本轮执行完成',
     sub: c.cycle?.totalMs ? `用时 ${durationText(c.cycle.totalMs)} · ${c.steps.length} 步全部完成` : `${c.steps.length} 步全部完成`,
     tone: 'ok',
-  };
-}
-
-/** 人工放行会打断「上游成功才继续」，所以要留痕；这里给出放行后谁会跟着跑 */
-export function releaseImpact(c: Chain, index: number): { steps: ChainStep[]; text: string } {
-  const steps = downstreamOf(c, index).filter((s) => s.state === 'blocked' || s.state === 'waiting' || s.state === 'idle');
-  if (!steps.length) return { steps, text: '这是最后一步，继续后不会触发其他步骤。' };
-  return {
-    steps,
-    text: `继续后，后续 ${steps.map((s) => `「${s.label}」`).join('、')} 将按各自条件执行，但上游结果仍为失败的那一次。`,
   };
 }
 

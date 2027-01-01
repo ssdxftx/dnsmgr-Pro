@@ -114,14 +114,6 @@ export function stateOf(t: DmTask): TaskState {
   return 'ok';
 }
 
-/** 已触发时，动作发生在谁身上（不同类型的「切」含义不同） */
-export function switchedText(t: DmTask): string {
-  if (t.type === 2) return `当前值已切到备用 ${t.backup_value || ''}`.trim();
-  if (t.type === 1) return '这条解析已被暂停';
-  if (t.type === 3) return '条件已满足，解析处于开启状态';
-  return '仅监控，不会改解析';
-}
-
 /** 检测什么：Ping/TCP 探主值（可带端口），HTTP 探一个 URL */
 export function targetOf(t: DmTask): string {
   if (Number(t.checktype) === 2) return String(t.checkurl || '—');

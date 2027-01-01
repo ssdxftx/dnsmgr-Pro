@@ -613,10 +613,6 @@ async function resetTask(t: DeployTask) {
   }
 }
 
-function askDelete(t: DeployTask) {
-  pendingDelete.value = t;
-}
-
 async function doDelete() {
   const t = pendingDelete.value;
   if (!t || deleting.value) return;

@@ -15,7 +15,6 @@ import {
   closeSession,
   closeUserSessions,
   pruneSessions,
-  touchSession,
 } from '../lib/auth/sessions.js';
 import { clearVaultSession } from '../lib/vault/session.js';
 import { consume as consumeRecovery, isRecoveryCode } from '../lib/auth/recovery.js';

@@ -209,7 +209,6 @@ export default async function ssoRoutes(app: FastifyInstance): Promise<void> {
     const protocol = String(b.protocol || 'oidc');
     if (protocol !== 'oidc') return { code: -1, msg: '首期只支持 OIDC，SAML / LDAP 暂不支持测试' };
     const issuer = normalizeIssuer(String(b.issuer || ''));
-    const clientId = String(b.clientId || '').trim();
     if (!/^https?:\/\//i.test(issuer)) return { code: -1, msg: '发现地址必须以 http(s):// 开头' };
     const started = Date.now();
     try {

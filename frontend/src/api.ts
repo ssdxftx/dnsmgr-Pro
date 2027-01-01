@@ -214,6 +214,14 @@ export async function api<T = any>(method: string, url: string, body?: any, opts
     let timedOut = false;
     const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : null;
     const onAbort = () => controller.abort();
+    const abortAware = (e: any): T => {
+      if (e?.name === 'AbortError') {
+        if (opts.signal?.aborted) throw e; // 调用方主动取消，交由调用方处理
+        if (timedOut) return { code: -1, msg: '请求超时，请稍后重试' } as T;
+        throw e; // 写操作/登录态变更导致的中止：交给上层丢弃旧响应
+      }
+      throw e;
+    };
     if (opts.signal) {
       if (opts.signal.aborted) {
         if (timer) clearTimeout(timer);
@@ -222,45 +230,48 @@ export async function api<T = any>(method: string, url: string, body?: any, opts
       opts.signal.addEventListener('abort', onAbort);
     }
     if (isGet) getControllers.set(controller, cacheKey);
-    let res: Response;
     try {
-      res = await fetch(fullUrl, { method: upper, headers, body: payload, signal: controller.signal });
-    } catch (e: any) {
-      if (e?.name === 'AbortError') {
-        if (opts.signal?.aborted) throw e; // 调用方主动取消，交由调用方处理
-        if (timedOut) return { code: -1, msg: '请求超时，请稍后重试' } as T;
-        throw e; // 写操作/登录态变更导致的中止：交给上层丢弃旧响应
+      let res: Response;
+      try {
+        res = await fetch(fullUrl, { method: upper, headers, body: payload, signal: controller.signal });
+      } catch (e: any) {
+        return abortAware(e);
       }
-      throw e;
+      if (res.status === 401) {
+        clearToken();
+        if (!location.pathname.startsWith('/login')) location.href = '/login';
+        throw new Error('未登录');
+      }
+      // 404 要分两种：资源不存在（页面得显示「找不到」），和「这个页面还没接后端」。
+      // 只静默后者，码 -2 与真正的失败区分开。
+      if (res.status === 404 && isPlanned404(fullUrl)) {
+        return { code: -2, msg: '该页面功能暂未开放', data: null } as T;
+      }
+      // 超时定时器必须覆盖到响应体读取完成，否则慢速大响应体会让页面 loading 一直转。
+      let text: string;
+      try {
+        text = await res.text();
+      } catch (e: any) {
+        return abortAware(e);
+      }
+      if (!text) return {} as T;
+      try {
+        const json: any = JSON.parse(text);
+        // 后端框架级错误（如 500）返回 { statusCode, error, message }，统一转成 { code, msg } 便于页面提示
+        if (json && typeof json === 'object' && typeof json.code !== 'number') {
+          const m = json.msg || json.message || json.error;
+          return { code: -1, msg: m || `服务器响应异常（HTTP ${res.status}）` } as T;
+        }
+        // 权限被后台调整后本地用户对象可能过期：403 时刷新一次用户信息，避免「能进页面但接口全 403」
+        if (res.status === 403) refreshMe();
+        return json as T;
+      } catch {
+        return { code: -1, msg: `服务器响应异常（HTTP ${res.status}）` } as T;
+      }
     } finally {
       if (timer) clearTimeout(timer);
       if (isGet) getControllers.delete(controller);
       opts.signal?.removeEventListener('abort', onAbort);
-    }
-    if (res.status === 401) {
-      clearToken();
-      if (!location.pathname.startsWith('/login')) location.href = '/login';
-      throw new Error('未登录');
-    }
-    // 404 要分两种：资源不存在（页面得显示「找不到」），和「这个页面还没接后端」。
-    // 只静默后者，码 -2 与真正的失败区分开。
-    if (res.status === 404 && isPlanned404(fullUrl)) {
-      return { code: -2, msg: '该页面功能暂未开放', data: null } as T;
-    }
-    const text = await res.text();
-    if (!text) return {} as T;
-    try {
-      const json: any = JSON.parse(text);
-      // 后端框架级错误（如 500）返回 { statusCode, error, message }，统一转成 { code, msg } 便于页面提示
-      if (json && typeof json === 'object' && typeof json.code !== 'number') {
-        const m = json.msg || json.message || json.error;
-        return { code: -1, msg: m || `服务器响应异常（HTTP ${res.status}）` } as T;
-      }
-      // 权限被后台调整后本地用户对象可能过期：403 时刷新一次用户信息，避免「能进页面但接口全 403」
-      if (res.status === 403) refreshMe();
-      return json as T;
-    } catch {
-      return { code: -1, msg: `服务器响应异常（HTTP ${res.status}）` } as T;
     }
   };
 

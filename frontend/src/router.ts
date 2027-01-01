@@ -104,7 +104,7 @@ export function markSetupInstalled() {
   writeSetupCache();
 }
 
-router.beforeEach(async (to, from, next) => {
+router.beforeEach(async (to, _from, next) => {
   if (to.path === '/setup') return next();
   if (!setupChecked && readSetupCache()) {
     setupChecked = true;

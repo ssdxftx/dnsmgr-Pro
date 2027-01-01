@@ -66,7 +66,7 @@ import { findVaultDekForRequest } from '../lib/vault/service.js';
 import { audit } from '../lib/audit/context.js';
 import { diffFields } from '../lib/audit/mask.js';
 import { ESA_RULE_KINDS, esaRuleFields, isEsaRuleKind } from '../lib/cdn/ruleSchema.js';
-import { cleanEsaApiParams, getEsaApi, getEsaCatalog, missingEsaApiParams } from '../lib/cdn/esaApiCatalog.js';
+import { cleanEsaApiParams, getEsaApi, getEsaCatalogSlim, missingEsaApiParams } from '../lib/cdn/esaApiCatalog.js';
 import { EO_CONDITION_SCHEMA } from '../lib/cdn/ruleCondition.js';
 
 // CDN 路由默认只要求登录；账户/域名入口再按归属收口。
@@ -3161,10 +3161,17 @@ export default async function cdnRoutes(app: FastifyInstance) {
 
   // ===== 阿里云 ESA 全量 OpenAPI 控制台 =====
   // 官方 478 个接口的目录与参数元数据，供前端按分类生成可视化表单
-  app.get('/api/cdn/accounts/:aid/esa/catalog', authAid, async (req: any) => {
+  app.get('/api/cdn/accounts/:aid/esa/catalog', authAid, async (req: any, reply: any) => {
     const acct = req.account;
     if (!acct || acct.type !== 'aliyun_esa') return { code: -1, msg: '该账户不是阿里云 ESA' };
-    return { code: 0, data: getEsaCatalog() };
+    const data = getEsaCatalogSlim();
+    // 接口目录只随程序版本变化：下发裁剪后的精简目录（约 330KB，原来 560KB），
+    // 并用 ETag 让浏览器复用上一次的响应（private：内容与账号无关但只应给已登录用户缓存）
+    const etag = `"${data.version}-${data.generatedAt}"`;
+    reply.header('Cache-Control', 'private, max-age=3600');
+    reply.header('ETag', etag);
+    if (String(req.headers['if-none-match'] || '') === etag) return reply.code(304).send();
+    return { code: 0, data };
   });
 
   // 通用 Action 执行：Action 必须命中官方目录；站点页传入 zoneId 时强制注入 SiteId
@@ -5726,6 +5733,25 @@ export default async function cdnRoutes(app: FastifyInstance) {
     return { code: 0, msg: '站点配置更新成功' };
   });
 
+  /**
+   * 统计可见账户 = 全部共享账户 + 当前用户自己的私有账户。
+   * 私有账户的流量数据只对所有者可见：普通用户能看到自己建的 ESA/EO 私有账户，
+   * 管理员也不会把别人的私有账户算进来（与统计缓存/概览卡片的口径保持一致）。
+   */
+  const statAccountIds = async (route: string | null, user: any): Promise<number[]> => {
+    const params: any[] = [Number(user?.uid || 0)];
+    const where: string[] = ["(visibility = 'shared' OR owner_uid = ?)"];
+    if (route) {
+      where.push('type = ?');
+      params.push(route);
+    }
+    const rows: any[] = await query(
+      `SELECT id FROM ${table('cdn_account')} WHERE ${where.join(' AND ')}`,
+      params,
+    );
+    return rows.map((r) => Number(r.id)).filter((id) => id > 0);
+  };
+
   // CDN 统计概览：每服务商一张卡片（4 个服务商总是返回）
   app.get('/api/cdn/statistics/overview', statAuth, async (req: any) => {
     try {
@@ -5746,26 +5772,23 @@ export default async function cdnRoutes(app: FastifyInstance) {
       const dataUntil = fmtStatTime(end);
 
       const routeStats = new Map<string, { accounts: number; domains: number }>();
-      const visibleAccts = await listVisibleAccounts('cdn_account', req.user, ['id', 'visibility', 'owner_uid']);
       // 统计账户集合 = 全部共享账户 + 当前用户自己的私有账户；
       // 其他用户的私有账户既无法解密也不应计入，避免私有凭证解密失败或数据串户
-      const sharedRows = (await query(`SELECT id FROM ${table('cdn_account')} WHERE visibility = 'shared'`)) as any[];
-      const statAids = [
-        ...new Set([
-          ...(visibleAccts as any[])
-            .filter((a) => a.visibility !== 'private' || Number(a.owner_uid) === Number(req.user.uid))
-            .map((a) => Number(a.id)),
-          ...sharedRows.map((a) => Number(a.id)),
-        ]),
-      ].filter((id) => id > 0);
-      const acctCountRows: any[] = statAids.length
-        ? await query(
-            `SELECT type, COUNT(*) c FROM ${table('cdn_account')} WHERE id IN (${statAids.map(() => '?').join(',')}) GROUP BY type`,
-            statAids,
-          )
-        : [];
-      for (const r of acctCountRows) {
-        routeStats.set(String(r.type), { accounts: Number(r.c), domains: 0 });
+      const statAids = await statAccountIds(null, req.user);
+      // 按服务商分组（同一份数据同时用于卡片计数与缓存读取的账户过滤）
+      const statAidsByRoute = new Map<string, number[]>();
+      if (statAids.length) {
+        const statAidRows: any[] = await query(
+          `SELECT id, type FROM ${table('cdn_account')} WHERE id IN (${statAids.map(() => '?').join(',')})`,
+          statAids,
+        );
+        for (const r of statAidRows) {
+          const key = String(r.type);
+          const list = statAidsByRoute.get(key) || [];
+          list.push(Number(r.id));
+          statAidsByRoute.set(key, list);
+          routeStats.set(key, { accounts: list.length, domains: 0 });
+        }
       }
       const domCountRows: any[] = statAids.length
         ? await query(
@@ -5776,7 +5799,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
       for (const r of domCountRows) {
         const st = routeStats.get(String(r.route)) || { accounts: 0, domains: 0 };
         st.domains = Number(r.c);
-        if (!st.accounts) st.accounts = Number(r.a);
+        st.accounts = Math.max(st.accounts, Number(r.a));
         routeStats.set(String(r.route), st);
       }
       /** 已接入 = 至少一个加速域名（站点） */
@@ -5795,8 +5818,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
           let basics: ProviderCard['basics'] = [];
           let status: ProviderCard['status'] = 'empty';
           if (cacheEnabled) {
-            const accts = await query(`SELECT id FROM ${table('cdn_account')} WHERE type = ? AND visibility = 'shared'`, [catalog.route]);
-            const ids = (accts as any[]).map((a) => Number(a.id));
+            const ids = statAidsByRoute.get(catalog.route) || [];
             const cached = ids.length
               ? await loadCachedStatistics(start, end, 'All', ids).catch(() => null)
               : null;
@@ -5976,8 +5998,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
         if (!cacheEnabled) return { code: -1, msg: '数据统计缓存未开启，暂无法查看统计' };
         if (aid || domainNames.length || q.filters) return { code: -1, msg: '普通用户不支持筛选' };
         if (start.getTime() < Date.now() - STAT_COVER_MS) return { code: 0, data: emptyDetail('该时间范围暂未缓存，请稍后再试') };
-        const accts: any[] = await query(`SELECT id FROM ${table('cdn_account')} WHERE type = ? AND visibility = 'shared'`, [route]);
-        const ids = accts.map((a) => Number(a.id));
+        const ids = await statAccountIds(route, req.user);
         const cached = ids.length
           ? await loadCachedStatistics(start, end, 'All', ids).catch(() => null)
           : null;
@@ -6021,7 +6042,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
       const accountCache = new Map<number, any>();
       if (accountIds.length) {
         const accountRows: any[] = await query(
-          `SELECT id, visibility, config FROM ${table('cdn_account')} WHERE id IN (${accountIds.map(() => '?').join(',')})`,
+          `SELECT id, visibility, owner_uid, config FROM ${table('cdn_account')} WHERE id IN (${accountIds.map(() => '?').join(',')})`,
           accountIds,
         );
         for (const acct of accountRows) accountCache.set(Number(acct.id), acct);
@@ -6030,8 +6051,9 @@ export default async function cdnRoutes(app: FastifyInstance) {
       for (const row of rows) {
         const accountId = Number(row.aid);
         const acct = accountCache.get(accountId);
-        // 私有账户不提供统计（含管理员视图），避免跨用户读取私有凭证下的流量数据
-        if (!acct || acct.visibility === 'private') continue;
+        // 私有账户的统计仅所有者可见，避免跨用户读取私有凭证下的流量数据
+        if (!acct) continue;
+        if (acct.visibility === 'private' && Number(acct.owner_uid) !== Number(req.user.uid)) continue;
         if (!accounts.has(accountId)) accounts.set(accountId, { id: accountId, ...readConfigSafe(acct.config), domains: [] });
         accounts.get(accountId)!.domains.push({
           name: row.name,
@@ -6114,16 +6136,14 @@ export default async function cdnRoutes(app: FastifyInstance) {
       const cacheEnabled = await isStatCacheEnabled();
       // 普通用户仅能查看缓存覆盖期内、且不区分账号的汇总统计：
       // 严禁落入实时查询分支，否则可传任意 aid 越权读取账号/域名明细并触发上游调用
-      // 统计缓存只包含共享账户；查询时显式传入共享账户 ID，避免把旧缓存/私有账户聚合进来
-      const sharedAids: number[] = (
-        await query(`SELECT id FROM ${table('cdn_account')} WHERE visibility = 'shared'`)
-      ).map((r: any) => Number(r.id));
+      // 可见账户 = 共享账户 + 自己的私有账户；查询时显式传入 ID，避免把其他用户的私有账户聚合进来
+      const statAids = await statAccountIds(null, req.user);
       if (!isAdmin) {
         if (!cacheEnabled) return { code: -1, msg: '数据统计缓存未开启，暂无法查看统计' };
         if (domainNames.length) return { code: -1, msg: '普通用户不支持按域名筛选' };
         if (start.getTime() >= Date.now() - STAT_COVER_MS) {
           try {
-            const cached = await loadCachedStatistics(start, end, type, sharedAids);
+            const cached = await loadCachedStatistics(start, end, type, statAids);
             if (cached && cached.labels?.length) return { code: 0, data: cached };
           } catch {
             // 读取缓存失败按未缓存处理
@@ -6133,7 +6153,7 @@ export default async function cdnRoutes(app: FastifyInstance) {
       }
       // 管理员：缓存命中（开启缓存且未按域名筛选、时间范围在保留期内）
       if (cacheEnabled && !domainNames.length && start.getTime() >= Date.now() - STAT_COVER_MS) {
-        const cacheAids = aid ? (sharedAids.includes(aid) ? [aid] : []) : sharedAids;
+        const cacheAids = aid ? (statAids.includes(aid) ? [aid] : []) : statAids;
         try {
           const cached = cacheAids.length ? await loadCachedStatistics(start, end, type, cacheAids) : null;
           if (cached && cached.labels?.length) return { code: 0, data: cached };
@@ -6156,17 +6176,26 @@ export default async function cdnRoutes(app: FastifyInstance) {
       const rows = await query(sql, params);
       if (!rows.length) return { code: 0, data: { labels: [] } };
 
-      const accounts: Record<number, any> = {};
       const groups: Record<
         string,
         { route: string; aid: number; config: Record<string, any>; configError: boolean; domains: StatisticsDomain[] }
       > = {};
+      // 一次取回涉及的全部账户，避免每个域名点查一次（N+1）
+      const aidList = [...new Set((rows as any[]).map((r) => Number(r.aid)).filter((id) => id > 0))];
+      const accountMap = new Map<number, any>();
+      if (aidList.length) {
+        const accountRows: any[] = await query(
+          `SELECT * FROM ${table('cdn_account')} WHERE id IN (${aidList.map(() => '?').join(',')})`,
+          aidList,
+        );
+        for (const a of accountRows) accountMap.set(Number(a.id), a);
+      }
       for (const row of rows as any[]) {
         if (!hasCdnStatistics(row.route)) continue;
-        if (!accounts[row.aid]) accounts[row.aid] = await queryOne(`SELECT * FROM ${table('cdn_account')} WHERE id = ?`, [row.aid]);
-        const acct = accounts[row.aid];
-        // 私有账户不提供统计（含本人），避免多一条按用户聚合的链路
-        if (!acct || acct.visibility === 'private') continue;
+        const acct = accountMap.get(Number(row.aid));
+        // 私有账户的统计仅所有者可见，避免跨用户读取私有凭证下的流量数据
+        if (!acct) continue;
+        if (acct.visibility === 'private' && Number(acct.owner_uid) !== Number(req.user.uid)) continue;
         const groupKey = `${row.route}#${row.aid}`;
         if (!groups[groupKey]) {
           groups[groupKey] = { route: row.route, aid: Number(row.aid), ...readConfigSafe(acct.config), domains: [] };
@@ -6184,7 +6213,11 @@ export default async function cdnRoutes(app: FastifyInstance) {
         }
         try {
           const part = await withAccountLimit('cdn:' + Number(group.aid), () =>
-            queryByRoute(group.route, group.config, group.domains, start, end, type),
+            withTimeout(
+              queryByRoute(group.route, group.config, group.domains, start, end, type),
+              30_000,
+              '统计查询',
+            ),
           );
           if (!part.labels.length) continue;
           merged = merged ? mergeResult(merged, part) : part;
@@ -6409,13 +6442,32 @@ const MAX_CACHE_OP_URLS = 100;
     if (!row) return { code: -1, msg: '加速域名不存在' };
     const provider: any = await cdnForRow(row);
     if (!provider || typeof provider.setAccess !== 'function') return { code: -1, msg: '该厂商暂不支持访问控制配置' };
-    if (!(await provider.setAccess(row.name, req.body || {}))) return { code: -1, msg: '访问控制更新失败，' + (provider.getError?.() || '') };
+    // 归一化入参：名单必须是字符串数组（各厂商实现里会直接 .join），
+    // 否则传字符串/对象会在 provider 内部抛 TypeError 变成 500
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const toList = (v: any): string[] => {
+      const arr = Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[\n,;]+/) : [];
+      return arr.map((s: any) => String(s ?? '').trim()).filter(Boolean);
+    };
+    const toMode = (v: any, fallback: string): string => {
+      const m = String(v ?? '').trim();
+      return ['off', 'whitelist', 'blacklist'].includes(m) ? m : fallback;
+    };
+    const payload = {
+      referer_mode: toMode(b.referer_mode, 'off'),
+      referer_list: toList(b.referer_list),
+      ip_mode: toMode(b.ip_mode, 'off'),
+      ip_list: toList(b.ip_list),
+      ua_mode: b.ua_mode === undefined ? undefined : toMode(b.ua_mode, 'blacklist'),
+      ua_list: toList(b.ua_list),
+    };
+    if (!(await provider.setAccess(row.name, payload))) return { code: -1, msg: '访问控制更新失败，' + (provider.getError?.() || '') };
     audit(req, {
       targetType: 'cdn_domain',
       targetId: id,
       targetName: String(row.name),
       summary: `修改访问控制 ${row.name}`,
-      detail: req.body || {},
+      detail: payload,
     });
     return { code: 0, msg: '访问控制更新成功' };
   });
@@ -6477,23 +6529,6 @@ const MAX_CACHE_OP_URLS = 100;
       detail: patch,
     });
     return { code: 0, msg: '高级配置保存成功' };
-  });
-
-  // 离线日志下载列表（传统 CDN）
-  app.get('/api/cdn/domains/:id/logs', authCdnDomain, async (req: any) => {
-    const { id } = req.params as any;
-    const row = await loadCdnDomain(id);
-    if (!row) return { code: -1, msg: '加速域名不存在' };
-    const provider: any = await cdnForRow(row);
-    if (!provider || typeof provider.listDomainLogs !== 'function') return { code: -1, msg: '该厂商暂不支持离线日志下载' };
-    const now = new Date();
-    const endTime = String(req.query.endTime || now.toISOString());
-    const startTime = String(req.query.startTime || new Date(now.getTime() - 24 * 3600_000).toISOString());
-    const page = clampLimit(req.query.page, 1, 10000);
-    const size = clampLimit(req.query.size, 20, 1000);
-    const r = await provider.listDomainLogs(row.name, startTime, endTime, page, size);
-    if (r === false) return { code: -1, msg: '获取离线日志失败，' + (provider.getError?.() || '') };
-    return { code: 0, data: r };
   });
 
 }

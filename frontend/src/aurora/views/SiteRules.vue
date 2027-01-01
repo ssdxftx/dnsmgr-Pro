@@ -592,7 +592,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
 import {
   AddOutline,
   ArrowForwardOutline,
@@ -620,7 +619,6 @@ import AButton from '../components/AButton.vue';
 import TopProgress from '../components/TopProgress.vue';
 import { api } from '../../api';
 import { toast as appToast } from '../toast';
-import { vSheet } from '../sheet';
 import {
   ACTION_META,
   DISPATCH_META,
@@ -644,8 +642,6 @@ import {
   type PolicySite,
   type SimRequest,
 } from '../siteRules';
-
-const router = useRouter();
 
 const GROUP_ICON: Record<PolicyGroup, any> = {
   security: ShieldCheckmarkOutline,

@@ -5,6 +5,7 @@ import { queryByRoute, hasCdnStatistics, type StatisticsDomain } from './index.j
 import { buildTimeline } from './detail/shared.js';
 import { yieldToEventLoop } from '../../util.js';
 import { withAccountLimit } from '../../hostLimit.js';
+import { fmtBj, startOfBjDay, startOfBjHour } from './time.js';
 
 interface BucketData {
   flux: number;
@@ -37,18 +38,9 @@ function emptyBucket(): BucketData {
   return { flux: 0, out_flux: 0, bs_flux: 0, bw: 0, bs_bw: 0, req_num: 0, hit_flux: 0, hit_num: 0, bs_num: 0, status: [0, 0, 0, 0], bs_status: [0, 0, 0, 0] };
 }
 
-function pad(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
-function fmt(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-}
-function startOfHour(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), 0, 0, 0);
-}
+const fmt = fmtBj;
+const startOfDay = startOfBjDay;
+const startOfHour = startOfBjHour;
 function safeConfig(s: any): Record<string, any> {
   if (s && typeof s === 'object') return s as Record<string, any>;
   return decryptConfig(s) || {};
@@ -129,10 +121,31 @@ async function storeResult(
   }
 }
 
-// 按服务商数据粒度拉取并落库：近 30 天按天、近 48 小时按小时
-export async function refreshAllStatCache(): Promise<{ accounts: number; errors: string[] }> {
-  // 私有账户的统计按产品设计不参与缓存/展示，避免任何用户读到他人私有账户的聚合数据
-  const accounts: any[] = await query(`SELECT id, type, config FROM ${table('cdn_account')} WHERE visibility = 'shared'`);
+// 按服务商数据粒度拉取并落库：
+// - 近 30 天按天：历史日数据不会变化，每天只刷新一次（原来每 30 分钟就把 30 天全量重拉一遍）
+// - 近 24 小时按小时：每次只补最近 3 小时的桶，首次运行 / 清空后 / 停机较久时回填完整 24 小时
+// 私有账户也入缓存（按 aid 落库），由查询侧按「共享 + 自己的私有」过滤；
+// 否则自建的 ESA / EO 私有账户永远查不到统计。
+export async function refreshAllStatCache(opts: { force?: boolean } = {}): Promise<{
+  accounts: number;
+  errors: string[];
+  skipped?: boolean;
+  day?: boolean;
+  hour?: boolean;
+}> {
+  const now = new Date();
+  const todayKey = fmt(now).slice(0, 10);
+  const lastDay = String((await configGet('cdn_stats_cache_day', '')) || '');
+  const lastHour = String((await configGet('cdn_stats_cache_hour', '')) || '');
+  const lastHourMs = lastHour ? new Date(lastHour.replace(' ', 'T')).getTime() : 0;
+  const interval = await getStatCacheIntervalMs();
+  const dayDue = !!opts.force || lastDay !== todayKey;
+  const hourDue = !!opts.force || !(lastHourMs > 0) || now.getTime() - lastHourMs >= interval;
+  if (!dayDue && !hourDue) return { accounts: 0, errors: [], skipped: true };
+  // 小时缓存缺数据（首次运行 / 清空过 / 停机超过 3 小时 / 跨天）时回填完整 24 小时，否则只补最近 3 小时
+  const hourFull = !!opts.force || !(lastHourMs > 0) || now.getTime() - lastHourMs > 3 * 3600_000 || lastDay !== todayKey;
+
+  const accounts: any[] = await query(`SELECT id, type, config FROM ${table('cdn_account')}`);
   const domains: any[] = await query(`SELECT aid, name, route, zone_id, service_area FROM ${table('cdn_domain')}`);
   const byAid = new Map<number, StatisticsDomain[]>();
   for (const d of domains) {
@@ -141,12 +154,11 @@ export async function refreshAllStatCache(): Promise<{ accounts: number; errors:
     byAid.get(aid)!.push({ name: d.name, route: d.route, zoneId: d.zone_id, serviceArea: d.service_area });
   }
 
-  const now = new Date();
   const dayStart = startOfDay(new Date(now.getTime() - (STAT_RETENTION_DAYS - 1) * 86400000));
   const dayEnd = new Date(startOfDay(now).getTime() + 86400000);
   // 小时缓存窗口需保持在 1 天内：buildLabels 以跨度 >1 天切换为「天」标签，
   // 若窗口超过 1 天，小时粒度会写入按天聚合的数据导致图表错乱
-  const hourStart = new Date(startOfHour(now).getTime() - 23 * 3600000);
+  const hourStart = new Date(startOfHour(now).getTime() - (hourFull ? 23 : 2) * 3600000);
   // EO 数据约 10 分钟延迟，结束时间回退，避免最后一个桶只有部分数据
   const hourEnd = new Date(now.getTime() - EO_DATA_DELAY_MS);
 
@@ -165,19 +177,23 @@ export async function refreshAllStatCache(): Promise<{ accounts: number; errors:
       const route = String(acct.type || '');
       const list = byAid.get(Number(acct.id)) || [];
       const config = safeConfig(acct.config);
-      try {
-        await withAccountLimit('cdn:' + acct.id, () =>
-          storeResult(route, Number(acct.id), 'day', config, list, dayStart, dayEnd, 'All'),
-        );
-      } catch (e: any) {
-        errors.push(`${route}#${acct.id}(天): ${e?.message || e}`);
+      if (dayDue) {
+        try {
+          await withAccountLimit('cdn:' + acct.id, () =>
+            storeResult(route, Number(acct.id), 'day', config, list, dayStart, dayEnd, 'All'),
+          );
+        } catch (e: any) {
+          errors.push(`${route}#${acct.id}(天): ${e?.message || e}`);
+        }
       }
-      try {
-        await withAccountLimit('cdn:' + acct.id, () =>
-          storeResult(route, Number(acct.id), 'hour', config, list, hourStart, hourEnd, 'All'),
-        );
-      } catch (e: any) {
-        errors.push(`${route}#${acct.id}(小时): ${e?.message || e}`);
+      if (hourDue) {
+        try {
+          await withAccountLimit('cdn:' + acct.id, () =>
+            storeResult(route, Number(acct.id), 'hour', config, list, hourStart, hourEnd, 'All'),
+          );
+        } catch (e: any) {
+          errors.push(`${route}#${acct.id}(小时): ${e?.message || e}`);
+        }
       }
       // SQLite 写入是同步的：账户之间让出事件循环，避免整轮统计刷新持续阻塞 HTTP。
       await yieldToEventLoop();
@@ -191,9 +207,11 @@ export async function refreshAllStatCache(): Promise<{ accounts: number; errors:
       params: [fmt(new Date(now.getTime() - (STAT_RETENTION_DAYS + 1) * 86400000))],
     },
   ]);
+  if (dayDue) await configSet('cdn_stats_cache_day', todayKey);
+  if (hourDue) await configSet('cdn_stats_cache_hour', fmt(now));
   await configSet('cdn_stats_cache_last', fmt(now));
   await configSet('cdn_stats_cache_error', errors.slice(0, 5).join('；'));
-  return { accounts: count, errors };
+  return { accounts: count, errors, day: dayDue, hour: hourDue };
 }
 
 // 清空全部统计缓存数据（切换指标口径或数据异常时使用）
@@ -224,6 +242,8 @@ export async function clearStatCache(): Promise<number> {
     }
   }
   await configSet('cdn_stats_cache_last', '');
+  await configSet('cdn_stats_cache_day', '');
+  await configSet('cdn_stats_cache_hour', '');
   return deleted;
 }
 

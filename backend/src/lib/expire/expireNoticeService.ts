@@ -1,4 +1,3 @@
-import { lookup } from 'whois';
 import { query, table } from '../../db.js';
 import { configGet, configSet } from '../../config.js';
 import { sendExpireNotice } from '../monitor/msgNotice.js';
@@ -14,7 +13,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function whoisLookup(domain: string): Promise<string> {
+async function whoisLookup(domain: string): Promise<string> {
+  // whois 依赖只在到期提醒真正查询时加载（RDAP 是首选通道，多数情况根本用不到它）
+  const { lookup } = await import('whois');
   return new Promise((resolve, reject) => {
     lookup(domain, { follow: 2, timeout: 10000 }, (err: any, data: any) => {
       if (err) reject(new Error(err?.message || 'whois查询失败'));

@@ -1,22 +1,4 @@
-// 前端安全工具：字段显隐表达式求值 + 密钥字段识别
-
-export const SECRET_MASK = '**********';
-
-// 仅允许 http/https 链接用于 href，防止后端下发的 javascript: 等协议在前端执行
-export function safeHref(url: string | null | undefined): string {
-  const s = String(url || '').trim();
-  return /^https?:\/\//i.test(s) ? s : '#';
-}
-
-const SECRET_KEY_RE = /(secret|password|passwd|pwd|token|apikey|api_key|private_?key|accesskey|credential|passphrase|hmac|skey)/i;
-
-// 判断配置项是否为敏感字段（用于以密码框渲染、避免明文回显）
-export function isSecretField(name: string | number): boolean {
-  const k = String(name || '');
-  if (SECRET_KEY_RE.test(k)) return true;
-  if (/(^|_)key$/i.test(k)) return true;
-  return ['SecretId', 'AccessKeyId', 'api_password', 'skey', 'passphrase'].includes(k);
-}
+// 前端安全工具：字段显隐表达式求值
 
 type Tok = { t: 'id' | 'num' | 'str' | 'op' | 'punc'; v: string };
 

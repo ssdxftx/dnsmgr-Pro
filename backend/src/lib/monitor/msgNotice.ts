@@ -1,5 +1,5 @@
 import { configGet } from '../../config.js';
-import { logNotifyChannel, logNotifyChannels } from '../notifyLog.js';
+import { logNotifyChannels } from '../notifyLog.js';
 import { allowedNotifyChannels } from '../notifyPrefs.js';
 import { query, table } from '../../db.js';
 import { Aliyun } from '../clients/Aliyun.js';

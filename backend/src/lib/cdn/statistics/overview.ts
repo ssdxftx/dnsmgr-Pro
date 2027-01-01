@@ -7,6 +7,7 @@ import { fetchDetail } from './detail/index.js';
 import { buildTimeline, combineSeries, aggregate, mergeRateSeries, runPool } from './detail/shared.js';
 import { BASIC_KEYS, basicUnit } from './validate.js';
 import { withAccountLimit } from '../../hostLimit.js';
+import { fmtBj } from './time.js';
 
 export interface OverviewAccount {
   id: number;
@@ -37,8 +38,7 @@ export function clearOverviewCache(): void {
 }
 
 function formatTime(d: Date): string {
-  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return fmtBj(d);
 }
 
 function mergeSeriesList(list: MetricSeries[]): MetricSeries[] {

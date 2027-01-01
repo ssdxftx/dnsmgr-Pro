@@ -402,11 +402,3 @@ export async function findAlert(user: any, id: number): Promise<DerivedAlert | n
   const all = await deriveAlerts(user);
   return all.find((a) => Number(a.id) === Number(id)) || null;
 }
-
-/** 供自检用：把某条告警的派生结果单独取出来 */
-export async function countBySource(user: any): Promise<Record<string, number>> {
-  const all = await deriveAlerts(user);
-  const m: Record<string, number> = {};
-  for (const a of all) m[a.src] = (m[a.src] || 0) + 1;
-  return m;
-}

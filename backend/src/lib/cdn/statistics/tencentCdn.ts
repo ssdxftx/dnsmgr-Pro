@@ -1,6 +1,7 @@
 import { TencentCloud } from '../../clients/TencentCloud.js';
 import type { CdnStatisticsResult, StatisticsDomain } from './types.js';
 import { alignSeries, buildLabels, max, parseValueSeries, sum } from './util.js';
+import { fmtBj } from './time.js';
 
 const STATUS_CODES = ['2xx', '3xx', '4xx', '5xx'] as const;
 
@@ -11,8 +12,7 @@ function toAreaList(serviceArea?: string | null): string[] {
 }
 
 function formatTime(d: Date): string {
-  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return fmtBj(d);
 }
 
 export async function queryTencentCdnStatistics(

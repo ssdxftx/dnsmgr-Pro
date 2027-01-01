@@ -769,8 +769,6 @@ import {
   DesktopOutline,
   DocumentTextOutline,
   DownloadOutline,
-  EyeOffOutline,
-  EyeOutline,
   InformationCircleOutline,
   KeyOutline,
   LaptopOutline,
@@ -792,7 +790,6 @@ import TopProgress from '../components/TopProgress.vue';
 import { toast as appToast } from '../toast';
 import {
   scoreOf,
-  unusedCodes,
   type AccountSecurity,
   type SecurityCheck,
   type Session,
@@ -834,8 +831,6 @@ const history = computed(() => data.value.history);
 const sso = computed(() => data.value.sso);
 
 const recovery = computed(() => data.value.recovery);
-/** 剩余条数用服务端给的数：前端只拿得到「第几条、用没用过」，自己数会和后端分叉 */
-const unused = computed(() => recovery.value?.remaining ?? unusedCodes(codes.value));
 const initial = computed(() => (profile.value.name || '?').slice(0, 1).toUpperCase());
 const avatarBg = computed(() => {
   const h = profile.value.hue;
@@ -943,7 +938,6 @@ const score = computed(() => scoreOf(checks.value as any));
 const missingNames = computed(() =>
   checks.value.filter((c) => c.scored === false).map((c) => c.label).join('、') || '无',
 );
-const warnCount = computed(() => checks.value.filter((c) => c.status !== 'ok').length);
 const warnCheck = computed(() => checks.value.find((c) => c.status === 'warn'));
 const ringLen = computed(() => 2 * Math.PI * 36);
 
@@ -1428,12 +1422,6 @@ function goCheck(c: { key: string }) {
 
 function goAudit() {
   router.push({ path: '/v2/audit', query: { kw: profile.value.username } });
-}
-
-function nowText() {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 async function load(force = false) {

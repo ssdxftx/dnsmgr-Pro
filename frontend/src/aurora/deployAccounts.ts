@@ -342,14 +342,6 @@ export function isCritical(h: CredHealth) {
   return h === 'expired' || h === 'invalid';
 }
 
-/** 中间固定 8 个点：既能看出是秘密，也不泄露真实长度 */
-export function maskSecret(v: string) {
-  if (!v) return '未设置';
-  const s = String(v).replace(/\s+/g, '');
-  if (s.length <= 8) return '••••••••';
-  return `${s.slice(0, 4)}••••••••${s.slice(-4)}`;
-}
-
 /** 到期条的填充比例：90 天为满格，越少越短 */
 export function expirePct(expireAt: string) {
   const d = daysLeft(expireAt);

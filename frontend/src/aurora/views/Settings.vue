@@ -129,7 +129,7 @@
           <button v-if="kw" class="icon-btn" @click="kw = ''"><CloseOutline /></button>
         </div>
 
-        <div v-for="(g, gi) in shownGroups" :id="`st-${g.key}`" :key="g.key" class="card st-group">
+        <div v-for="g in shownGroups" :id="`st-${g.key}`" :key="g.key" class="card st-group">
           <div class="st-group-head">
             <span class="st-group-num">{{ String(groupIndex(g.key) + 1).padStart(2, '0') }}</span>
             <div class="st-group-txt">

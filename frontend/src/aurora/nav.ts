@@ -27,7 +27,6 @@ import {
   TimerOutline,
   ExtensionPuzzleOutline,
   CubeOutline,
-  GitBranchOutline,
   RepeatOutline,
   SpeedometerOutline,
   AlarmOutline,

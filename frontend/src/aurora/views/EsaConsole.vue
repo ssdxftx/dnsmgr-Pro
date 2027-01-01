@@ -247,6 +247,7 @@ const confirmMessage = computed(() => {
     summary = '';
   }
   if (summary.length > 180) summary = `${summary.slice(0, 180)}…`;
+  if (m.op === 'read') return `该接口为只读查询，不会修改阿里云 ESA 配置。请求参数：${summary || '{}'}`;
   return `该接口会真实修改阿里云 ESA 配置，且无法自动回滚。请求参数：${summary || '{}'}`;
 });
 
@@ -331,7 +332,8 @@ async function loadCatalog() {
   if (!aid.value) return;
   loading.value = true;
   try {
-    const res = await api<any>('GET', `/cdn/accounts/${aid.value}/esa/catalog`, undefined, { force: true });
+    // 接口目录随后端版本固定，前端缓存 1 小时，避免每次进入页面都重新下载 300KB+ 的目录
+    const res = await api<any>('GET', `/cdn/accounts/${aid.value}/esa/catalog`, undefined, { cache: 60 * 60 * 1000 });
     if (my !== catalogSeq) return;
     if (res?.code !== 0) throw new Error(res?.msg || '加载接口目录失败');
     catalog.value = res.data;

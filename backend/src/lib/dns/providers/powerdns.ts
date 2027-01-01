@@ -293,7 +293,6 @@ export class PowerDns implements DnsProvider {
 
   async setDomainRecordStatus(RecordId: string, Status: string) {
     if (!(await this.ensureRrsets())) return false;
-    const rrsets = this.rrsetsCache || [];
     const found = this.findStableRecord(RecordId);
     if (!found) {
       this.error = '记录不存在或已变化，请刷新页面重试';

@@ -389,7 +389,6 @@ export function healthOf(t: TaskVM, now: number, beats: Beat[]): TaskHealth {
     };
   }
 
-  const missed = Math.floor(lagMin / period);
   // 「停摆」要够得上：至少 6 小时或 3 个周期，否则 4 小时没跑就说停摆，标题会失去分量
   if (lagMin > Math.max(360, period * 3)) {
     return {

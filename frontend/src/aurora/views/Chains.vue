@@ -371,7 +371,7 @@
           <div class="ch-block">
             <h4>这一轮怎么走的</h4>
             <ol class="ch-tl">
-              <li v-for="(s, i) in detail.steps" :key="s.key" :class="s.state">
+              <li v-for="s in detail.steps" :key="s.key" :class="s.state">
                 <span class="ch-tl-dot"><component :is="stateIcon(s.state)" /></span>
                 <div class="ch-tl-body">
                   <b>{{ s.label }}</b>
@@ -634,8 +634,7 @@ import { api } from '../../api';
 import AppModal from '../components/AppModal.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
-import { fetchTasks, KIND_META, type TaskVM } from '../tasks';
-import { vSheet } from '../sheet';
+import { fetchTasks, type TaskVM } from '../tasks';
 import {
   ACTION_META,
   chainHeadline,
@@ -785,9 +784,6 @@ const brief = computed(() => {
 
 /* ---------------- 列表 ---------------- */
 
-function stateOf(c: Chain) {
-  return chainStateOf(c);
-}
 function headOf(c: Chain) {
   return chainHeadline(c);
 }
@@ -858,13 +854,6 @@ function stepIcon(s: ChainStep) {
   if (s.mode === 'action' && s.act) return ACT_ICON[s.act] || FlashOutline;
   const kind = (s.taskKey || '').split('-')[0];
   return KIND_ICON[kind] || FlashOutline;
-}
-
-/** 步骤图标底色：任务用类型色，动作统一用青色 */
-function stepTone(s: ChainStep): string {
-  if (s.mode === 'action') return 'var(--accent)';
-  const kind = (s.taskKey || '').split('-')[0];
-  return KIND_META[kind as keyof typeof KIND_META]?.tone || 'var(--accent)';
 }
 
 /**

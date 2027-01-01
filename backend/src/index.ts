@@ -56,7 +56,7 @@ import { executeCheckTasks } from './lib/dns/checkService.js';
 import { certTaskRun } from './lib/cert/certTaskService.js';
 import { probeDueCredentials, cleanExpiredRollbacks } from './lib/credentials/probeTask.js';
 import { withDistributedLock } from './lib/scheduler/distLock.js';
-import { refreshAllStatCache, getStatCacheIntervalMs, isStatCacheEnabled } from './lib/cdn/statistics/cacheService.js';
+import { refreshAllStatCache, isStatCacheEnabled } from './lib/cdn/statistics/cacheService.js';
 import { applySecurityHeaders, createRateLimit } from './security.js';
 import { query, queryOne, table, getDbType, getDriver } from './db.js';
 import { registerAuditHooks } from './lib/audit/hooks.js';
@@ -830,18 +830,15 @@ try {
     setTimeout(runCredProbe, 120_000);
     console.log('[dnsmgr-backend] 凭据探测调度器已启动');
 
-    // CDN 数据统计缓存：按服务商数据粒度（近 30 天按天、近 48 小时按小时）定时拉取落库
+    // CDN 数据统计缓存：按服务商数据粒度（近 30 天按天、近 24 小时按小时）定时拉取落库
+    // 是否到期由 refreshAllStatCache 内部按数据库时间戳判定（日粒度每天一次、小时粒度按配置间隔），
+    // 这样每个副本共享同一份判定，不会各自重复拉取上游。
     const runStatCache = distributed('statcache', async () => {
       if (!(await isStatCacheEnabled())) return;
-      const interval = await getStatCacheIntervalMs();
-      // 以数据库中的上次刷新时间判定，而不是进程内时间戳：
-      // 否则每个副本各跑一遍，上游统计调用量随副本数线性放大。
-      const last = String((await configGet('cdn_stats_cache_last', '')) || '');
-      const lastMs = last ? new Date(last.replace(' ', 'T')).getTime() : 0;
-      if (Number.isFinite(lastMs) && lastMs > 0 && Date.now() - lastMs < interval) return;
       const r = await refreshAllStatCache();
+      if (r.skipped) return;
       if (r.errors.length) console.error('[cdn-stats-cache] 部分账户刷新失败:', r.errors.join('；'));
-      else console.log(`[cdn-stats-cache] 已刷新 ${r.accounts} 个账户统计`);
+      else console.log(`[cdn-stats-cache] 已刷新 ${r.accounts} 个账户统计（日${r.day ? '✓' : '–'} 小时${r.hour ? '✓' : '–'}）`);
     }, '[cdn-stats-cache] 刷新异常:');
     setInterval(runStatCache, 60 * 1000);
     // 默认开启时启动即预热一次，避免首次打开统计页仍要等一个刷新周期

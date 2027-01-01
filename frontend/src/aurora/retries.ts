@@ -301,7 +301,7 @@ export function matchPolicy(policies: RetryPolicy[], cls: FailClass, kind?: Task
 }
 
 /** 用一句话解释「这条失败会怎么走」 */
-export function explain(cls: FailClass, policy: RetryPolicy | null, kind?: TaskKind | null): string {
+export function explain(cls: FailClass, policy: RetryPolicy | null, _kind?: TaskKind | null): string {
   if (!policy) {
     return `没有策略覆盖「${FAIL_META[cls].label}」，该失败不会自动重试，需人工处理。`;
   }
@@ -395,32 +395,7 @@ export interface RetryCase {
   note: string;
 }
 
-export interface RetryOverview {
-  policies: RetryPolicy[];
-  queue: RetryJob[];
-  stats: ClassStat[];
-  cases: RetryCase[];
-  days: number;
-  scannedAt: string;
-}
-
-export function totalsOf(stats: ClassStat[]) {
-  return stats.reduce(
-    (a, s) => ({
-      failed: a.failed + s.failed,
-      retried: a.retried + s.retried,
-      saved: a.saved + s.saved,
-      worse: a.worse + s.worse,
-    }),
-    { failed: 0, retried: 0, saved: 0, worse: 0 },
-  );
-}
-
 /** 只有这三类「重试有意义」；auth / config 不该出现在重试队列里 */
 export function retryable(cls: FailClass): boolean {
   return cls === 'transient' || cls === 'rate-limit' || cls === 'not-ready' || cls === 'unreachable' || cls === 'unknown';
-}
-
-export function clsOf(name: string): FailClass {
-  return (Object.keys(FAIL_META) as FailClass[]).find((k) => k === name) || 'unknown';
 }

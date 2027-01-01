@@ -511,7 +511,6 @@ import AppModal from '../components/AppModal.vue';
 import AuroraDrawer from '../components/AuroraDrawer.vue';
 import TopProgress from '../components/TopProgress.vue';
 import { toast as appToast } from '../toast';
-import { vSheet } from '../sheet';
 import { vRow } from '../a11y';
 import {
   CLIENT_META,

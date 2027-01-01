@@ -4,7 +4,6 @@ import type { BreakdownItem, MetricSeries } from '../catalog/result.js';
 import {
   aggregate,
   alignByTimestamp,
-  combineSeries,
   isBasicWanted,
   makeSeries,
   runPool,

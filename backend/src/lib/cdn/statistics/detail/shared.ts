@@ -1,6 +1,7 @@
 import type { MetricAgg, MetricGroup, TimeInterval } from '../catalog/types.js';
 import type { BreakdownItem, MetricSeries } from '../catalog/result.js';
 import type { MetricDef } from '../catalog/types.js';
+import { labelBjDay, labelBjHour, labelBjMinute, startOfBjDay } from '../time.js';
 
 export interface TimePoint {
   ts: number;
@@ -22,13 +23,7 @@ const STEP_MS: Record<TimeInterval, number> = {
   day: 86_400_000,
 };
 
-function pad(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
-
-function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-}
+const startOfDay = startOfBjDay;
 
 function floorTo(d: Date, stepMs: number): Date {
   return new Date(Math.floor(d.getTime() / stepMs) * stepMs);
@@ -73,9 +68,9 @@ export function buildTimeline(start: Date, end: Date, forced?: TimeInterval): Ti
   const labels: string[] = [];
   for (let i = 0; i < count; i++) {
     const d = new Date(alignedStart.getTime() + i * stepMs);
-    if (interval === 'day') labels.push(`${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
-    else if (interval === 'hour') labels.push(`${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:00`);
-    else labels.push(`${pad(d.getHours())}:${pad(d.getMinutes())}`);
+    if (interval === 'day') labels.push(labelBjDay(d));
+    else if (interval === 'hour') labels.push(labelBjHour(d));
+    else labels.push(labelBjMinute(d));
   }
   return { start: alignedStart, end, interval, stepMs, labels };
 }

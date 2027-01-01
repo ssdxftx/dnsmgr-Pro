@@ -632,7 +632,7 @@
             <b>历史密钥 <em>轮换前的旧归档使用</em></b>
             <button class="linkbtn" @click="copySecret(revealed.history.join('\n'), '历史备份密钥')"><CopyOutline />复制全部</button>
           </div>
-          <code v-for="(k, i) in revealed.history" :key="k" class="kr-code">{{ k }}</code>
+          <code v-for="k in revealed.history" :key="k" class="kr-code">{{ k }}</code>
         </div>
         <div class="kr-actions">
           <button class="linkbtn" @click="downloadKeyFile"><DownloadOutline />下载密钥文件</button>

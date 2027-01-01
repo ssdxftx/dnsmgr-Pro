@@ -19,6 +19,13 @@ function intervalSec(interval: string): number {
   return 300;
 }
 
+/** 域名 service_area → 华为统计接口的 service_area 取值（境外域名必须查境外区域，否则全为 0） */
+function toHuaweiAreas(serviceArea?: string | null): string[] {
+  if (serviceArea === 'overseas' || serviceArea === 'outside_mainland_china') return ['outside_mainland_china'];
+  if (serviceArea === 'global') return ['mainland_china', 'outside_mainland_china'];
+  return ['mainland_china'];
+}
+
 export async function fetchHuaweiCdnDetail(catalog: ProviderCatalog, ctx: DetailContext): Promise<DetailPart> {
   const client = new HuaweiCloud(ctx.config.AccessKeyId, ctx.config.SecretAccessKey, 'cdn.myhuaweicloud.com');
   const { timeline } = ctx;
@@ -47,40 +54,51 @@ export async function fetchHuaweiCdnDetail(catalog: ProviderCatalog, ctx: Detail
   const collected = new Map<string, (number | null)[]>();
   const domainTotals = new Map<string, number>();
 
-  async function statOf(domain: string, statType: string): Promise<TimePoint[]> {
-    requests++;
-    const resp = await client.request('GET', '/v1.0/cdn/statistics/domain-stats', {
-      action: 'detail',
-      service_area: 'mainland_china',
-      start_time: timeline.start.getTime(),
-      end_time: timeline.end.getTime(),
-      domain_name: domain,
-      stat_type: statType,
-      interval: step,
-    });
-    const result = resp?.result;
-    let list: any = Array.isArray(result) ? result : result?.[statType];
-    // 状态码指标：result 下是「具体状态码 → 数组」对象（如 {"503":[...]}），按首位数字归并到 2xx/3xx/4xx/5xx
-    if (!Array.isArray(list) && statType.startsWith('http_code_') && result && typeof result === 'object') {
-      const digit = statType.match(/http_code_(\d)/)?.[1];
-      if (digit) {
-        const acc: number[] = [];
-        for (const [code, arr] of Object.entries(result)) {
-          if (!String(code).startsWith(digit) || !Array.isArray(arr)) continue;
-          for (let i = 0; i < arr.length; i++) acc[i] = (acc[i] || 0) + (Number((arr as any[])[i]) || 0);
+  async function statOf(domain: string, statType: string, serviceArea?: string | null): Promise<TimePoint[]> {
+    const areas = toHuaweiAreas(serviceArea);
+    const acc = new Map<number, number>();
+    let any = false;
+    for (const area of areas) {
+      requests++;
+      const resp = await client.request('GET', '/v1.0/cdn/statistics/domain-stats', {
+        action: 'detail',
+        service_area: area,
+        start_time: timeline.start.getTime(),
+        end_time: timeline.end.getTime(),
+        domain_name: domain,
+        stat_type: statType,
+        interval: step,
+      });
+      const result = resp?.result;
+      let list: any = Array.isArray(result) ? result : result?.[statType];
+      // 状态码指标：result 下是「具体状态码 → 数组」对象（如 {"503":[...]}），按首位数字归并到 2xx/3xx/4xx/5xx
+      if (!Array.isArray(list) && statType.startsWith('http_code_') && result && typeof result === 'object') {
+        const digit = statType.match(/http_code_(\d)/)?.[1];
+        if (digit) {
+          const merged: number[] = [];
+          for (const [code, arr] of Object.entries(result)) {
+            if (!String(code).startsWith(digit) || !Array.isArray(arr)) continue;
+            for (let i = 0; i < arr.length; i++) merged[i] = (merged[i] || 0) + (Number((arr as any[])[i]) || 0);
+          }
+          list = merged;
         }
-        list = acc;
       }
+      if (!Array.isArray(list)) continue;
+      any = true;
+      list.forEach((v: any, i: number) => {
+        const ts = timeline.start.getTime() + i * step * 1000;
+        acc.set(ts, (acc.get(ts) || 0) + (Number(v) || 0));
+      });
     }
-    if (!Array.isArray(list)) return [];
-    return list.map((v: any, i: number) => ({ ts: timeline.start.getTime() + i * step * 1000, value: Number(v) }));
+    if (!any) return [];
+    return [...acc.entries()].map(([ts, value]) => ({ ts, value })).sort((a, b) => a.ts - b.ts);
   }
 
   await runPool(
     ctx.domains.flatMap((d) =>
       jobs.map((job) => async () => {
         try {
-          const pts = await statOf(d.name, job.statType);
+          const pts = await statOf(d.name, job.statType, d.serviceArea);
           if (!pts.length) return;
           const values = alignByTimestamp(pts, timeline, job.agg);
           const prev = collected.get(job.key);

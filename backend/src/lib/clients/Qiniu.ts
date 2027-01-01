@@ -34,13 +34,12 @@ export class Qiniu {
     return this.accessKey + ':' + base64UrlSafe(hmac);
   }
 
-  // Qiniu 鉴权：对完整请求内容签名
+  // Qiniu 鉴权：对完整请求内容签名（与官方 nodejs-sdk generateAccessTokenV2 保持一致）
   // Method PathWithQuery\nHost: xxx\nContent-Type: xxx\nX-Qiniu-Date: xxx\n\nBody
+  // 官方实现里 Content-Type 行始终存在，未显式指定时按 application/x-www-form-urlencoded 参与签名
   private signQiniu(method: string, pathWithQuery: string, host: string, contentType: string | null, date: string, body: string | null): string {
-    let data = `${method} ${pathWithQuery}\nHost: ${host}`;
-    if (contentType) data += `\nContent-Type: ${contentType}`;
-    data += `\nX-Qiniu-Date: ${date}`;
-    data += '\n\n';
+    const ct = contentType || 'application/x-www-form-urlencoded';
+    let data = `${method} ${pathWithQuery}\nHost: ${host}\nContent-Type: ${ct}\nX-Qiniu-Date: ${date}\n\n`;
     if (body) data += body;
     const hmac = createHmac('sha1', this.secretKey).update(data).digest();
     return this.accessKey + ':' + base64UrlSafe(hmac);

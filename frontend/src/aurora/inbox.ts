@@ -35,12 +35,6 @@ export interface Signal {
   snoozeUntil?: string;
 }
 
-export interface InboxOverview {
-  signals: Signal[];
-  /** 上次汇总时间 */
-  scannedAt: string;
-}
-
 export const SEVERITY_META: Record<Severity, { label: string; short: string; tone: string; color: string; hint: string }> = {
   critical: {
     label: '故障中',
@@ -89,16 +83,6 @@ export function daysTil(date?: string): number | null {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   return Math.round((t - today) / 86400000);
-}
-
-/** 「已过期 6 天」「今天」「3 天后」「26 天后」 */
-export function deadlineText(date?: string): string {
-  const d = daysTil(date);
-  if (d === null) return '';
-  if (d < 0) return `已过期 ${-d} 天`;
-  if (d === 0) return '今天';
-  if (d === 1) return '明天';
-  return `${d} 天后`;
 }
 
 /** 时间紧迫度：越接近 0（或已过）越红 */

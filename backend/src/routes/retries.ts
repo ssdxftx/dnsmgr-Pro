@@ -11,7 +11,6 @@ import {
   buildCases,
   buildQueueView,
   buildStats,
-  policyFromRow,
   readPolicies,
   runRetryTick,
   tasksInDays,
@@ -182,6 +181,4 @@ export default async function retryRoutes(app: FastifyInstance): Promise<void> {
     return { code: 0, msg: '已排入立即重试', data: { id } };
   });
 
-  // 供前端/自检确认后端与前端使用的是同一套分类（只读）
-  app.get('/api/retries/policies', auth, async () => ({ code: 0, data: { policies: (await readPolicies()).map(policyFromRow) } }));
 }

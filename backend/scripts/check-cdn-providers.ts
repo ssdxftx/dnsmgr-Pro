@@ -746,7 +746,7 @@ function statSeries(part: any, key: string): (number | null)[] | undefined {
   const { deployConfig } = await import('../src/lib/deploy/meta.js');
   assert(isDeployImplemented('cdnetworks'), '部署模块支持 CDNetworks');
   assert(!!deployConfig.cdnetworks && !!deployConfig.cdnetworks.inputs?.apiKey, '部署元数据包含 CDNetworks 凭据项');
-  const inst = getDeployProvider('cdnetworks', { username: 'u', apiKey: 'k' });
+  const inst = await getDeployProvider('cdnetworks', { username: 'u', apiKey: 'k' });
   assert(!!inst && (inst as any).baseUrl === 'https://api.cdnetworks.com', 'CDNetworks 部署提供方使用 api.cdnetworks.com');
 }
 

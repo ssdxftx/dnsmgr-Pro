@@ -4,7 +4,7 @@
 import { createHash, createPublicKey, randomBytes, verify as cryptoVerify } from 'node:crypto';
 import { assertUrlAllowed, safeFetch } from '../netGuard.js';
 import { decryptConfig } from '../secret.js';
-import { query, queryOne, table } from '../../db.js';
+import { query, table } from '../../db.js';
 import { parseJson, sqlTime } from '../sqlTime.js';
 
 export interface OidcDiscovery {

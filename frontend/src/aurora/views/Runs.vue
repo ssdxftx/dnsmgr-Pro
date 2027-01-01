@@ -385,7 +385,7 @@ function resetFilter() {
   kw.value = '';
 }
 
-async function load(silent = false, force = false) {
+async function load(silent = false, _force = false) {
   if (inflight.value) return;
   inflight.value = true;
   if (!silent) loading.value = true;

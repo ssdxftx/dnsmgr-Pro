@@ -20,8 +20,6 @@ import { listSessions } from '../auth/sessions.js';
 import { readStatus } from '../auth/recovery.js';
 import { list as listDevices } from '../auth/devices.js';
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
-
 function stamp(v: any): string {
   if (!v) return '';
   const s = String(v);

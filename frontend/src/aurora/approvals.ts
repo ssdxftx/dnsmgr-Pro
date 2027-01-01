@@ -294,40 +294,6 @@ export function urgencyOf(a: Approval): Urgency {
   return 'calm';
 }
 
-export function urgencySay(u: Urgency): string {
-  if (u === 'now') return '两小时内失效';
-  if (u === 'soon') return '今天之内要处理';
-  if (u === 'dead') return '已经失效';
-  return '';
-}
-
-/** 待批列表按「还剩多久失效」排，不按提交时间——先提交的未必先失效 */
-export function sortPending(list: Approval[]): Approval[] {
-  return [...list].sort((a, b) => {
-    if (a.urgent !== b.urgent) return a.urgent ? -1 : 1;
-    return a.expireInSec - b.expireInSec;
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/* diff                                                                */
-/* ------------------------------------------------------------------ */
-
-export function diffStats(diff: DiffRow[]): { add: number; del: number; mod: number } {
-  return {
-    add: diff.filter((d) => d.tone === 'add').length,
-    del: diff.filter((d) => d.tone === 'del').length,
-    mod: diff.filter((d) => d.tone === 'mod').length,
-  };
-}
-
-export function diffLine(d: DiffRow): string {
-  if (d.tone === 'add') return `+ ${d.after}`;
-  if (d.tone === 'del') return `- ${d.before}`;
-  if (d.tone === 'mod') return `${d.before} → ${d.after}`;
-  return d.before;
-}
-
 /* ------------------------------------------------------------------ */
 /* 判定：我能不能批                                                    */
 /* ------------------------------------------------------------------ */

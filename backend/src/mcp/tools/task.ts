@@ -11,7 +11,6 @@ import {
   requireArgs,
   boolValue,
   McpToolError,
-  type ToolArgs,
   type ToolDef,
   type McpContext,
 } from '../types.js';

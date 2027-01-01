@@ -188,21 +188,6 @@ export function ticksOf(now: Date): Tick[] {
   return out;
 }
 
-/** 事件在轴上的位置：0 分钟前在最右，24 小时前在最左 */
-export function eventPct(atMinAgo: number): number {
-  return Math.max(0, Math.min(100, (1 - atMinAgo / 1440) * 100));
-}
-
-/** 时间轴上的点会重叠，按顺序上下错开三档 */
-export function stackIndex(list: PulseEvent[], i: number): number {
-  const p = eventPct(list[i].atMinAgo);
-  let n = 0;
-  for (let j = 0; j < i; j++) {
-    if (Math.abs(eventPct(list[j].atMinAgo) - p) < 1.4) n++;
-  }
-  return n % 3;
-}
-
 export interface HourBar {
   hour: number;
   label: string;

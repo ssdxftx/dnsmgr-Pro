@@ -1,11 +1,13 @@
 {
   "name": "dnsmgr-backend",
-  "version": "1.39.12",
+  "version": "1.39.13",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "start:prod": "node dist/index.js",
     "check:audit": "tsx scripts/check-audit-coverage.ts",
     "check:backup": "tsx scripts/check-backup.ts",
     "check:sqlite": "tsx scripts/check-sqlite.ts",
@@ -51,7 +53,6 @@
     "mysql2": "^3.11.0",
     "nodemailer": "^10.0.2",
     "ssh2": "^1.17.0",
-    "tsx": "^4.19.0",
     "undici": "^8.10.2",
     "whois": "^2.16.2",
     "yaml": "^2.9.0"
@@ -60,6 +61,7 @@
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20.14.0",
     "@types/ssh2": "^1.15.6",
+    "tsx": "^4.19.0",
     "typescript": "^5.5.0"
   },
   "engines": {

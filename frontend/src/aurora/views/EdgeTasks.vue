@@ -606,7 +606,6 @@ import {
   STATUS_META,
   briefOf,
   effectOf,
-  estimateSec,
   fmtAgo,
   fmtDur,
   fmtIn,

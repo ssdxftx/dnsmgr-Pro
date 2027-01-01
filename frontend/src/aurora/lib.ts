@@ -90,11 +90,3 @@ export function expiryTone(days: number | null): 'ok' | 'warn' | 'danger' | '' {
   if (days > 0) return 'ok';
   return 'danger';
 }
-
-export function accountCaps(a: any, kind: 'dns' | 'cdn' | 'cert'): Capability[] {
-  if (kind === 'dns') return ['dns'];
-  if (kind === 'cdn') return ['cdn'];
-  const caps: Capability[] = ['ca'];
-  if (Number(a?.deploy) === 1) caps.push('deploy');
-  return caps;
-}

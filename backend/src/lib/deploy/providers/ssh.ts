@@ -1,4 +1,4 @@
-import { Client, ConnectConfig, type SFTPWrapper } from 'ssh2';
+import type { Client, ConnectConfig, SFTPWrapper } from 'ssh2';
 import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { posix } from 'node:path';
 import { buildPfx } from '../../cert/utils.js';
@@ -157,6 +157,8 @@ export class SshDeploy implements DeployProvider {
     // 如配置了主机密钥指纹/公钥则严格校验，防止中间人攻击
     applyHostKeyVerification(connectConfig, cfg);
 
+    // ssh2 体积较大且只在真正向 SSH 目标部署时才会用到，按需加载以降低常驻内存
+    const { Client } = await import('ssh2');
     return new Promise((resolve, reject) => {
       const conn = new Client();
       conn.on('ready', () => resolve(conn));

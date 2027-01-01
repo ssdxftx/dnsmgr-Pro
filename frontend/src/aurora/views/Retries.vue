@@ -673,7 +673,6 @@ import {
   CheckmarkOutline,
   ChevronDownOutline,
   ChevronForwardOutline,
-  CloseOutline,
   CreateOutline,
   EllipsisHorizontalOutline,
   FlaskOutline,
@@ -693,7 +692,6 @@ import ConfirmDialog from '../components/ConfirmDialog.vue';
 import TopProgress from '../components/TopProgress.vue';
 import { toast as appToast } from '../toast';
 import { KIND_META, KIND_ORDER, type TaskKind } from '../tasks';
-import { vSheet } from '../sheet';
 import {
   BACKOFF_META,
   classify,

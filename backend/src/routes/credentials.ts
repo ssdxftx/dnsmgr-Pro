@@ -7,19 +7,12 @@ import { checkLevel } from '../auth.js';
 import { getVisibleAccount, type AccountTable } from '../lib/accounts/visibility.js';
 import { getDekForWrite } from '../lib/vault/service.js';
 import { buildCredOverview } from '../lib/credentials/overview.js';
-import { buildCredAlerts, CRED_POLICY } from '../lib/credentials/alerts.js';
+import { buildCredAlerts } from '../lib/credentials/alerts.js';
 import { frozenOf, todayStr } from '../lib/credentials/state.js';
 import { audit } from '../lib/audit/context.js';
 import { probeWithRetry, type ProbeResult } from '../lib/credentials/probe.js';
 import { buildSteps, missingFieldsOf, tailOf, verdictOf } from '../lib/credentials/rotate.js';
 import { encryptAccountConfig, isSecretKey, mergeMaskedConfig, readAccountConfig } from '../lib/secret.js';
-
-const MAX_SILENCE: Record<string, number> = {
-  failed: 240,
-  perm: 1440,
-  leaked: 0,
-  overdue: 1440,
-};
 
 const TABLE_OF: Record<string, AccountTable> = {
   dns: 'account',
@@ -59,29 +52,6 @@ export default async function credentialRoutes(app: FastifyInstance) {
     const key = String((req.query as any)?.key || '');
     const all = buildCredAlerts(ov.keys, ov.today);
     return { code: 0, data: key ? all.filter((a) => a.target.id === key) : all };
-  });
-
-  /** 单把钥匙的历史：排期弹窗和抽屉都要看它 */
-  app.get('/api/credentials/history', auth, async (req: any, reply: any) => {
-    const key = String((req.query as any)?.key || '');
-    const hit = await resolve(req.user, key);
-    if (!hit) return reply.code(404).send({ code: -1, msg: '账户不存在' });
-    const rows = await query<any>(
-      `SELECT id, cred_key, old_tail, new_tail, ok, note, by_name, addtime
-         FROM ${table('cred_rotation')} WHERE cred_key = ? ORDER BY id DESC LIMIT 20`,
-      [key],
-    );
-    return {
-      code: 0,
-      data: rows.map((r) => ({
-        at: String(r.addtime || '').slice(0, 10),
-        by: String(r.by_name || ''),
-        oldTail: String(r.old_tail || ''),
-        newTail: String(r.new_tail || ''),
-        ok: Number(r.ok) === 1,
-        note: String(r.note || ''),
-      })),
-    };
   });
 
   /**
@@ -758,17 +728,4 @@ export default async function credentialRoutes(app: FastifyInstance) {
     };
   });
 
-  /** 给前端用的口径表：静默上限由后端说了算，前端不该自己写死 */
-  app.get('/api/credentials/policy', auth, async () => {
-    return {
-      code: 0,
-      data: Object.entries(CRED_POLICY).map(([kind, p]) => ({
-        kind,
-        label: p.label,
-        sev: p.sev,
-        maxSilence: MAX_SILENCE[kind] ?? p.maxSilence,
-        action: p.action,
-      })),
-    };
-  });
 }

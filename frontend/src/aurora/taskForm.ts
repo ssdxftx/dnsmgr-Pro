@@ -734,9 +734,3 @@ export function endpointFor(kind: TaskKind, id?: number): { url: string; method:
 }
 
 /* ---------------- 辅助 ---------------- */
-
-/** 部署字段以 cfg.xxx 形式进 model，写回 config 对象 */
-export function collectConfig(kind: TaskKind, m: Record<string, any>): Record<string, any> {
-  if (kind !== 'deploy') return {};
-  return { ...(m.cfg || {}) };
-}

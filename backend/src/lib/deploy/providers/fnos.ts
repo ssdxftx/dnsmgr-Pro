@@ -1,4 +1,4 @@
-import { Client, ConnectConfig } from 'ssh2';
+import type { Client, ConnectConfig } from 'ssh2';
 import { X509Certificate } from 'node:crypto';
 import { applyHostKeyVerification } from '../sshHostKey.js';
 import { assertNotMetadataHost } from '../../netGuard.js';
@@ -55,6 +55,8 @@ export class FnosDeploy implements DeployProvider {
     // 如配置了主机密钥指纹/公钥则严格校验，防止中间人攻击
     applyHostKeyVerification(connectConfig, cfg);
 
+    // ssh2 体积较大且只在真正向飞牛主机部署时才会用到，按需加载以降低常驻内存
+    const { Client } = await import('ssh2');
     return new Promise((resolve, reject) => {
       const conn = new Client();
       conn.on('ready', () => resolve(conn));

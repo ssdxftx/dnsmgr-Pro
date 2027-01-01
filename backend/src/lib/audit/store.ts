@@ -20,10 +20,6 @@ let failCount = 0;
 let deadCount = 0;
 let retryAfter = 0;
 let spoolBytes = 0;
-// drain 期间的新记录先进入内存缓冲，等 spool 重写完成后再追加，
-// 避免 stat→rename 之间 appendFileSync 的内容被旧快照覆盖。
-let pendingSpool: string[] = [];
-let pendingSpoolBytes = 0;
 const retryTimes = new WeakMap<AuditRow, number>();
 
 try {
@@ -92,7 +88,7 @@ function spoolRow(row: AuditRow): void {
   try {
     const line = JSON.stringify(row) + '\n';
     const size = Buffer.byteLength(line);
-    if (spoolBytes + pendingSpoolBytes + spoolBufferBytes + size > SPOOL_MAX_BYTES) {
+    if (spoolBytes + spoolBufferBytes + size > SPOOL_MAX_BYTES) {
       reportDead(1, '审计 spool 已达上限');
       return;
     }
@@ -105,23 +101,6 @@ function spoolRow(row: AuditRow): void {
     scheduleSpoolWrite();
   } catch (e: any) {
     reportDead(1, '审计 spool 写入失败：' + (e?.message || e));
-  }
-}
-
-/** drain 结束后把期间积压的记录追加回 spool；失败时计入死信，避免静默丢失 */
-function flushPendingSpool(): void {
-  if (!pendingSpool.length) return;
-  const lines = pendingSpool.join('');
-  const bytes = pendingSpoolBytes;
-  const count = pendingSpool.length;
-  pendingSpool = [];
-  pendingSpoolBytes = 0;
-  try {
-    fs.mkdirSync(path.dirname(SPOOL_PATH), { recursive: true });
-    fs.appendFileSync(SPOOL_PATH, lines, { mode: 0o600 });
-    spoolBytes += bytes;
-  } catch (e: any) {
-    reportDead(count, '审计 spool 写入失败：' + (e?.message || e));
   }
 }
 
@@ -174,6 +153,9 @@ async function insertBatch(batch: AuditRow[]): Promise<void> {
 async function drainSpool(): Promise<void> {
   if (draining || spoolBytes <= 0) return;
   draining = true;
+  // 等待可能已在进行中的 spool 追加完成，避免随后的 rename 覆盖刚追加的记录；
+  // 新的追加在 draining 期间会被 flushSpoolBuffer 延后。
+  while (spoolWriting) await new Promise((resolve) => setTimeout(resolve, 5));
   const rows: AuditRow[] = [];
   let consumed = 0;
   let bad = 0;
@@ -224,7 +206,6 @@ async function drainSpool(): Promise<void> {
     throw e;
   } finally {
     rl?.close();
-    flushPendingSpool();
     draining = false;
   }
 }

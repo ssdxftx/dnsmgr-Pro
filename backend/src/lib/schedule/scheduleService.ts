@@ -282,6 +282,6 @@ export async function updateNexttime(row: any): Promise<void> {
 function applyHms(d: Date, switchtime: string): void {
   const m = String(switchtime).match(/^(\d{1,2}):(\d{1,2})/);
   if (m) {
-    d.setHours(parseInt(m[1]), parseInt(m[2]), 0, 0);
+    d.setHours(parseInt(m[1], 10), parseInt(m[2], 10), 0, 0);
   }
 }

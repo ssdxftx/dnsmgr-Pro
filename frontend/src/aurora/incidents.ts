@@ -131,19 +131,6 @@ export function fmtPeople(n: number): string {
   return String(n);
 }
 
-/** 关键节点：从时间线里挑出发现 / 缓解 / 恢复三个时刻 */
-export function milestones(inc: Incident): { key: IncEventKind; atMinAgo: number; label: string }[] {
-  const pick = (k: IncEventKind) => inc.timeline.find((e) => e.kind === k);
-  const out: { key: IncEventKind; atMinAgo: number; label: string }[] = [];
-  const d = pick('detect') || pick('alert');
-  const m = pick('mitigate');
-  const r = pick('recover');
-  if (d) out.push({ key: d.kind, atMinAgo: d.atMinAgo, label: '发现' });
-  if (m) out.push({ key: 'mitigate', atMinAgo: m.atMinAgo, label: '缓解' });
-  if (r) out.push({ key: 'recover', atMinAgo: r.atMinAgo, label: '恢复' });
-  return out;
-}
-
 /** 从受影响（startMinAgo）到某个节点用了多少分钟 */
 export function untilMilestone(inc: Incident, atMinAgo: number): number {
   return Math.max(0, inc.startMinAgo - atMinAgo);
@@ -300,11 +287,6 @@ export function stageOf(inc: Incident, elapsedMin: number): StageView {
     segs.push({ tone: marks[i].tone === 'ok' ? 'post' : marks[i].tone === 'warn' ? 'mid' : 'pre', pct });
   }
   return { total, marks, segs };
-}
-
-/** 某条事故和哪些事故同因 */
-export function relatedOf(inc: Incident, list: Incident[]): Incident[] {
-  return list.filter((x) => inc.related.includes(x.code));
 }
 
 /** 复盘完成度：根因、做对做错、行动项三项；没有 5 Why 数据源就不把它算进分母 */

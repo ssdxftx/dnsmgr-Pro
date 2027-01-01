@@ -2,6 +2,7 @@ import { TencentCloud } from '../../../clients/TencentCloud.js';
 import type { MetricGroup, ProviderCatalog } from '../catalog/types.js';
 import type { BreakdownItem, MetricSeries } from '../catalog/result.js';
 import type { StatisticsDomain } from '../types.js';
+import { fmtBj } from '../time.js';
 import {
   aggregate,
   alignByTimestamp,
@@ -33,11 +34,8 @@ export interface DetailPart {
 }
 
 function formatTime(d: Date): string {
-  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-  const offsetMin = -d.getTimezoneOffset();
-  const sign = offsetMin >= 0 ? '+' : '-';
-  const abs = Math.abs(offsetMin);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  // 统一按北京时间输出带偏移的 ISO8601，避免进程时区不同导致查询窗口偏移
+  return fmtBj(d).replace(' ', 'T') + '+08:00';
 }
 
 /** EO 时序：Integer 在 TypeValue[].Detail，Float 在 TypeValue[].FloatTypeValue */

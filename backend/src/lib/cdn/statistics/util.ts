@@ -4,10 +4,7 @@ import type {
   ResourceStatistics,
   VisitsStatistics,
 } from './types.js';
-
-function pad(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
+import { labelBjDay } from './time.js';
 
 /**
  * 依据查询跨度生成时间标签，与 multi-cloud-cdn CdnDomainStatisticsService.getLabels 保持一致：
@@ -19,10 +16,10 @@ export function buildLabels(start: Date, end: Date): { labels: string[]; interva
     const labels: string[] = [];
     const cursor = new Date(start.getTime());
     while (cursor.getTime() < end.getTime()) {
-      labels.push(`${pad(cursor.getMonth() + 1)}-${pad(cursor.getDate())}`);
-      cursor.setDate(cursor.getDate() + 1);
+      labels.push(labelBjDay(cursor));
+      cursor.setTime(cursor.getTime() + 86400000);
     }
-    if (!labels.length) labels.push(`${pad(start.getMonth() + 1)}-${pad(start.getDate())}`);
+    if (!labels.length) labels.push(labelBjDay(start));
     return { labels, interval: 'day' };
   }
   const hours = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / 3600000));

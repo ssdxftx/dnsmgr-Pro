@@ -601,8 +601,13 @@ const DEFAULT_CAPS: Record<string, boolean> = {
 };
 function capsOf(route?: string) {
   const hit = caps.value[String(route || '')];
-  return hit ? { ...DEFAULT_CAPS, ...hit } : DEFAULT_CAPS;
+  if (hit) return { ...DEFAULT_CAPS, ...hit };
+  // 能力清单已成功加载但该服务商不在清单里（旧账户 / 已下线厂商）：按「不支持」处理，
+  // 避免把入口全亮出来、点进去才提示「该厂商暂不支持…」；清单本身没拿到时才退回宽松兜底
+  return capsLoaded.value ? NO_CAPS : DEFAULT_CAPS;
 }
+const NO_CAPS: Record<string, boolean> = Object.fromEntries(Object.keys(DEFAULT_CAPS).map((k) => [k, false]));
+const capsLoaded = ref(false);
 const advFieldMap = ref<Record<string, string[]>>({});
 function advFieldsOf(route?: string): string[] | null {
   const hit = advFieldMap.value[String(route || '')];
@@ -631,6 +636,7 @@ async function loadRoles() {
       advFieldMap.value = Object.fromEntries(
         Object.entries(prov.data).map(([k, v]: [string, any]) => [k, Array.isArray(v?.advancedFields) ? v.advancedFields : []]),
       );
+      capsLoaded.value = true;
     }
   } catch {
     /* 能力清单加载失败只影响提示，不影响列表 */
@@ -1105,6 +1111,9 @@ async function saveAccess() {
     const res = await api<any>('POST', `/cdn/domains/${setInfo.value.id}/access`, payload);
     if (res?.code !== 0) throw new Error(res?.msg || '保存失败');
     toast.ok(res.msg || '访问控制已保存');
+    // 云端会对名单做规范化（逗号拼接、去空格、UA 只回传名单等），保存后回读一次，
+    // 避免本地状态与云端漂移（其它配置保存后同样会重新拉取）
+    if (setInfo.value) await loadAccess(setInfo.value);
   } catch (e: any) {
     toast.error(e?.message || '访问控制保存失败');
   } finally {

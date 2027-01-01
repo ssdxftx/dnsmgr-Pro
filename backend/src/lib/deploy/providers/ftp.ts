@@ -1,6 +1,5 @@
 import { Readable } from 'node:stream';
 import { posix } from 'node:path';
-import { Client } from 'basic-ftp';
 import { buildPfx } from '../../cert/utils.js';
 import { assertNotMetadataHost } from '../../netGuard.js';
 import type { DeployProvider } from '../types.js';
@@ -77,6 +76,8 @@ export class FtpDeploy implements DeployProvider {
 
   private async connect(): Promise<any> {
     // 连接/读写超时（毫秒），避免上游无响应时任务长时间挂起
+    // basic-ftp 只在真正执行 FTP 部署时才加载，避免常驻进程里多占一份依赖内存
+    const { Client } = await import('basic-ftp');
     const client = new Client(15000);
     client.ftp.verbose = false;
     // FTPS 默认校验证书，避免会话被中间人劫持窃取凭据；自签名证书可显式设置 insecure

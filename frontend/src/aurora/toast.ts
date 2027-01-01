@@ -93,8 +93,3 @@ export const toast = Object.assign(show, {
   warn: (text: string, ms?: number) => show(text, 'warn', ms),
   error: (text: string, ms?: number) => show(text, 'danger', ms),
 });
-
-/** 清空（登出、整体切换时用） */
-export function clearToasts(): void {
-  [...toastState.items].forEach((t) => dismissToast(t.id));
-}

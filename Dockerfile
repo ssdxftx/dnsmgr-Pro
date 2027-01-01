@@ -6,6 +6,16 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
+# ---- 后端构建阶段 ----
+# 把 TypeScript 编译成 dist/*.js：运行阶段不再需要 tsx / esbuild，
+# 也不再保留 .ts 源码（体积与常驻内存都更小，启动更快）
+FROM node:22.22.0-alpine AS api
+WORKDIR /build
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY backend/ ./
+RUN npm run build
+
 # ---- 应用运行阶段 ----
 # Node 22.22 内置 node:sqlite（无需实验性启动参数）
 FROM node:22.22.0-alpine
@@ -26,10 +36,11 @@ ENV NODE_ENV=production \
     DNSMGR_WEB_DIR=/app/web \
     DNSMGR_DATA_DIR=/app/data
 
-# 后端依赖（含 tsx，用于运行 TypeScript 源码）
+# 后端生产依赖（不含 tsx / typescript 等开发依赖）
 COPY backend/package.json backend/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY backend/ ./
+# 编译产物（含按模块相对路径读取的 sql / json 资源）
+COPY --from=api /build/dist ./dist
 
 # 前端构建产物
 COPY --from=web /build/dist /app/web
@@ -40,9 +51,8 @@ RUN mkdir -p /app/data
 # 改为非 root 会导致升级后读取失败（1Panel 曾因此回滚），且容器内 npm/缓存写入也依赖 root 权限。
 EXPOSE 8082
 
-# 直接用 node 加载 tsx，避免 npx -> tsx CLI -> 应用 三层进程；
-# 同时保留 TypeScript 源码运行方式，不改变现有构建与数据目录布局
-CMD ["node", "--import", "tsx", "src/index.ts"]
+# 直接运行编译后的 JS（单层 node 进程），不改变现有数据目录布局
+CMD ["node", "dist/index.js"]
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8082/api/ready || exit 1

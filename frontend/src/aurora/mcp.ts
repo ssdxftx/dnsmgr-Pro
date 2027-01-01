@@ -149,10 +149,6 @@ export function isExposed(t: McpTool, readonly: boolean): boolean {
   return !readonly || t.kind === 'read';
 }
 
-export function toolsOf(tools: McpTool[], group: ToolGroup): McpTool[] {
-  return tools.filter((t) => t.group === group);
-}
-
 /** 客户端有没有某个 scope；写工具靠它判断会不会 403 */
 export function hasScope(c: McpClient, scope: string): boolean {
   return scopeAllows(c.scopes, scope);

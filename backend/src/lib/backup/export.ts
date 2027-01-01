@@ -420,9 +420,16 @@ async function spoolTables(tables: () => AsyncGenerator<ArchiveTableChunk>, dir:
 async function* readSpoolRows(file: string): AsyncGenerator<Record<string, any>> {
   const rl = createInterface({ input: createReadStream(file), crlfDelay: Infinity });
   try {
+    let skipped = 0;
     for await (const line of rl) {
-      if (line) yield JSON.parse(line);
+      if (!line) continue;
+      try {
+        yield JSON.parse(line);
+      } catch {
+        skipped++;
+      }
     }
+    if (skipped) console.warn(`[backup] spool 中有 ${skipped} 行解析失败，已跳过`);
   } finally {
     rl.close();
   }

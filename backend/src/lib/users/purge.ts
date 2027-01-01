@@ -97,11 +97,6 @@ export async function purgePrivateAssets(
     `SELECT id FROM ${table('optimizeip')} WHERE ${domainIds.length ? `did IN (${marks(domainIds)})` : '1 = 0'}${uid ? ' OR owner_uid = ?' : ''}`,
     uid ? [...domainIds, uid] : domainIds,
   );
-  const sctaskIds = await selectIds(
-    q,
-    `SELECT id FROM ${table('sctask')} WHERE ${domainIds.length ? `did IN (${marks(domainIds)})` : '1 = 0'}${uid ? ' OR owner_uid = ?' : ''}`,
-    uid ? [...domainIds, uid] : domainIds,
-  );
   const dnsCheckIds = await selectIds(
     q,
     `SELECT id FROM ${table('dns_check_task')} WHERE ${domainIds.length ? `did IN (${marks(domainIds)})` : '1 = 0'}${uid && opts.deleteUserTasks ? ' OR uid = ?' : ''}`,

@@ -193,11 +193,6 @@ export function slaState(a: Alert, nowMin: number): 'ok' | 'warn' | 'over' | 'do
   return 'ok';
 }
 
-/** 还差多少分钟到认领时限（负数=已超） */
-export function slaLeft(a: Alert, nowMin: number): number {
-  return SEV_META[a.sev].sla - nowMin;
-}
-
 export type Filter = 'all' | 'open' | 'unacked' | 'resolved';
 
 export function countBy(list: Alert[], f: Filter): number {
@@ -344,11 +339,6 @@ export function briefOf(list: Alert[], elapsedMin = 0): { tone: string; title: s
 }
 
 /** 建议的处置：按状态给出下一步该做什么，而不是一律「关闭」 */
-/** 凭据类告警没有「认领时限」，也不该进「没人接」的名单 */
-export function overSlaOf(list: Alert[]): Alert[] {
-  return list.filter((a) => a.state === 'firing' && a.target.kind !== 'account' && a.startMinAgo > SEV_META[a.sev].sla);
-}
-
 export function nextStepOf(a: Alert): string {
   // 凭据类不适用「等恢复」：认领之后下一步仍然是换钥匙
   if (a.target.kind === 'account' && (a.state === 'firing' || a.state === 'acked')) {

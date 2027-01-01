@@ -108,22 +108,6 @@ export function totalMsOf(): number {
   return stepsOf().reduce((n, s) => n + s.ms, 0);
 }
 
-/* ---------------- 影响预演 ---------------- */
-
-const IMPACT_LABEL: Record<keyof CredImpact, string> = {
-  domains: '个解析域名',
-  sites: '个加速站点',
-  certs: '张证书',
-};
-
-export function impactLines(impact: CredImpact): { n: number; text: string }[] {
-  const out: { n: number; text: string }[] = [];
-  (Object.keys(IMPACT_LABEL) as (keyof CredImpact)[]).forEach((k) => {
-    if (impact[k] > 0) out.push({ n: impact[k], text: IMPACT_LABEL[k] });
-  });
-  return out;
-}
-
 /** 吊销之后不会自己恢复的东西：这些才是真正要人盯的 */
 export function blindSpots(method: DiscoverMethod, impact: CredImpact): string[] {
   const out: string[] = [];

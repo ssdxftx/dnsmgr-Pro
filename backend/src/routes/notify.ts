@@ -14,6 +14,7 @@ import {
 } from '../lib/notifyPrefs.js';
 import { sendMail, sendWechat, sendTelegram, sendQqbot, sendWebhook, sendCustomWebhook } from '../lib/monitor/msgNotice.js';
 import { fmtDateTime } from '../lib/util.js';
+import { parseSqlTime } from '../lib/sqlTime.js';
 
 const authenticate = (app: FastifyInstance) => ({ preHandler: (app as any).authenticate });
 const MASK = '**********';
@@ -117,7 +118,11 @@ export default async function notifyRoutes(app: FastifyInstance): Promise<void> 
 
   app.get('/api/notify/overview', auth, async (req: any) => {
     if (!checkLevel(req.user, 2)) return { code: -1, msg: '无权限' };
-    const since = fmtDateTime(new Date(Date.now() - 24 * 3600_000));
+    // created_at 由数据库 NOW() 写入：24h 窗口按数据库时钟换算，避免应用与数据库时区不一致时统计偏移。
+    // parseSqlTime/fmtDateTime 同为本机口径，二者相互抵消，得到的是数据库时钟下 24 小时前的字符串。
+    const dbNowRow: any = await queryOne('SELECT NOW() AS now');
+    const dbNow = parseSqlTime(dbNowRow?.now) || Date.now();
+    const since = fmtDateTime(new Date(dbNow - 24 * 3600_000));
     const logRows: any[] = await query(
       `SELECT id, module, event, status, message, detail, created_at
          FROM ${table('notification_log')} ORDER BY id DESC LIMIT 600`,

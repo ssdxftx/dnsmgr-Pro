@@ -1,6 +1,7 @@
 import { TencentCloud } from '../../clients/TencentCloud.js';
 import type { CdnProvider, CdnDomainItem, AdvancedDomainConfig } from '../types.js';
 import { catalogPath, fileExtensions, normalizeValue, parsePathRule } from '../pathRule.js';
+import { fmtBj } from '../statistics/time.js';
 
 const areaMap: Record<string, string> = { mainland_china: 'mainland', overseas: 'overseas', global: 'global' };
 const protoMap: Record<string, string> = { http: 'http', https: 'https', follow: 'follow' };
@@ -281,8 +282,9 @@ export class TencentCDN implements CdnProvider {
         const hsts: Record<string, any> = { ...(https.Hsts || {}) };
         if (patch.hsts !== undefined) hsts.Switch = onOff(patch.hsts);
         if (patch.hstsMaxAge !== undefined) hsts.MaxAge = Math.max(0, Math.floor(Number(patch.hstsMaxAge) || 0));
-        if (!hsts.MaxAge) hsts.MaxAge = 31536000;
-        hsts.IncludeSubDomains = 'on';
+        // 只在启用时补默认时长；关闭时保留云端原有的 MaxAge / IncludeSubDomains，
+        // 避免「关掉 HSTS」顺手把用户的子域设置改成 on
+        if (hsts.Switch !== 'off' && !hsts.MaxAge) hsts.MaxAge = 31536000;
         https.Hsts = hsts;
       }
       if (patch.tlsMinVersion !== undefined) {
@@ -332,7 +334,14 @@ export class TencentCDN implements CdnProvider {
       const sec = Math.max(1, Math.min(300, Math.floor(Number(patch.originTimeout) || 30)));
       const cur: Record<string, any> =
         current.OriginPullTimeout && typeof current.OriginPullTimeout === 'object' ? { ...current.OriginPullTimeout } : {};
-      payload.OriginPullTimeout = { ...cur, ConnectTimeout: sec, ReceiveTimeout: sec };
+      const curConn = Number(cur.ConnectTimeout);
+      const curRecv = Number(cur.ReceiveTimeout);
+      // getAdvancedConfig 只暴露一个「回源超时」（取 ReceiveTimeout），
+      // 因此只覆盖接收超时；连接超时仅在云端两者原本一致（或未设置）时才一起更新，
+      // 避免把用户单独配置过的 ConnectTimeout 抹平
+      const next: Record<string, any> = { ...cur, ReceiveTimeout: sec };
+      if (!(curConn > 0) || !(curRecv > 0) || curConn === curRecv) next.ConnectTimeout = sec;
+      payload.OriginPullTimeout = next;
     }
     if (patch.ipRateLimit !== undefined) {
       const qps = Math.max(0, Math.floor(Number(patch.ipRateLimit) || 0));
@@ -346,7 +355,9 @@ export class TencentCDN implements CdnProvider {
   private taskWindow() {
     const end = new Date();
     const start = new Date(end.getTime() - 7 * 24 * 3600_000);
-    const fmt = (d: Date) => d.toISOString().slice(0, 19).replace('T', ' ') + '+08:00';
+    // 腾讯云文档格式为北京时间 "2018-08-08 00:00:00"（不带时区后缀）。
+    // 之前用 toISOString() 输出的是 UTC 墙钟却拼 +08:00，整个窗口提前 8 小时（最近 8 小时的任务查不到）
+    const fmt = (d: Date) => fmtBj(d);
     return { StartTime: fmt(start), EndTime: fmt(end) };
   }
 

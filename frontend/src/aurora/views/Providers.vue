@@ -459,7 +459,7 @@ function compileShow(expr: string): ((m: Record<string, any>) => boolean) | unde
 }
 
 /** 把后端 meta 的 config / inputs 描述转成 SchemaForm 的字段声明 */
-function toSchema(kind: Kind, fields: Record<string, any>): { schema: SchemaField[]; defaults: Record<string, any> } {
+function toSchema(_kind: Kind, fields: Record<string, any>): { schema: SchemaField[]; defaults: Record<string, any> } {
   const out: SchemaField[] = [];
   const defaults: Record<string, any> = {};
   for (const [key, f] of Object.entries(fields || {})) {
@@ -520,11 +520,6 @@ function domainCount(a: AccountVM) {
   ).length;
 }
 
-function sourceLabel(s: string) {
-  if (s === 'dns') return '域名解析';
-  if (s === 'cdn') return '加速与边缘';
-  return '证书 / 部署';
-}
 
 /** 历史数据里同一个厂商有两个键名（tencent / dnspod、volcengine / huoshan），查表时互为别名 */
 const META_ALIAS: Record<string, string> = { tencent: 'dnspod', volcengine: 'huoshan', dnspod: 'tencent', huoshan: 'volcengine' };

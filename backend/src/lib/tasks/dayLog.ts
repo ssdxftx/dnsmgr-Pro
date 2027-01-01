@@ -16,14 +16,6 @@ import { query, table } from '../../db.js';
 export type RunKind = 'switch' | 'optimize' | 'check' | 'deploy' | 'preheat';
 export type RunState = 's' | 'p' | 'f';
 
-export const RUN_KIND_LABEL: Record<RunKind, string> = {
-  switch: '容灾切换',
-  optimize: '优选 IP',
-  check: '解析检测',
-  deploy: '证书部署',
-  preheat: 'CDN 预热',
-};
-
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 export function dayKeyOf(d: Date = new Date()): string {
@@ -33,13 +25,6 @@ export function dayKeyOf(d: Date = new Date()): string {
 /** 'YYYY-MM-DD HH:mm:ss'。两套引擎都按这个格式存 datetime，字符串比较成立 */
 export function nowStamp(d: Date = new Date()): string {
   return `${dayKeyOf(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-}
-
-const SEVERITY: Record<string, number> = { s: 0, p: 1, f: 2 };
-
-/** 取更严重的一个。当天先成功后失败，记失败——那天确实有东西没做对 */
-export function worseOf(a: string, b: string): RunState {
-  return (SEVERITY[b] ?? 0) > (SEVERITY[a] ?? 0) ? (b as RunState) : ((a as RunState) || 's');
 }
 
 /**

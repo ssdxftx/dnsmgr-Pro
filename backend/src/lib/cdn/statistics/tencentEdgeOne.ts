@@ -1,6 +1,7 @@
 import { TencentCloud } from '../../clients/TencentCloud.js';
 import type { CdnStatisticsResult, StatisticsDomain } from './types.js';
 import { alignSeries, buildLabels, max, sum } from './util.js';
+import { fmtBj } from './time.js';
 
 // 访问总流量/总带宽（EdgeOne 响应 + 客户端请求），与控制台「访问流量/带宽」一致
 const ACCESS_FLUX = 'l7Flow_flux';
@@ -16,11 +17,8 @@ const ORIGIN_BANDWIDTH = 'l7Flow_inBandwidth_hy';
 const ORIGIN_REQUEST = 'l7Flow_request_hy';
 
 function formatTime(d: Date): string {
-  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-  const offsetMin = -d.getTimezoneOffset();
-  const sign = offsetMin >= 0 ? '+' : '-';
-  const abs = Math.abs(offsetMin);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  // 统一按北京时间输出带偏移的 ISO8601，避免进程时区不同导致查询窗口偏移
+  return fmtBj(d).replace(' ', 'T') + '+08:00';
 }
 
 // hasDetail 表示 EO 是否返回了逐点明细：只有明细才能用于峰值/曲线，

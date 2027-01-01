@@ -66,13 +66,6 @@ export interface PolicySite {
   status: string;
 }
 
-export interface PolicyOverview {
-  policies: Policy[];
-  sites: PolicySite[];
-  /** 策略下发失败的原因，键为 `策略id:站点id` */
-  failures?: Record<string, string>;
-}
-
 export const GROUP_META: Record<PolicyGroup, { label: string; short: string; color: string; icon: string }> = {
   security: { label: '安全与加密', short: '安全', color: 'var(--accent)', icon: 'shield' },
   cache: { label: '缓存与刷新', short: '缓存', color: 'var(--info)', icon: 'flash' },
@@ -109,22 +102,6 @@ export const ACTION_META: Record<ActionType, { label: string; unit?: string; hin
   rateLimit: { label: '限速', unit: '次/分', hint: '按客户端 IP 计数，超过阈值返回 429' },
 };
 
-const ACTION_ICON: Record<ActionType, string> = {
-  forceHttps: 'lock',
-  hsts: 'shield',
-  redirect: 'arrow',
-  cacheTTL: 'flash',
-  bypass: 'ban',
-  addHeader: 'code',
-  setOrigin: 'server',
-  block: 'ban',
-  rateLimit: 'speed',
-};
-
-export function actionIcon(a: RuleAction) {
-  return ACTION_ICON[a.type] || 'code';
-}
-
 /** 「路径 开头是 /api/」 */
 export function condText(c: RuleCondition): string {
   const f = FIELD_META[c.field];
@@ -153,15 +130,6 @@ export function actionText(a: RuleAction): string {
 export function policyLine(p: Policy): string {
   if (!p.conditions.length) return '所有请求';
   return p.conditions.map(condText).join(' 且 ');
-}
-
-export function scopeText(p: Policy, sites: PolicySite[]): string {
-  if (p.scope === 'all') return `全部 ${sites.length} 个站点`;
-  if (p.siteIds.length === 1) {
-    const s = sites.find((x) => x.id === p.siteIds[0]);
-    return s ? s.name : '1 个站点';
-  }
-  return `${p.siteIds.length} 个站点`;
 }
 
 /** 单条件匹配 */

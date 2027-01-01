@@ -819,13 +819,6 @@ function mockApiKeyExpired(row: any): boolean {
   return Number.isFinite(ts) && ts < Date.now();
 }
 
-function mockApiKeyPrefix(): string {
-  const pool = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = 'dnsmgr_';
-  for (let i = 0; i < 7; i++) out += pool[Math.floor(Math.random() * pool.length)];
-  return out;
-}
-
 function mockApiKeySecret(): string {
   const pool = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
   let out = 'dnsmgr_';
@@ -1606,107 +1599,6 @@ function buildOrigin(d: any, metrics: any) {
 }
 
 /** WAF 与访问控制。判断依据是「挡了多少、挡错没有、名单还准不准」 */
-function buildSecurity(d: any): any {
-  const requests = d.base || 0;
-  const base: any = {
-    wafMode: 'block',
-    blocked24h: Math.round(requests * 0.004),
-    challenged24h: Math.round(requests * 0.002),
-    allowed24h: requests,
-    rules: [
-      { id: 'waf-sqli', name: 'SQL 注入特征', kind: 'waf', action: '拦截', hits24h: Math.round(requests * 0.0012), enabled: true },
-      { id: 'waf-scanner', name: '常见扫描器 UA', kind: 'waf', action: '拦截', hits24h: Math.round(requests * 0.0018), enabled: true },
-      { id: 'rl-login', name: '登录接口限速 20 次/分', kind: 'ratelimit', action: '429', hits24h: Math.round(requests * 0.0009), enabled: true },
-      { id: 'bot-challenge', name: '可疑客户端 JS 挑战', kind: 'bot', action: '挑战', hits24h: Math.round(requests * 0.002), enabled: true },
-    ],
-    allow: [],
-    deny: [],
-    falsePositive: null,
-  };
-
-  switch (d.id) {
-    case 'zone-cf-shop':
-      base.blocked24h = 18240;
-      base.challenged24h = 6420;
-      base.rules = [
-        { id: 'waf-sqli', name: 'SQL 注入特征', kind: 'waf', action: '拦截', hits24h: 9640, enabled: true },
-        { id: 'waf-xss', name: 'XSS 脚本注入', kind: 'waf', action: '拦截', hits24h: 5180, enabled: true },
-        { id: 'waf-scanner', name: '常见扫描器 UA', kind: 'waf', action: '拦截', hits24h: 3420, enabled: true },
-        { id: 'rl-login', name: '登录接口限速 20 次/分', kind: 'ratelimit', action: '429', hits24h: 2180, enabled: true },
-        { id: 'hotlink-img', name: '图片热链保护', kind: 'hotlink', action: '空图', hits24h: 860, enabled: false, note: '大促前临时关掉，忘了打开' },
-      ];
-      base.deny = [
-        { ip: '198.51.100.23', note: '暴力破解登录', lastSeenMinAgo: 42 },
-        { ip: '198.51.100.77', note: '批量抓取商品页', lastSeenMinAgo: 118 },
-      ];
-      base.allow = [{ ip: '203.0.113.88', note: '压测机', lastSeenMinAgo: 3 }];
-      base.falsePositive = {
-        ruleId: 'waf-sqli',
-        hits24h: 640,
-        sample: 'GET /search?q=select 尺寸 —— 正常用户在搜「select 尺寸」这款沙发',
-        advice: '这条规则在查询参数里匹配到 select 就拦。建议排除 /search 的 q 参数，或改成只匹配 UNION SELECT 这类组合特征。',
-      };
-      break;
-
-    case 'zone-acdn-img':
-      base.wafMode = 'monitor';
-      base.blocked24h = 420;
-      base.challenged24h = 0;
-      base.rules = [
-        { id: 'waf-scanner', name: '常见扫描器 UA', kind: 'waf', action: '仅记录', hits24h: 420, enabled: true, note: '观察模式：只记日志不拦' },
-        { id: 'hotlink-img', name: '图片热链保护', kind: 'hotlink', action: '空图', hits24h: 18600, enabled: true, note: '只允许 4 个白名单域引用' },
-      ];
-      base.deny = [
-        { ip: '198.51.100.31', note: '盗链', lastSeenMinAgo: null },
-        { ip: '198.51.100.44', note: '盗链', lastSeenMinAgo: null },
-        { ip: '203.0.113.19', note: '高频抓取', lastSeenMinAgo: 26 },
-      ];
-      base.allow = [{ ip: '203.0.113.5', note: '合作方 CDN 回源', lastSeenMinAgo: 1 }];
-      break;
-
-    case 'zone-eo-video':
-      base.blocked24h = 38400;
-      base.challenged24h = 12400;
-      base.rules = [
-        { id: 'waf-scanner', name: '常见扫描器 UA', kind: 'waf', action: '拦截', hits24h: 21600, enabled: true },
-        { id: 'hotlink-video', name: '视频热链保护', kind: 'hotlink', action: '403', hits24h: 16800, enabled: true, note: '签名 URL，有效期 2 小时' },
-        { id: 'rl-play', name: '播放接口限速 60 次/分', kind: 'ratelimit', action: '429', hits24h: 840, enabled: true },
-      ];
-      base.deny = [{ ip: '198.51.100.61', note: '批量下载', lastSeenMinAgo: 8 }];
-      break;
-
-    case 'zone-baidu-legacy':
-      base.wafMode = 'off';
-      base.blocked24h = 0;
-      base.challenged24h = 0;
-      base.rules = [
-        { id: 'waf-sqli', name: 'SQL 注入特征', kind: 'waf', action: '拦截', hits24h: 0, enabled: false, note: '基础版不含 WAF' },
-        { id: 'rl-login', name: '登录接口限速', kind: 'ratelimit', action: '429', hits24h: 0, enabled: false, note: '基础版不含限速' },
-      ];
-      base.allow = [];
-      base.deny = [];
-      break;
-
-    case 'zone-cf-api':
-      base.wafMode = 'monitor';
-      base.blocked24h = 0;
-      base.challenged24h = 0;
-      base.allowed24h = 0;
-      base.rules = [];
-      break;
-
-    case 'zone-baidu-static':
-      base.wafMode = 'off';
-      base.blocked24h = 0;
-      base.challenged24h = 0;
-      break;
-
-    default:
-      break;
-  }
-  return base;
-}
-
 const SITE_DEFS: any[] = [
   {
     id: '1000000001', name: 'demo-esa.com', route: 'aliyun_esa', providerName: '阿里云 ESA', aid: 5, accountName: '阿里云 ESA 演示账户',
@@ -2135,20 +2027,6 @@ const INBOX_SIGNALS: any[] = [
     since: '2026-11-29', state: 'open',
   },
 ];
-
-const INBOX_FLOW = {
-  added: 10,
-  resolved: 11,
-  byDay: [
-    { day: '11-30', added: 1, resolved: 2 },
-    { day: '12-01', added: 2, resolved: 1 },
-    { day: '12-02', added: 3, resolved: 1 },
-    { day: '12-03', added: 1, resolved: 3 },
-    { day: '12-04', added: 2, resolved: 1 },
-    { day: '12-05', added: 1, resolved: 2 },
-    { day: '12-06', added: 0, resolved: 1 },
-  ],
-};
 
 /* ---------------------------------------------------------------- 任务调度心跳 */
 
@@ -3468,7 +3346,6 @@ const OC_HISTORY: any[] = [
   { atMinAgo: 2025, from: '李默', to: '王岩', count: 5, unacked: 1 },
 ];
 
-let ocNagSeq = 0;
 
 /* ---------------- 告警中心 ---------------- */
 const ALERTS: any[] = [
@@ -4198,7 +4075,6 @@ const INCIDENTS: any[] = [
   },
 ];
 
-let incSeq = 1400;
 
 
 
@@ -4373,19 +4249,11 @@ const DEPLOY_RUNS = [
   { id: 304, taskId: 1, taskName: 'Nginx 证书部署', at: '2026-12-05 12:30', result: 'ok', ms: 11800, message: '证书续签后自动重新部署', trigger: 'follow' },
   { id: 303, taskId: 2, taskName: '宝塔面板部署', at: '2026-12-05 09:15', result: 'ok', ms: 6000, message: '证书未变化，跳过重载', trigger: 'auto' },
 ];
-let deploySeq = 309;
 
 /* ---------------- 部署账户：一套凭据，不是一个云账号 ----------------
  * 同一个云账号可以挂多套凭据（主账号 / 只读 / 项目级），各自独立到期、独立轮换。
  * 部署任务通过 aid 指向其中一套。
  */
-const DA_SECRET_KEY: Record<string, string> = {
-  btpanel: 'key',
-  qzyun: 'password',
-  s3storage: 'SecretAccessKey',
-  ssh: 'privatekey',
-};
-
 const DEPLOY_ACCOUNTS: any[] = [
   {
     id: 21,
@@ -6277,8 +6145,6 @@ let dirAuditSeq = 8490;
 const PREF_STATE: any = { prefs: { ...PREF_DEFAULTS }, savedAt: '2026-12-05 18:22', synced: true };
 let prefAuditSeq = 8520;
 let srAuditSeq = 8800;
-let inboxAuditSeq = 8900;
-let certAuditSeq = 8600;
 
 /* ---------------- 我的安全设置 ---------------- */
 const ACC_STATE: any = JSON.parse(JSON.stringify(ACC_SEED));
@@ -8943,7 +8809,6 @@ export function installMock() {
       if (!body.password) return json({}, -1, '请输入登录密码，或先调用 /api/auth/reauth 获取 X-Reauth-Token');
       const i = MCP_CLIENTS.findIndex((x: any) => x.id === Number(body.id));
       if (i < 0) return json({}, -1, '令牌不存在');
-      const name = MCP_CLIENTS[i].name;
       MCP_CLIENTS.splice(i, 1);
       return json({ id: Number(body.id) }, 0, '已吊销，旧令牌立即失效（/mcp 返回 401）');
     }

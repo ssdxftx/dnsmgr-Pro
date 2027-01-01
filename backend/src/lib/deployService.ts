@@ -9,7 +9,7 @@ import { recordRun } from './tasks/dayLog.js';
 
 const LOG_DIR = logDir();
 
-import { ConfigDecryptError, decryptConfig, encryptConfig, decryptText } from './secret.js';
+import { decryptConfig, encryptConfig, decryptText } from './secret.js';
 import { assertDeployConfigAllowed } from './netGuard.js';
 import { loadAccountConfig } from './accounts/taskConfig.js';
 
@@ -38,7 +38,7 @@ export class CertDeployService {
     const cfg = await loadAccountConfig(account);
     // 拒绝指向链路本地/云元数据地址的部署目标，避免凭据被诱导窃取
     await assertDeployConfigAllowed(cfg);
-    const client = getDeployProvider(account.type, cfg);
+    const client = await getDeployProvider(account.type, cfg);
     if (!client) throw new Error('该自动部署任务类型不存在');
     this.client = client;
     this.info = safeJson(task.info) || {};

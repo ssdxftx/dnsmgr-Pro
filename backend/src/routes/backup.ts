@@ -76,7 +76,6 @@ function destinationEndpoint(type: string, config: any): string {
 }
 
 function hasCredentialChange(before: any, after: any, type: string): boolean {
-  if (type === 'webdav') return destinationEndpoint(type, before) !== destinationEndpoint(type, after);
   return destinationEndpoint(type, before) !== destinationEndpoint(type, after);
 }
 

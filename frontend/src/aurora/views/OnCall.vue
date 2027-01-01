@@ -392,7 +392,7 @@
               <span class="oc-sec-sub">没人接的时候，下一棒是谁</span>
             </div>
             <div class="oc-esc-list">
-              <div v-for="(e, i) in escalations" :key="e.level" class="oc-esc-step">
+              <div v-for="e in escalations" :key="e.level" class="oc-esc-step">
                 <div class="oc-esc-no" :class="'lv' + e.level">{{ e.level }}</div>
                 <div class="oc-esc-main">
                   <b>{{ e.who }}<em>{{ e.how }}</em></b>
@@ -844,19 +844,6 @@ function personByName(name: string): Person | undefined {
   }
   return undefined;
 }
-
-const others = computed(() => {
-  const seen = new Set<string>([me.value.name]);
-  const out: Person[] = [];
-  for (const d of days.value) {
-    for (const s of d.slots) {
-      if (seen.has(s.person.name)) continue;
-      seen.add(s.person.name);
-      out.push(s.person);
-    }
-  }
-  return out;
-});
 
 function slotOf(d: ShiftDay, role: ShiftRole) {
   return d.slots.find((s) => s.role === role);

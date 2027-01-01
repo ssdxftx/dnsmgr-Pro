@@ -252,10 +252,6 @@ export async function fetchSitesWithStats(force = false): Promise<SitesResult> {
   return { sites: await fetchSitesFromZones(), stats: null, fallback: true };
 }
 
-export async function fetchSites(force = false): Promise<SiteSummary[]> {
-  return (await fetchSitesWithStats(force)).sites;
-}
-
 async function fetchSitesFromZones(): Promise<SiteSummary[]> {
   const res = await api<any>('GET', '/cdn/zones', undefined, { cache: false, force: true, timeout: 12000 });
   // 回退接口也拿不到数据时必须抛错：返回空数组会被当成「一个站点都没有」，把已有列表清空。

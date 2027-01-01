@@ -442,13 +442,27 @@ export class AliyunCDN implements CdnProvider {
       f.push({ functionName: 'https_force', functionArgs: [{ argName: 'enable', argValue: offOrOn(patch.forceHttps) }] });
     }
     if (patch.hsts !== undefined || patch.hstsMaxAge !== undefined) {
-      const maxAgeMs = Math.max(0, Math.floor(Number(patch.hstsMaxAge ?? 31536000) || 0)) * 1000;
+      // 只提交 hstsMaxAge 时保留云端现有的开关状态，避免「改时长」把原本关闭的 HSTS 打开
+      const prev = existing?.HSTS || existing?.hsts || {};
+      const prevOn = String(prev.enabled ?? prev.enable ?? '').toLowerCase() === 'on';
+      const prevMs = Number(prev.https_hsts_max_age ?? prev.max_age);
+      const prevSub = prev.https_hsts_include_subdomains ?? prev.include_subdomains;
+      const enabled = patch.hsts === undefined ? prevOn : patch.hsts;
+      const subOn = prevSub === undefined || prevSub === null
+        ? true
+        : ['on', 'true', '1'].includes(String(prevSub).toLowerCase());
+      const maxAgeSec =
+        patch.hstsMaxAge !== undefined
+          ? Math.max(0, Math.floor(Number(patch.hstsMaxAge) || 0))
+          : Number.isFinite(prevMs) && prevMs > 0
+            ? Math.round(prevMs / 1000)
+            : 31536000;
       f.push({
         functionName: 'HSTS',
         functionArgs: [
-          { argName: 'enabled', argValue: offOrOn(patch.hsts === undefined ? true : patch.hsts) },
-          { argName: 'https_hsts_max_age', argValue: String(maxAgeMs) },
-          { argName: 'https_hsts_include_subdomains', argValue: 'on' },
+          { argName: 'enabled', argValue: offOrOn(enabled) },
+          { argName: 'https_hsts_max_age', argValue: String(maxAgeSec * 1000) },
+          { argName: 'https_hsts_include_subdomains', argValue: subOn ? 'on' : 'off' },
         ],
       });
     }

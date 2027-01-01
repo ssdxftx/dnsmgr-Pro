@@ -3,7 +3,7 @@
 // 只能有人去换钥匙，等多久都不会变绿。所以这里单独定义一套处置口径。
 
 import type { CredKey } from './credentials';
-import { dayDiff, dueDayOf, impactTotal, stateOf } from './credentials';
+import { dayDiff, dueDayOf, stateOf } from './credentials';
 
 export type CredAlertKind = 'failed' | 'perm' | 'leaked' | 'overdue';
 
@@ -207,12 +207,4 @@ export function buildCredAlerts(keys: CredKey[], today: string, leaks: CredLeaks
     .map((k) => draftOf(k, today, leaks))
     .filter((x): x is CredDraft => Boolean(x))
     .sort((a, b) => rank[b.kind] - rank[a.kind] || b.startMinAgo - a.startMinAgo);
-}
-
-/** 凭据页问：「这把钥匙在告警中心有跟踪吗」 */
-export function alertsOfKey<T extends { target: { kind: string; id: number | string }; state: string }>(
-  list: T[],
-  key: string,
-): T[] {
-  return list.filter((a) => a.target.kind === 'account' && a.target.id === key && a.state !== 'resolved');
 }

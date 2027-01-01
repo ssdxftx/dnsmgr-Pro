@@ -229,12 +229,6 @@ export const ACCOUNT: AccountSecurity = {
   sso: { enabled: false, provider: '企业微信 / OIDC', note: '管理员在「系统参数 · 登录与安全」启用后，可从这里绑定企业身份' },
 };
 
-export const CHECK_META: Record<CheckStatus, { label: string; tone: string }> = {
-  ok: { label: '已具备', tone: 'ok' },
-  warn: { label: '待补齐', tone: 'warn' },
-  off: { label: '未启用', tone: 'neutral' },
-};
-
 /**
  * 评分来自清单，不单独维护一个数字——改了清单，分数自动跟着动。
  * 只算 scored !== false 的项：没有依据的项目既不给分，也不占分母。

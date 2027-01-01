@@ -336,16 +336,3 @@ export function jobTypeLabel(t: string): string {
   if (t.startsWith('cdn.')) return `CDN ${t.slice(4)}`;
   return t;
 }
-
-export function jobDuration(row: any): string {
-  const start = row.started_at || row.created_at;
-  const end = row.finished_at;
-  if (!start || !end) return '—';
-  const a = new Date(String(start).replace(' ', 'T')).getTime();
-  const b = new Date(String(end).replace(' ', 'T')).getTime();
-  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return '—';
-  const s = Math.round((b - a) / 1000);
-  if (s < 60) return `${s} 秒`;
-  if (s < 3600) return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
-  return `${Math.floor(s / 3600)} 时 ${Math.floor((s % 3600) / 60)} 分`;
-}

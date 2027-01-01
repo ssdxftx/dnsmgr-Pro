@@ -527,7 +527,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import type { Component } from 'vue';
 import {
   ArrowDownOutline,
@@ -553,7 +553,6 @@ import BarRank from '../components/BarRank.vue';
 import TopProgress from '../components/TopProgress.vue';
 import { toast as appToast } from '../toast';
 import {
-  CHANNEL_META,
   CH_STATUS,
   ago,
   barHeight,
@@ -618,7 +617,7 @@ const peakHour = computed(() => {
   let best = -1;
   let idx = 0;
   for (const c of channels.value) {
-    c.hours.forEach((v, i) => {
+    c.hours.forEach((_, i) => {
       const total = channels.value.reduce((a, x) => a + (x.hours[i] || 0), 0);
       if (total > best) {
         best = total;

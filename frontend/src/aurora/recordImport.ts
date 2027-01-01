@@ -652,11 +652,6 @@ export function parseRecords(text: string, opts: ParseOptions = {}): ParseResult
   return { rows: finalize(raws, opts), skipped, format, origin };
 }
 
-/** 兼容旧调用：只拿行 */
-export function parseImport(text: string, opts: ParseOptions = {}): ImportRow[] {
-  return parseRecords(text, opts).rows;
-}
-
 export function importStats(rows: ImportRow[]) {
   const ok = rows.filter((r) => r.state === 'ok').length;
   const conflict = rows.filter((r) => r.state === 'conflict').length;

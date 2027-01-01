@@ -220,10 +220,6 @@ export function clientOf(e: AuditEvent) {
   return ua.length > 28 ? ua.slice(0, 28) + '…' : ua;
 }
 
-export function isMobileUA(ua: string) {
-  return /Mobile|Android|iPhone|iPad/i.test(ua || '');
-}
-
 export function groupByDay(list: AuditEvent[]) {
   const map = new Map<string, AuditEvent[]>();
   for (const e of list) {

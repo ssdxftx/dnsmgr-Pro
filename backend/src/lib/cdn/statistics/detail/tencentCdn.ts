@@ -14,10 +14,10 @@ import {
   type Timeline,
 } from './shared.js';
 import type { DetailContext, DetailPart } from './tencentEdgeOne.js';
+import { fmtBj } from '../time.js';
 
 function formatTime(d: Date): string {
-  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return fmtBj(d);
 }
 
 function toAreaList(serviceArea?: string | null): string[] {

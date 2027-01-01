@@ -342,31 +342,6 @@ export function changeText(p: SchedulePlan): string {
   return '删除这条记录';
 }
 
-/** 未来 7 天议程：按天分组，用于页面上那条横向时间轴 */
-export function agendaOf(plans: SchedulePlan[], from = new Date()) {
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(from);
-    d.setDate(d.getDate() + i);
-    d.setHours(0, 0, 0, 0);
-    return {
-      date: d,
-      key: dayKey(d),
-      label: dayLabel(d, from),
-      weekday: WEEKDAYS[d.getDay() === 0 ? 7 : d.getDay()],
-      entries: [] as { plan: SchedulePlan; at: Date }[],
-    };
-  });
-  for (const p of plans) {
-    if (!p.active) continue;
-    for (const t of nextRunsOf(p, 8, from)) {
-      const hit = days.find((d) => d.key === dayKey(t));
-      if (hit) hit.entries.push({ plan: p, at: t });
-    }
-  }
-  for (const d of days) d.entries.sort((a, b) => a.at.getTime() - b.at.getTime());
-  return days;
-}
-
 /** 同一条记录（同域名同主机记录）、30 分钟内有两条启用的计划：后跑的会覆盖先跑的 */
 export function conflictMap(plans: SchedulePlan[], from = new Date()): Map<number, { other: number; gapMin: number; message: string }> {
   const map = new Map<number, { other: number; gapMin: number; message: string }>();

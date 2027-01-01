@@ -273,7 +273,7 @@ const props = defineProps<{
   initial?: any;
   domains?: string[];
 }>();
-const emit = defineEmits<{ (e: 'save', payload: Record<string, any>): void; (e: 'cancel'): void }>();
+defineEmits<{ (e: 'save', payload: Record<string, any>): void; (e: 'cancel'): void }>();
 
 const isEsa = computed(() => props.vendor === 'esa');
 const kindLabel = computed(() => {

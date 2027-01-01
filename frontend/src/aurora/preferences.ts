@@ -89,10 +89,6 @@ export function resolveTheme(t: ThemePref): 'dark' | 'light' {
   return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
 
-export function tzLabel(t: Prefs['tz']) {
-  return TZS.find((x) => x.value === t)?.label.split(' · ')[0] || t;
-}
-
 /** 按偏好格式化时间：24/12 小时制 + 日期顺序 */
 export function fmtByPref(d: Date, p: Prefs) {
   const pad = (n: number) => String(n).padStart(2, '0');

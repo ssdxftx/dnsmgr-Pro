@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { scopeAllows } from '../lib/apiKeys.js';
-import type { ActionDef, McpContext, RouteSpec, ToolArgs } from './types.js';
+import type { ActionDef, McpContext, RouteSpec } from './types.js';
 import { McpToolError } from './types.js';
 
 const SCOPE_PATHS: Record<string, string> = {
@@ -84,7 +84,7 @@ function baseHeaders(ctx: McpContext, spec: RouteSpec): Record<string, string> {
       type: 'session',
       jti,
       token_version: Number(ctx.user?.token_version || 0),
-    })}`;
+    }, { expiresIn: '1m' })}`;
     ctx.req.mcpInternalJti = jti;
   }
   if (spec.headers) Object.assign(headers, spec.headers);
@@ -123,12 +123,6 @@ export async function callRoute(ctx: McpContext, spec: RouteSpec): Promise<any> 
     return { code: -1, msg: res.statusCode >= 400 ? '请求失败' : '响应格式错误' };
   }
   return data;
-}
-
-export async function callRoutes(ctx: McpContext, specs: RouteSpec[]): Promise<any[]> {
-  const out: any[] = [];
-  for (const spec of specs) out.push(await callRoute(ctx, spec));
-  return out;
 }
 
 export function resultPayload(data: any, forceError = false): any {

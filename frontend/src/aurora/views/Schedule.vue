@@ -507,12 +507,6 @@ function groupOf(list: Slot[]): TimeGroup[] {
     }));
 }
 
-const groupsByDate = computed(() => {
-  const out: Record<string, TimeGroup[]> = {};
-  for (const date of Object.keys(byDate.value)) out[date] = groupOf(byDate.value[date]);
-  return out;
-});
-
 const dayGroups = computed(() => groupOf(daySlots.value));
 
 /** 月视图只突出「例外」：每周固定的、单次的。日常周期任务收进当天摘要 */

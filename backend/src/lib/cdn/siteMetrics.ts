@@ -108,8 +108,15 @@ export function buildSiteMetrics(
   let errorRate: number | null = null;
   const statusSummary = res.status?.status_summary;
   if (Array.isArray(statusSummary) && statusSummary.length >= 4) {
-    const total = statusSummary.reduce((a, b) => a + (Number(b) || 0), 0);
-    if (total > 0) errorRate = round(((Number(statusSummary[3]) || 0) / total) * 100, 1);
+    // 契约见 lib/cdn/statistics/types.ts：status_summary = [2xx, 3xx, 4xx, 5xx]。
+    // 错误率按 5xx（服务端错误）口径计算，4xx 为客户端错误不计入。
+    const ERR_STATUS_INDEX = 3;
+    const total = statusSummary.reduce((a, b) => {
+      const n = Number(b);
+      return a + (Number.isFinite(n) && n > 0 ? n : 0);
+    }, 0);
+    const errors = Number(statusSummary[ERR_STATUS_INDEX]) || 0;
+    if (total > 0 && Number.isFinite(errors)) errorRate = round((Math.max(0, errors) / total) * 100, 1);
   }
 
   const baseSeries = reqTotal > 0 ? reqArr : fluxArr;

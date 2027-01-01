@@ -331,10 +331,3 @@ export function displayValue(it: SettingItem): string {
   const v = String(it.value ?? '');
   return v || '（空）';
 }
-
-export function splitTags(v: string): string[] {
-  return String(v || '')
-    .split(/[,，\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}

@@ -159,10 +159,6 @@ function validInstallToken(token: string, identity: string): { id: string; hit: 
   return { id, hit };
 }
 
-export function verifyInstallToken(token: string, identity: string): boolean {
-  return !!validInstallToken(token, identity);
-}
-
 export function claimInstallToken(token: string, identity: string): boolean {
   const found = validInstallToken(token, identity);
   if (!found || found.hit.busy) return false;

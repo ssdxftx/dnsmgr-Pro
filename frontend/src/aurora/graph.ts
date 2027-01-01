@@ -72,12 +72,6 @@ export const STATE_META: Record<NodeState, { label: string; tone: string }> = {
   idle: { label: '未使用', tone: 'neutral' },
 };
 
-export const EDGE_META: Record<EdgeKind, string> = {
-  covers: '覆盖',
-  deploys: '部署',
-  uses: '使用',
-};
-
 /* ---------------- 布局 ---------------- */
 
 const COL = {
@@ -222,12 +216,4 @@ export function relatedIds(edges: RawEdge[], id: string): Set<string> {
     });
   });
   return set;
-}
-
-/** 节点在图上的「一句话说明」 */
-export function nodeLine(n: RawNode): string {
-  if (n.kind === 'domain') return String(n.sub || '解析域名');
-  if (n.kind === 'cert') return String(n.sub || '证书');
-  if (n.kind === 'deploy') return String(n.sub || '部署任务');
-  return String(n.sub || '目标');
 }

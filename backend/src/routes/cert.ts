@@ -273,7 +273,7 @@ export default async function certRoutes(app: FastifyInstance) {
     if (dup) return { code: -1, msg: isDeploy ? '自动部署账户已存在' : 'SSL证书账户已存在' };
 
     if (isDeploy) {
-      const provider = getDeployProvider(type, config);
+      const provider = await getDeployProvider(type, config);
       if (!provider) return { code: -1, msg: '该部署类型暂未支持' };
       try {
         await assertDeployConfigAllowed(config);
@@ -338,7 +338,7 @@ export default async function certRoutes(app: FastifyInstance) {
     const merged = mergeMaskedConfig(config, base.config);
 
     if (isDeploy) {
-      const provider = getDeployProvider(type, merged);
+      const provider = await getDeployProvider(type, merged);
       if (!provider) return { code: -1, msg: '该部署类型暂未支持' };
       try {
         await assertDeployConfigAllowed(merged);
